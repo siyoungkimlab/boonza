@@ -747,6 +747,20 @@ class Viewer:
             out["path"] = _split_path(out["path"], [(m, None)])
         return out
 
+    def binding_sites(self, m: int, **settings) -> dict:
+        """The binding sites of model ``m``'s trajectory (:meth:`Session.binding_sites`),
+        with the density they were found in added to the view's maps (``"map"``: its
+        index).  Run again, the model's last such map is closed (``"closed"``)."""
+        report, density = self.session(m).binding_sites(**settings)
+        closed = [k for k, x in enumerate(self.maps) if x.of == m and not x.closed]
+        for k in closed:
+            self.maps[k].close()
+        density.of = m
+        density.name = f"{density.name} ({self.models[m].name})"
+        self.maps.append(density)
+        return {**report, "map": len(self.maps) - 1, "closed": closed,
+                "maps": [x.info() for x in self.maps]}  # fmt: skip
+
     def gbsa(self, m: int, model: str = "GBn2", salt: float = 0.0, frame: int = 0,
              all_frames: bool = False, stride: int = 1) -> dict:  # fmt: skip
         """MM/GBSA binding energy of model ``m``'s ligand (see :meth:`Session.gbsa`).

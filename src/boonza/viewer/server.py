@@ -70,6 +70,10 @@ The page (``data/viewer``, plain WebGL2, no libraries) only draws.  It asks:
                               energies, and with path how it went step by step; or
                               {"m": M, "mobile": sel, "restraint": kcal/mol/A^2}; a
                               design is minimized in its receptor
+    POST /api/sites           {"m": M, "ligand": sel, "align": sel, "enrichment": x,
+                              "stride": n, "interval_ns": t} -> where the ligand goes
+                              over model M's trajectory (boonza.sites): the sites, and
+                              their density added to the maps
     POST /api/gbsa            {"m": M, "model": GBn2|OBC2|OBC1|HCT|GBn, "salt": mol/L,
                               "frame": i, "all": bool, "stride": n} -> the ligand's
                               MM/GBSA binding energy (kcal/mol) by term, on the frame
@@ -453,6 +457,17 @@ class _Handler(BaseHTTPRequestHandler):
                     picoseconds=float(body.get("picoseconds", 10.0)),
                     temperature=float(body.get("temperature", 300.0)),
                     minimize_first=bool(body.get("minimize_first", True)),
+                )
+            )
+        elif url.path == "/api/sites":
+            self._json(
+                self.viewer.binding_sites(
+                    int(body.get("m", 0)),
+                    ligand=str(body.get("ligand") or "") or None,
+                    align=str(body.get("align") or "") or None,
+                    enrichment=float(body.get("enrichment", 20.0)),
+                    stride=int(body.get("stride", 1)),
+                    interval_ns=float(body["interval_ns"]) if body.get("interval_ns") else None,
                 )
             )
         elif url.path == "/api/gbsa":

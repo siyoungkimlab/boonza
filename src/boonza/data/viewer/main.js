@@ -966,6 +966,8 @@ function makeLabels() {
   let count = 0;
   for (const m of shownModels()) {
     if (m.label && state.pocketNumbers) addLabel(bounds(m, m.labelIds?.length ? m.labelIds : range(m.topo.natoms))[0], m.label, "pocket");
+    // the binding sites found over its trajectory (Analyze | Binding Sites), numbered as listed
+    for (const [k, s] of (m.sites?.sites || []).entries()) addLabel(s.center, `site ${k}`, "pocket");
     const lab = m.state.labels;
     for (let a = 0; a < lab.length && count < 600; a++) {
       if (lab[a] && m.drawn[a]) { addLabel(xyz(m, a), labelText(m, a)); count++; }

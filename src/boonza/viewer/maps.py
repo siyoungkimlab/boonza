@@ -34,6 +34,8 @@ class Map:
     delta: np.ndarray  # (3, 3): the step along each grid axis
     path: str = ""
     closed: bool = False
+    start: float | None = None  # the level to draw it at first, where its maker knows one
+    of: int | None = None  # the model it was worked out from (Binding Sites), if any
 
     def level(self) -> float:
         """A level worth starting at: three standard deviations over the mean, which
@@ -43,7 +45,7 @@ class Map:
         if not v.size:
             return 0.0
         lo, hi = float(v.min()), float(v.max())
-        level = float(v.mean() + 3 * v.std())
+        level = float(v.mean() + 3 * v.std()) if self.start is None else float(self.start)
         if not lo < level < hi:
             level = lo + 0.5 * (hi - lo)
         return level

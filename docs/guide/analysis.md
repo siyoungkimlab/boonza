@@ -341,6 +341,12 @@ of different sizes, from one run to the next. That is what lets a screen of
 several fragment sets be pooled into one answer — and a site occupied by two
 molecules out of a hundred is a different finding from one that fifty visit.
 
+`boonza view` runs it on the trajectory that is open, with nothing written
+first: Analyze | Binding Sites lists the sites, numbers them in the view, and
+draws the density they were found in as a map. A click on a site goes to a
+frame where a copy sits in it and selects the pocket's atoms. That is one
+trajectory, so one run: for what several runs agree on, pool them here.
+
 From the command line, either one system with several trajectories, or a
 work directory per run:
 

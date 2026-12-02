@@ -308,6 +308,22 @@ class MemoryTrajectory:
         return Frames(idx, pos, self.boxes[idx], zeros, zeros.astype(np.int64))
 
 
+class _AtomsOf:
+    """A trajectory of the atoms a view shows, numbered as the view numbers them: what
+    an analysis reads when the view is of part of a system (``boonza view -s``)."""
+
+    def __init__(self, trajectory, ids):
+        self.trajectory, self.ids = trajectory, np.asarray(ids, np.int64)
+        self.natoms = len(self.ids)
+
+    def __len__(self) -> int:
+        return len(self.trajectory)
+
+    def chunks(self, size: int = 256, atoms=None):
+        ids = self.ids if atoms is None else self.ids[np.asarray(atoms, np.int64)]
+        return self.trajectory.chunks(size, atoms=ids)
+
+
 def _plain(v):
     """A value JSON can hold: a numpy scalar as a Python one, and a float that is
     not finite as None rather than a NaN a browser would choke on."""
@@ -1882,6 +1898,118 @@ class Session:
         if prepared is None:
             self._undo.pop()  # nothing changed: nothing to undo
         return p, prepared, np.asarray(p.atoms["view_index"], dtype=np.int64)
+
+    def binding_sites(
+        self,
+        ligand: str | None = None,
+        align: str | None = None,
+        enrichment: float = 20.0,
+        stride: int = 1,
+        interval_ns: float | None = None,
+        rank: str = "pocket",
+    ):
+        """Where the ligand goes over the trajectory shown (:func:`boonza.sites`, as
+        ``boonza sites`` runs it), worked out here rather than read from a folder:
+        ``(report, density)``, the density a :class:`~boonza.viewer.maps.Map` of how
+        often a ligand's centre is at each point against what bulk explains.
+
+        Every site is measured in one frame of reference, the protein superposed on
+        ``align``.  So that a site is where it is drawn in every frame, the frames
+        shown are superposed the same way from here on (``report["refit"]`` when that
+        changed them): on the first frame as it is drawn, which is the reference the
+        sites are measured in.
+
+        ``stride`` reads every n-th frame; ``interval_ns`` is the time between the
+        trajectory's frames, and with it each site has its residence time and dG
+        (:func:`boonza.kinetics`).  One trajectory is one run: what `boonza sites`
+        says about agreement between runs is not here to be said."""
+        from ..kinetics import kinetics
+        from ..probemap import SOLVENT_NAMES
+        from ..sites import sites
+        from ..symmetry import DEFAULT_LIGAND
+        from .maps import Map
+
+        if self.trajectory is None or self.nframes < 2:
+            raise ValueError("binding sites are found over a trajectory: open the structure "
+                             "with its trajectory")  # fmt: skip
+        s = self.system
+        ligand = ligand or self.ligand or DEFAULT_LIGAND
+        if not align:
+            if len(s.select("protein and name CA")):
+                align = "protein and name CA"
+            else:  # coarse-grained: its backbone beads, without the ligand's own
+                from ..md.monitor import CG_BACKBONE
+
+                here = [n for n in CG_BACKBONE if len(s.select(f"name {n}"))]
+                align = f"(name {' '.join(here or CG_BACKBONE)}) and not ({ligand})"
+        for what, sel, least in (("the ligand", ligand, 1), ("the atoms to align on", align, 3)):
+            if len(s.select(sel)) < least:
+                raise ValueError(f"{what}: {sel!r} selects {len(s.select(sel))} atoms here")
+        stride = max(int(stride), 1)
+        with self._lock:
+            refit = self.fit != align
+            if refit:
+                self.set_glue(self.whole, self.center, align, self.glued)
+            reference = s.clone()
+            reference.positions = np.asarray(self.frame(0)[0], dtype=np.float64)
+            frames = np.arange(0, self.nframes, stride)
+            traj = self.trajectory
+            if hasattr(traj, "chunks"):
+                run = traj[::stride] if self.ids is None else _AtomsOf(traj[::stride], self.ids)
+            else:  # frames held in memory (a file of several structures)
+                run = MemoryTrajectory(traj.positions[::stride], traj.boxes[::stride])
+            pocket = f"not ({ligand}) and not resname {' '.join(SOLVENT_NAMES)}"
+            found = sites(s, [run], reference, ligand=ligand, align=align,
+                          enrichment=float(enrichment), pocket_protein=pocket,
+                          rank=rank)  # fmt: skip
+        protein = np.asarray(s.select(pocket).ids, dtype=np.int64)
+        xyz = np.asarray(reference.positions)[protein]
+        listed = []
+        for k, site in enumerate(found):
+            rows = found.frames(k)  # (run, copy, frame) of the frames read
+            # the frame to look at it in: where a copy sat nearest the site's densest point
+            near = np.linalg.norm(found.centroids[site.points] - site.peak_point(), axis=1)
+            around = site.pocket_points()
+            around = around if len(around) else np.asarray(site.center, float)[None]
+            lo, hi = around.min(0) - POCKET, around.max(0) + POCKET
+            box = np.flatnonzero(((xyz >= lo) & (xyz <= hi)).all(1))
+            close = np.zeros(len(box), bool)
+            for start in range(0, len(around), 256):
+                d = np.linalg.norm(xyz[box][:, None] - around[None, start : start + 256], axis=2)
+                close |= (d <= POCKET).any(1)
+            one = {"center": site.center.tolist(), "peak": site.peak_point().tolist(),
+                   "occupancy": site.occupancy, "volume": site.volume, "burial": site.burial,
+                   "copies": site.copies, "arrivals": site.arrivals, "spread": site.spread,
+                   "frame": int(frames[rows[int(np.argmin(near)), 2]]),
+                   "pocket": protein[box[close]].tolist()}  # fmt: skip
+            if interval_ns:
+                try:
+                    r = kinetics(s, found, k, interval_ns=float(interval_ns) * stride)
+                    one.update({"residence_ns": r.residence_ns, "dG": r.dG, "KD": r.KD,
+                                "dG_interval": list(r.dG_interval), "events": r.events,
+                                "consistent": bool(r.consistent)})  # fmt: skip
+                except ValueError as e:
+                    one["rates"] = str(e)
+            listed.append(one)
+        drift = np.asarray(found.drift if found.drift is not None else [], float)
+        report = {"sites": listed, "frames": int(len(frames)), "of": self.nframes,
+                  "stride": stride, "copies": int(len(np.unique(found.where[:, 1]))),
+                  "bulk": float((found.labels < 0).mean()) if len(found.labels) else 1.0,
+                  "drift": [float(np.median(drift)), float(drift.max())] if len(drift) else None,
+                  "ligand": ligand, "align": align, "enrichment": float(enrichment),
+                  "interval_ns": float(interval_ns) if interval_ns else None,
+                  "refit": refit}  # fmt: skip
+        d = found.density
+        # drawn first at what made a cell part of a site: that many times bulk, and
+        # never fewer visits than a site takes -- in a short run one visit to a cell
+        # is already many times bulk, and the map would be every place a copy passed
+        from ..sites import LEAST_COUNT
+
+        start = max(float(enrichment), LEAST_COUNT / max(float(d.expected), 1e-12))
+        density = Map("where the ligand goes", np.asarray(d.enrichment, np.float32),
+                      np.asarray(d.origin, float) + 0.5 * d.spacing, np.eye(3) * d.spacing,
+                      start=start)  # fmt: skip
+        return report, density
 
     def gbsa(self, model: str = "GBn2", salt: float = 0.0, frame: int = 0,
              all_frames: bool = False, stride: int = 1) -> dict:  # fmt: skip

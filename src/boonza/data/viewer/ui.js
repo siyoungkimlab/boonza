@@ -1246,6 +1246,92 @@ export function setupUI(app) {
     });
   }
 
+  // --- binding sites: where the ligand goes over the trajectory shown ------------------
+  //
+  // boonza sites, run here on the trajectory that is open rather than read from a folder
+  // it wrote: the sites as a table and as numbers in the view, and the density they were
+  // found in as a map (mapsPanel).  One trajectory is one run, and the panel says so:
+  // what the command says about runs agreeing is not here to be said.
+  function sitesPanel() {
+    panel("sites", "Binding Sites", body => {
+      const m = app.currentModel();
+      body.append(el("p", { className: "help" }, "Where the ligand goes over this trajectory, as boonza sites finds it: "
+        + "the places its centre is found many times more often than wandering through the box would explain, each "
+        + "with the pocket it sits in. Every copy of the ligand counts."));
+      if (!m?.topo || m.topo.nframes < 2) {
+        body.append(el("p", { className: "help" }, "This needs a trajectory: open the structure with one "
+          + "(boonza view solvated.dms trajectory.dcd)."));
+        return;
+      }
+      const saved = (k, d) => localStorage.getItem(`boonza.sites.${k}`) ?? d;
+      const field = (key, value, props = {}) => {
+        const box = el("input", { value: saved(key, value), spellcheck: false, ...props });
+        box.onchange = () => localStorage.setItem(`boonza.sites.${key}`, box.value);
+        return box;
+      };
+      const ligand = field("ligand", "", { style: "flex:1;min-width:230px", placeholder: "default: what is not polymer, water or ions" });
+      const align = field("align", "", { style: "flex:1;min-width:230px", placeholder: "default: protein and name CA (backbone beads if coarse-grained)" });
+      const enrichment = field("enrichment", 20, { type: "number", min: 1, step: 1, style: "width:60px" });
+      const stride = field("stride", 1, { type: "number", min: 1, step: 1, style: "width:60px" });
+      const interval = field("interval", "", { type: "number", min: 0, step: "any", style: "width:70px", placeholder: "none" });
+      const find = button("Find the sites", async () => {
+        try {
+          const read = Math.ceil(m.topo.nframes / Math.max(1, +stride.value || 1));
+          const out = await app.busy(`finding where the ligand goes over ${read} frames`, () => app.post("api/sites", {
+            m: m.index, ligand: ligand.value.trim(), align: align.value.trim(), enrichment: +enrichment.value || 20,
+            stride: Math.max(1, Math.round(+stride.value) || 1), interval_ns: +interval.value || null }));
+          m.sites = out;
+          for (const k of out.closed || []) { const old = state.maps[k]; if (old) { old.closed = true; old.values = old.drawn = null; } }
+          await app.addMaps(out.maps);
+          // the frames are superposed as the sites were measured: the ones in hand are not
+          if (out.refit) { m.frames.clear(); await app.setFrame(state.frame); } else app.rebuild();
+          sitesPanel();
+          if (panels.maps) mapsPanel();
+          app.message(out.sites.length ? `${out.sites.length} binding site${out.sites.length === 1 ? "" : "s"}: click one in the table to go to it`
+            : "no site: nowhere is the ligand found that much more often than bulk explains (a lower enrichment finds weaker ones)");
+        } catch (e) { app.message(e.message, true); }
+      }, "blue");
+      body.append(row(el("span", { className: "what" }, "ligand"), ligand),
+                  row(el("span", { className: "what" }, "align on"), align),
+                  row(el("span", { className: "what" }, "enrichment"), enrichment, el("span", {}, "× bulk"),
+                      el("span", { className: "what", style: "width:auto;margin-left:8px" }, "every"), stride, el("span", {}, "th frame")),
+                  row(el("span", { className: "what" }, "frames are"), interval, el("span", {}, "ns apart (for residence times and ΔG)")),
+                  row(find));
+      const got = m.sites;
+      if (!got) return;
+      const num = (v, d = 1) => v === null || v === undefined ? "–" : Number(v).toFixed(d);
+      const rates = got.interval_ns != null;
+      const heads = [["site", "as numbered in the view"], ["occupied", "share of the frames in which a copy is here"],
+        ["pocket Å³", "the room of the pocket it sits in"], ["burial", "how enclosed that pocket is: 1 shut in, 0 open water"],
+        ["copies", "ligand copies that visited"], ["arrivals", "separate visits: leaving and coming back counts twice"],
+        ...(rates ? [["stay ns", "residence time, from completed departures"], ["ΔG", "kcal/mol, from the rates on and off"]] : [])];
+      const table = el("table", { className: "sites-table" });
+      table.append(el("tr", {}, ...heads.map(([h, title]) => el("th", { title }, h))));
+      got.sites.forEach((s, k) => {
+        const cells = [k, `${(100 * s.occupancy).toFixed(1)}%`, s.volume ? num(s.volume, 0) : "–", s.volume ? num(s.burial, 2) : "–",
+          s.copies, s.arrivals, ...(rates ? [num(s.residence_ns, 1), s.dG == null ? "–" : `${s.dG > 0 ? "+" : ""}${num(s.dG, 2)}`] : [])];
+        const tr = el("tr", { title: (s.rates || (rates && s.dG == null ? "no rate: no departure or no arrival was completed in this trajectory. " : ""))
+          + `click: frame ${s.frame + 1}, where a copy sits in it, with the pocket's atoms selected` }, ...cells.map(c => el("td", {}, String(c))));
+        tr.onclick = async () => {
+          await app.setFrame(s.frame);
+          app.select(m, s.pocket, "set");
+          app.flyTo(s.center, 14);
+        };
+        table.append(tr);
+      });
+      const notes = [`${got.frames} of ${got.of} frames read, ${got.copies} ligand cop${got.copies === 1 ? "y" : "ies"}; `
+        + `${(100 * got.bulk).toFixed(0)}% of their time in bulk.`];
+      if (got.drift && got.drift[1] >= 2) notes.push(`The protein moved up to ${got.drift[1].toFixed(1)} Å from the first frame once superposed: `
+        + "its pockets are measured against a shape it no longer has.");
+      notes.push("One trajectory is one run: nothing here says whether another run would agree. boonza sites pools runs.");
+      if (got.refit) notes.push(`The frames are now superposed on ${got.align}, as the sites were measured, so a site stays where it is drawn.`);
+      body.append(el("h4", {}, got.sites.length ? "Sites" : "No site"), ...(got.sites.length ? [table] : []),
+                  el("p", { className: "help" }, notes.join(" ")),
+                  row(button("Density map…", () => mapsPanel()),
+                      button("Clear", () => { m.sites = null; app.rebuild(); sitesPanel(); })));
+    });
+  }
+
   // --- a minimization played back: the atoms as they moved, the energy by iteration ----------
   let playback = null;
   function stopPath() {
@@ -1399,6 +1485,7 @@ export function setupUI(app) {
       { label: "Minimize Ligand Only", run: () => minimize({ mode: "ligand" }) },
       { label: "Dynamics…", run: dynamicsPanel },
       { label: "Binding Energy (MM/GBSA)…", run: gbsaPanel },
+      { label: "Binding Sites (Free Binding)…", run: () => sitesPanel(), off: () => app.nframes() < 2 },
       { label: "Torsion Profile…", run: () => profilePanel() },
       { label: "Ramachandran Plot…", run: () => ramaPanel() },
       "-",

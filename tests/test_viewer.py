@@ -4546,3 +4546,79 @@ def test_a_density_map_is_drawn_over_the_models(served, tmp_path):
         # the mesh is the surface cut by the grid's planes: far fewer lines than edges
         assert 0 < part["lines"] < part["triangles"]
     assert got["none"] == 0  # a level nothing reaches draws nothing
+
+
+def test_binding_sites_are_found_on_the_trajectory_that_is_open(served, tmp_path):
+    """Analyze | Binding Sites runs boonza.sites on the trajectory shown, where the
+    command reads runs and writes a folder: the sites come back as a table, numbered in
+    the view, and the density they were found in becomes a map.  The frames are
+    superposed as the sites were measured, or a site would not be where it is drawn."""
+    from boonza.symmetry import DEFAULT_LIGAND
+
+    true = (np.array([6.0, 0.0, 0.0]), np.array([-2.0, 7.0, 1.0]))
+    s = boonza.peptide("AAAAAAAAAA")
+    s.positions = s.positions - s.positions.mean(0)
+    for _ in range(3):
+        s.append(boonza.from_smiles("c1ccccc1"))
+    s.cell = np.diag([40.0, 40.0, 40.0])
+    heavy = s.select(DEFAULT_LIGAND).ids
+    every = s.select("not protein").ids
+    centre = [heavy[np.asarray(s.fragids)[heavy] == f] for f in np.unique(s.fragids[heavy])]
+    whole = [every[np.asarray(s.fragids)[every] == f] for f in np.unique(s.fragids[every])]
+    base = s.positions.copy()
+    for c, mol in zip(centre, whole, strict=True):
+        base[mol] -= base[c].mean(0)
+    # two benzenes settle into two sites after frame 30, the third wanders, and the
+    # protein tumbles: nothing is where it was from one frame to the next unless fitted
+    r = np.random.default_rng(1)
+    frames = []
+    for k in range(150):
+        x = base.copy()
+        for ci, mol in enumerate(whole):
+            x[mol] += (true[ci] + r.normal(scale=0.4, size=3) if ci < 2 and k > 30
+                       else r.uniform(-18, 18, size=3))  # fmt: skip
+        a = r.uniform(0, 2 * np.pi)
+        spin = np.array([[np.cos(a), -np.sin(a), 0.0], [np.sin(a), np.cos(a), 0.0], [0, 0, 1.0]])
+        frames.append(x @ spin.T + r.normal(scale=0.05, size=3))
+    s.positions = frames[0]
+    with boonza.open_writer(tmp_path / "swim.dcd", s.natoms) as w:
+        for x in frames:
+            w.write(x, box=np.diag([40.0, 40.0, 40.0]))
+    session = viewer.Session(s, boonza.open_trajectory(tmp_path / "swim.dcd", s), title="swim")
+    v = viewer.Viewer([viewer.Model("swim", lambda: session)])
+    _get, post = served(v)
+
+    status, out = post("api/sites", {"m": 0, "interval_ns": 0.1})
+    assert status == 200 and len(out["sites"]) == 2
+    assert out["frames"] == 150 and out["copies"] == 3 and out["refit"] is True
+    assert session.fit == "protein and name CA" == out["align"]
+    for site in out["sites"]:
+        assert 0.7 < site["occupancy"] < 0.85 and site["volume"] > 0 and len(site["pocket"]) > 5
+        assert "residence_ns" in site and "dG" in site  # asked for with the interval
+        # in the frame the table goes to, as that frame is now drawn, a copy sits in it
+        pos = session.frame(site["frame"])[0]
+        near = min(np.linalg.norm(pos[c].mean(0) - site["center"]) for c in centre)
+        assert near < 1.5, near
+    # the density is a map of the view, drawn first where a cell became part of a site
+    assert out["map"] == 0 and out["maps"][0]["name"] == "where the ligand goes (swim)"
+    assert out["maps"][0]["level"] >= 20 and v.maps[0].of == 0
+    # found again (every other frame): the first map is closed, not left under the new one
+    status, again = post("api/sites", {"m": 0, "stride": 2})
+    assert again["frames"] == 75 and again["closed"] == [0] and again["map"] == 1
+    assert again["refit"] is False and v.maps[0].closed and "residence_ns" not in again["sites"][0]
+    assert len(again["sites"]) == 2
+    # a structure alone has no trajectory to find them over, and says so
+    alone = viewer.Viewer([viewer.Model("one", lambda: viewer.Session(s))])
+    with pytest.raises(ValueError, match="over a trajectory"):
+        alone.binding_sites(0)
+    with pytest.raises(ValueError, match="the ligand: 'resname XYZ' selects 0 atoms"):
+        v.binding_sites(0, ligand="resname XYZ")
+
+    here = Path(boonza.__file__).parent / "data/viewer"
+    ui = (here / "ui.js").read_text(encoding="utf-8")
+    main = (here / "main.js").read_text(encoding="utf-8")
+    assert '{ label: "Binding Sites (Free Binding)…", run: () => sitesPanel(),' in ui
+    # frames in hand were superposed otherwise: they are fetched again
+    assert "if (out.refit) { m.frames.clear(); await app.setFrame(state.frame); }" in ui
+    assert "One trajectory is one run" in ui
+    assert 'addLabel(s.center, `site ${k}`, "pocket")' in main
