@@ -4476,6 +4476,20 @@ def test_a_density_map_is_drawn_over_the_models(served, tmp_path):
     assert json.loads(get("api/models")[2])["maps"][0]["closed"] and get("api/map?i=0")[0] == 404
     assert get("api/map?i=1")[0] == 200
 
+    # a saved session carries the open maps' grids, and the page's state their level and
+    # look: opened again, a map is where it was without the file it came from
+    saved = v.save_session(tmp_path / "s.bview", {"maps": {"1": {"level": 0.25, "style": "mesh"}}})
+    (tmp_path / "density.dx").unlink()
+    back = viewer.from_paths([saved])
+    assert [x.name for x in back.maps] == ["density.dx"] and not back.maps[0].closed
+    assert np.array_equal(back.maps[0].values, m.values)
+    assert back.maps[0].origin.tolist() == [1, 2, 3]
+    assert back.page["mapIndices"] == [1] and back.page["maps"]["1"]["level"] == 0.25
+    # opened into a view that already has maps, the page is told where the new ones start
+    v.open(saved)
+    assert v.page["mapOffset"] == 2 and len(v.maps) == 3
+    _write_dx(tmp_path / "density.dx", values)
+
     # the command line sets maps aside, so a structure and its trajectory are still that
     cli = (Path(boonza.__file__).parent / "cli.py").read_text(encoding="utf-8")
     assert "paths = [p for p in paths if not (os.path.isfile(p) and is_map(p))]" in cli
@@ -4486,6 +4500,7 @@ def test_a_density_map_is_drawn_over_the_models(served, tmp_path):
     assert "scene.layers.push(...maps);" in main and "await addMaps(listing.maps)" in main
     assert '{ label: "Density Maps…", run: () => mapsPanel() }' in ui
     assert "const maps = await app.addMaps(out.maps);" in ui
+    assert "state.maps[(page.mapOffset || 0) + at]" in main and "maps: Object.fromEntries(" in main
 
     node = shutil.which("node")
     if node is None:

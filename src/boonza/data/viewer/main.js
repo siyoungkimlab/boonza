@@ -1489,6 +1489,9 @@ function pageState() {
     hydrogens: state.hydrogens, contacts: state.contacts, labelMode: state.labelMode, masks: state.masks,
     fog: renderer.fog, cell: !!state.cell, membrane: state.membrane, views: state.views,
     meters: state.meters.map(x => ({ m: x.model.index, atoms: x.atoms })), models,
+    // each open map's level and look, by its index (the grids are in the session file)
+    maps: Object.fromEntries(state.maps.filter(m => !m.closed).map(m =>
+      [m.index, { level: m.level, shown: m.shown, style: m.style, color: m.color, alpha: m.alpha, both: m.both }])),
   };
 }
 
@@ -1546,6 +1549,12 @@ async function restorePage(page) {
     aggregate(m);
   }
   state.meters = (page.meters || []).map(x => ({ model: state.models[where(x.m)], atoms: x.atoms })).filter(x => x.model);
+  for (const [old, saved] of Object.entries(page.maps || {})) {
+    const at = (page.mapIndices || []).indexOf(Number(old));
+    const map = at < 0 ? null : state.maps[(page.mapOffset || 0) + at];
+    if (map) Object.assign(map, saved);
+  }
+  if (Object.keys(page.maps || {}).length) app.onMaps();
   Object.assign(state, { hydrogens: page.hydrogens ?? state.hydrogens, contacts: !!page.contacts,
                          labelMode: page.labelMode || state.labelMode, masks: page.masks || state.masks,
                          cell: !!page.cell, membrane: page.membrane || null,

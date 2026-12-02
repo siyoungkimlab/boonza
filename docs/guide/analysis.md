@@ -383,7 +383,8 @@ The level starts three standard deviations over the map's mean and follows a
 slider (Window | Density Maps), where the surface can also be turned into a
 mesh, recoloured or made more see-through. Any `.dx` map opens the same way,
 from the command line or File | Open; one with both signs (an electrostatic
-potential) can be drawn at minus the level too, in red.
+potential) can be drawn at minus the level too, in red. A saved session
+(File | Save Session) keeps its maps, with their levels.
 
 ## Comparing different molecules
 

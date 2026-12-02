@@ -194,8 +194,11 @@ class Viewer:
 
     def save_session(self, path, page: dict) -> str:
         """The whole session in one file (a zip): every open model as it is now (DMS,
-        edits included; a trajectory by its path), and the page's state (``page``:
-        what each atom shows, colours, selection, meters, the camera)."""
+        edits included; a trajectory by its path), every open density map (its grid,
+        so the session does not depend on the file it came from), and the page's state
+        (``page``: what each atom shows, colours, selection, meters, the camera, each
+        map's level and look)."""
+        import io
         import tempfile
         import zipfile
 
@@ -227,9 +230,20 @@ class Viewer:
                     "radii": s.radii.tolist() if s.radii is not None else None,
                     "glue": {"whole": s.whole, "center": s.center, "fit": s.fit},
                 })  # fmt: skip
+            kept = []
+            for k, m in enumerate(self.maps):
+                if m.closed:
+                    continue
+                grid = io.BytesIO()
+                np.save(grid, np.asarray(m.values, np.float32))
+                z.writestr(f"maps/map{k}.npy", grid.getvalue())
+                kept.append({"index": k, "name": m.name, "file": f"maps/map{k}.npy",
+                             "path": m.path, "origin": m.origin.tolist(),
+                             "delta": m.delta.tolist()})  # fmt: skip
             z.writestr("session.json", json.dumps({
                 "format": "boonza view session", "version": 1, "title": self.title,
-                "columns": self.columns, "models": entries, "page": page}))  # fmt: skip
+                "columns": self.columns, "models": entries, "maps": kept,
+                "page": page}))  # fmt: skip
         return str(path)
 
     def open(self, path) -> list[int]:
@@ -241,10 +255,11 @@ class Viewer:
         if not path.exists():
             raise FileNotFoundError(path)
         opened = from_paths([path])
-        self.maps += opened.maps  # a map is drawn over the models: it adds none
         new = opened.models
         if opened.page is not None:  # a session: its page state, by the new indices
-            self.page = {**opened.page, "offset": len(self.models)}
+            self.page = {**opened.page, "offset": len(self.models),
+                         "mapOffset": len(self.maps)}  # fmt: skip
+        self.maps += opened.maps  # a map is drawn over the models: it adds none
         start = len(self.models)
         self.models += new
         for m in new:  # receptors by index in what was opened: now after what is here
@@ -1087,6 +1102,12 @@ def from_session(path) -> Viewer:
     # the page keys its state by the models' old indices: now 0, 1, 2 ... in order
     page = spec.get("page") or {}
     page["indices"] = [e["index"] for e in spec["models"]]
+    from .maps import Map
+
+    for e in spec.get("maps", []):  # (none in a session saved before maps)
+        v.maps.append(Map(e["name"], np.load(tmp / e["file"]), np.array(e["origin"], float),
+                          np.array(e["delta"], float), path=e.get("path", "")))  # fmt: skip
+    page["mapIndices"] = [e["index"] for e in spec.get("maps", [])]
     v.page = page
     return v
 
