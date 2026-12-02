@@ -6,6 +6,7 @@
 
 import { colorAtoms, colorResidues, isColor, named } from "./colors.js";
 import { MOUSE_MODES } from "./mouse.js";
+import { canEncode, crc32, h264, zipper } from "./movie.js";
 import { GRIDS } from "./surface.js";
 
 const $ = id => document.getElementById(id);
@@ -514,6 +515,8 @@ export function setupUI(app) {
   const PICTURE_SIZES = [["view3", "3 × the view"], ["view2", "2 × the view"], ["view4", "4 × the view"],
     ["col1", "1 journal column (3.5 in)"], ["col2", "2 journal columns (7 in)"],
     ["slide", "slide (1920 × 1080)"], ["uhd", "3840 × 2160"], ["custom", "custom"]];
+  const MOVIE_SIZES = [["view", "the view"], ["view2", "2 × the view"], ["720", "1280 × 720"], ["1080", "1920 × 1080"],
+    ["2160", "3840 × 2160"]];
   function renderPanel() {
     panel("picture", "Render", body => {
       const w0 = app.canvas.clientWidth, h0 = app.canvas.clientHeight;
@@ -618,6 +621,119 @@ export function setupUI(app) {
       body.append(row(go, copy));
       body.append(el("p", { className: "help" }, "Drawn in tiles at several samples per pixel, so any size is sharp: "
         + "rounder sticks and ribbons than on screen, lines drawn as thin sticks, the selection's pink left out."));
+
+      // a movie: that picture of each frame of the trajectory, of the view turning, or both
+      const traj = app.nframes() > 1;
+      const number = (value, min, max, key = null, w = 50) => {
+        const box = el("input", { type: "number", min, max, value: key ? saved(key, value) : value, style: `width:${w}px` });
+        box.oninput = () => { if (key) keep(key, box.value); plan(); };
+        return box;
+      };
+      const first = number(1, 1, app.nframes(), null, 62), last = number(app.nframes(), 1, app.nframes(), null, 62);
+      const step = number(Math.max(1, parseInt($("stride").value) || 1), 1, app.nframes());
+      const turn = select([...(traj ? [["none", "no turning"]] : []), ["spin", "a full turn"], ["rock", "rocking"]],
+                          saved("turn", traj ? "none" : "spin"));
+      const period = number(6, 0.5, 600, "period"), swing = number(20, 1, 180, "swing");
+      const every = el("span", {}, "every"), seconds = el("span", {}, "s"), by = el("span", {}, "by ±"), degrees = el("span", {}, "°");
+      const movieSize = select(MOVIE_SIZES, saved("movieSize", "view"));
+      const fps = number(30, 1, 120, "fps", 46);
+      const format = select([["mp4", "MP4 (H.264)"], ["zip", "PNG frames (zip)"]], canEncode() ? saved("movie", "mp4") : "zip");
+      format.options[0].disabled = !canEncode();
+      const length = el("p", { className: "help" });
+      // what the movie is: its pictures (a frame of the trajectory each, when there is
+      // one), the angle the view is turned by in each, and their size
+      const plan = () => {
+        const f = Math.min(Math.max(+fps.value || 30, 1), 120), per = Math.max(+period.value || 6, 0.1) * f;
+        let frames = null;
+        if (traj) {
+          const n = app.nframes(), a = Math.min(Math.max(Math.round(+first.value) || 1, 1), n);
+          const b = Math.min(Math.max(Math.round(+last.value) || n, a), n), s = Math.max(1, Math.round(+step.value) || 1);
+          frames = [];
+          for (let i = a; i <= b; i += s) frames.push(i - 1);
+        }
+        const count = frames ? frames.length : Math.max(2, Math.round(per));
+        const amp = Math.min(Math.max(+swing.value || 20, 0), 180) * Math.PI / 180;
+        const angle = k => turn.value === "spin" ? 2 * Math.PI * k / per : turn.value === "rock" ? amp * Math.sin(2 * Math.PI * k / per) : 0;
+        const cw = app.canvas.clientWidth, ch = app.canvas.clientHeight, v = movieSize.value;
+        let [w, h] = v === "view" ? [cw, ch] : v === "view2" ? [2 * cw, 2 * ch] : [Math.round(+v * 16 / 9), +v];
+        if (format.value === "mp4") { w -= w % 2; h -= h % 2; }  // H.264 takes even sizes
+        for (const x of [every, period, seconds]) x.style.display = turn.value === "none" ? "none" : "";
+        for (const x of [by, swing, degrees]) x.style.display = turn.value === "rock" ? "" : "none";
+        length.textContent = `${count} pictures of ${w} × ${h}: ${(count / f).toFixed(1)} s at ${f} a second`
+          + (traj || turn.value === "spin" ? "" : " (one swing each way)");
+        return { fps: f, frames, count, angle, w, h };
+      };
+      turn.onchange = () => { keep("turn", turn.value); plan(); };
+      movieSize.onchange = () => { keep("movieSize", movieSize.value); plan(); };
+      format.onchange = () => { keep("movie", format.value); plan(); };
+      let filming = null;  // the movie being made: { stop } once Stop is pressed
+      const film = button("Save Movie", async () => {
+        if (filming) { filming.stop = true; return; }
+        const job = filming = { stop: false };
+        film.textContent = "Stop";
+        const cam = app.camera, home = { rot: cam.rot, center: cam.center, frame: state.frame };
+        let sink = null, said = null, moved = false;
+        try {
+          const p = plan(), mp = format.value === "mp4";
+          if (!(p.w >= 16 && p.h >= 16)) throw new Error("the view is too small for a movie");
+          const name = (state.title || app.currentModel()?.name || "boonza").replace(/[\s:/·+]+/g, "_").replace(/_+$/, "");
+          // an MP4 has no see-through background: the view's stands in for it
+          const transparent = !mp && back.value === "none";
+          const bg = { white: [1, 1, 1], black: [0, 0, 0] }[back.value] || null;
+          const dark = back.value === "black" || (!transparent && back.value !== "white" && document.body.classList.contains("dark"));
+          const px = (+font.value || 8) / 8 * 11 * p.h / app.canvas.clientHeight;  // 8 pt: as large as on screen
+          if (state.playing) app.play();
+          while (state.loading) await new Promise(ok => setTimeout(ok, 10));
+          sink = mp ? await h264(p.w, p.h, p.fps) : zipper();
+          const digits = String(p.count).length;
+          await app.withPictureScenes(async r => {
+            for (let k = 0; k < p.count && !job.stop; k++) {
+              if (p.frames) {
+                moved = true;
+                await app.setFrame(p.frames[k]);
+                if (state.frame !== p.frames[k]) throw new Error(`frame ${p.frames[k] + 1} could not be shown: the movie stops there`);
+              }
+              cam.rot = home.rot.slice(); cam.center = home.center.slice();
+              cam.rotate(0, 1, 0, p.angle(k));
+              const pic = r.picture(cam, p.w, p.h, { outline: outline.checked, ao: ao.checked, background: bg, transparent,
+                                                     fog: fog.checked, quality: +quality.value });
+              if (labels.checked) drawLabels(pic, px, dark);
+              if (mp) await sink.add(pic.getContext("2d").getImageData(0, 0, p.w, p.h).data);
+              else {
+                const png = await new Promise(ok => pic.toBlob(ok, "image/png"));
+                sink.add(`${name}-${String(k + 1).padStart(digits, "0")}.png`, new Uint8Array(await png.arrayBuffer()));
+              }
+              app.message(`movie: picture ${k + 1} of ${p.count} drawn (Stop ends it)`);
+              await new Promise(ok => setTimeout(ok, 0));  // the message, and a press of Stop
+            }
+          });
+          if (job.stop) said = ["the movie was stopped: nothing saved"];
+          else {
+            const blob = await sink.finish(), file = mp ? `${name}.mp4` : `${name}-frames.zip`;
+            sink = null;
+            el("a", { href: URL.createObjectURL(blob), download: file }).click();
+            said = [`saved ${file} to your downloads: ${p.count} pictures of ${p.w} × ${p.h}, `
+              + (mp ? `${(p.count / p.fps).toFixed(1)} s` : `to join at ${p.fps} a second`) + `, ${(blob.size / 1e6).toFixed(1)} MB`];
+          }
+        } catch (e) { said = [e.message, true]; }
+        sink?.cancel?.();
+        cam.rot = home.rot; cam.center = home.center;
+        filming = null; film.textContent = "Save Movie";
+        if (moved) await app.setFrame(home.frame);
+        app.message(...said);
+        app.draw();
+      }, "blue");
+      body.append(el("h4", {}, "Movie"));
+      if (traj) body.append(row(el("span", { className: "what" }, "frames"), first, el("span", {}, "to"), last, el("span", {}, "step"), step));
+      body.append(row(el("span", { className: "what" }, "view"), turn, every, period, seconds, by, swing, degrees));
+      body.append(row(el("span", { className: "what" }, "size"), movieSize, fps, el("span", {}, "pictures a second")));
+      body.append(row(el("span", { className: "what" }, "file"), format));
+      body.append(length, row(film));
+      body.append(el("p", { className: "help" }, "Each picture is drawn as above (quality, background, outlines, labels), so a movie takes a "
+        + "while: a second or so a picture at the larger sizes. The view turns about its upright axis. "
+        + (canEncode() ? "" : "This browser has no video encoder for this page (it needs localhost or https), so the frames are saved for "
+          + "another program to join: ffmpeg -framerate 30 -pattern_type glob -i '*.png' -pix_fmt yuv420p movie.mp4")));
+      plan();
       fill();
     });
   }
@@ -642,17 +758,12 @@ export function setupUI(app) {
   }
 
   // a PNG with its resolution (a pHYs chunk after IHDR), so it places at its size in print
-  const CRC = (() => {
-    const table = new Uint32Array(256);
-    for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; table[n] = c >>> 0; }
-    return bytes => { let c = 0xffffffff; for (const b of bytes) c = table[(c ^ b) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
-  })();
   function withDpi(png, dpi) {
     const chunk = new Uint8Array(21), view = new DataView(chunk.buffer), ppm = Math.round(dpi / 0.0254);
     view.setUint32(0, 9);
     chunk.set([0x70, 0x48, 0x59, 0x73], 4);  // "pHYs"
     view.setUint32(8, ppm); view.setUint32(12, ppm); chunk[16] = 1;  // per meter
-    view.setUint32(17, CRC(chunk.subarray(4, 17)));
+    view.setUint32(17, crc32(chunk.subarray(4, 17)));
     const out = new Uint8Array(png.length + 21);
     out.set(png.subarray(0, 33)); out.set(chunk, 33); out.set(png.subarray(33), 54);
     return out;
