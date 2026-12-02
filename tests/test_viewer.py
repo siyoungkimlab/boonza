@@ -3757,6 +3757,44 @@ def test_the_series_table_carries_the_computed_properties(served):
     assert computed["BBB permeant"] == "yes"  # propranolol is CNS-active
 
 
+def test_the_report_carries_the_fields_the_sdf_came_with(tmp_path):
+    """An SDF's data fields (a measured IC50, a docking score, an ID) are what the
+    chemist already knows about each design.  The page showed only what it computed, so
+    the numbers the series was opened for were missing from its own report."""
+    scored = tmp_path / "scored.sdf"
+    rows = [("CCO", {"IC50": 12.5, "ID": "d<0>", "MW": 46.5}), ("CCN", {"IC50": 3.25, "ID": "d1"})]
+    for k, (smi, fields) in enumerate(rows):
+        m = boonza.from_smiles(smi)
+        m._ct_props[0] = dict(fields)
+        boonza.save(m, scored, append=k > 0)
+    v = viewer.Viewer([])
+    added = v.open(scored)
+    page = v.series_report(v.models[added[0]].group)
+    # columns of the table, after the computed ones; numbers sort as numbers
+    assert '<th class="n" data-label="IC50" title="from the file, as given">' in page
+    assert '<th data-label="ID" title="from the file, as given">' in page
+    assert '<td class="n">12.5</td>' in page and '<td class="n">3.25</td>' in page
+    assert "d&lt;0&gt;" in page and "d<0>" not in page  # as text, never as markup
+    # a field named like a computed property stands beside it rather than replacing it
+    assert 'data-label="MW (file)"' in page and 'data-label="MW"' in page
+    assert '<td class="n">46.07</td>' in page and '<td class="n">46.5</td>' in page
+    # a panel of its own under each design, and an axis of the plot when it is a number
+    assert page.count("From the file</p>") == 2
+    assert "<tr><th>IC50</th><td>3.25</td></tr>" in page
+    assert '<option value="IC50">IC50</option>' in page
+    assert '<option value="ID">' not in page
+    # and the page says these were given, not estimated
+    assert "shown as it was given" in page
+    # a series made in the view has no such fields, and the page does not pretend to
+    from rdkit import Chem
+
+    from boonza.viewer import admet
+
+    mol = Chem.MolFromSmiles("CCO")
+    plain = admet.report_html([("LIG1", "CCO", "", admet.properties(mol), mol)], "series 1")
+    assert "From the file" not in plain and "shown as it was given" not in plain
+
+
 def test_the_html_button_sits_beside_the_sdf_one():
     """Both live on the series' header in the model list, and the report is in the
     series' menu as well."""

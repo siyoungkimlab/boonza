@@ -2042,7 +2042,33 @@ def _plot_data(designs, columns) -> tuple[str, str, str]:
     return dump(rows), dump(numeric), dump(rules)
 
 
-def report_html(designs, group: str, ph: float = 7.4, title: str = "") -> str:
+def _file_fields(designs, fields) -> tuple[list[dict], list[str]]:
+    """The data fields each design's file came with, as the report shows them: one dict
+    a design, and every field's name in the order first met.  A field named like
+    something computed here (a file's own ``MW``) is shown as ``MW (file)``, so the two
+    stand side by side and neither replaces the other."""
+    computed = {"name", "note", "caveats"}
+    for _n, _s, _o, p, _m in designs:
+        computed.update(p)
+    given, names = [], []
+    for k in range(len(designs)):
+        mine = {}
+        for key, value in ((fields[k] if fields and k < len(fields) else None) or {}).items():
+            if value is None or value == "":
+                continue
+            label = f"{key} (file)" if key in computed else str(key)
+            mine[label] = value
+            if label not in names:
+                names.append(label)
+        given.append(mine)
+    return given, names
+
+
+def _is_number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def report_html(designs, group: str, ph: float = 7.4, title: str = "", fields=None) -> str:
     """A whole series as one self-contained HTML page: the BOILED-Egg, a plot of any
     property against any other, a sortable table of every design, and a panel each.
 
@@ -2050,8 +2076,15 @@ def report_html(designs, group: str, ph: float = 7.4, title: str = "") -> str:
     them; ``mol`` may be None, and then that design has no drawing.  The page carries
     its own style and the structures as inline SVG, so it opens anywhere, offline, and
     can be emailed as one file.  Clicking a design anywhere -- a row of the table, a
-    point of either plot -- goes to its panel."""
+    point of either plot -- goes to its panel.
+
+    ``fields``: a dict for each design, of what its file said about it (an SDF's data
+    fields: a measured IC50, a docking score).  They are shown as given, beside what is
+    computed: columns of the table, axes of the plot when they are numbers, and a panel
+    of their own in each design."""
     import datetime
+
+    given, file_columns = _file_fields(designs, fields)
 
     everything: list[str] = []
     for _n, _s, _o, p, _m in designs:
@@ -2063,7 +2096,12 @@ def report_html(designs, group: str, ph: float = 7.4, title: str = "") -> str:
                "QED", "synthetic accessibility", "Lipinski violations", "PAINS"}  # fmt: skip
     when = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
     head = _escape(title or group)
-    data, axes, rules = _plot_data(designs, everything)
+    file_numeric = {c for c in file_columns
+                    if all(_is_number(g[c]) for g in given if c in g)}  # fmt: skip
+    # the plot takes a file's numbers as it takes the computed ones
+    data, axes, rules = _plot_data(
+        [(n, s, o, {**p, **g}, m) for (n, s, o, p, m), g in zip(designs, given, strict=True)],
+        [*everything, *file_columns])  # fmt: skip
 
     out = [
         '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">',
@@ -2075,7 +2113,14 @@ def report_html(designs, group: str, ph: float = 7.4, title: str = "") -> str:
         f'<p class="sub">{len(designs)} design{"" if len(designs) == 1 else "s"} &middot; '
         f"properties computed at pH {ph:g} &middot; {when} &middot; boonza</p>",
         '<p class="sub">Every number here is estimated from the structure alone. '
-        "Treat them as a way to rank designs against each other, not as measurements.</p>",
+        "Treat them as a way to rank designs against each other, not as measurements."
+        + (
+            " The exception is what came with the file &mdash; the table's last columns, "
+            "and <em>From the file</em> under each design &mdash; shown as it was given."
+            if file_columns
+            else ""
+        )
+        + "</p>",
         '</div><div class="tools">',
         '<label class="switch" for="spots"><input type="checkbox" id="spots" checked>'
         "metabolic soft spots</label>",
@@ -2095,6 +2140,11 @@ def report_html(designs, group: str, ph: float = 7.4, title: str = "") -> str:
         cls = ' class="n"' if c in numeric else ""
         out.append(f'<th{cls} data-label="{_escape(c)}">{_escape(c)}'
                    '<span class="arrow"></span></th>')  # fmt: skip
+        if c == columns[-1]:  # the file's own fields: after what is computed, before the note
+            for d in file_columns:
+                cls = ' class="n"' if d in file_numeric else ""
+                out.append(f'<th{cls} data-label="{_escape(d)}" title="from the file, as given">'
+                           f'{_escape(d)}<span class="arrow"></span></th>')  # fmt: skip
     out.append("</tr></thead><tbody>")
     for k, (name, _smiles, note, props, _mol) in enumerate(designs):
         out.append(f'<tr data-design="{k}" data-row="{k}">')
@@ -2106,6 +2156,9 @@ def report_html(designs, group: str, ph: float = 7.4, title: str = "") -> str:
                            f"{_escape(value)}</td>")  # fmt: skip
                 continue
             out.append(f"<td{cls}>{_escape(value)}</td>")
+        for d in file_columns:
+            cls = ' class="n"' if d in file_numeric else ""
+            out.append(f"<td{cls}>{_escape(given[k].get(d, ''))}</td>")
         if notes:
             out.append(f"<td>{_escape(note or '')}</td>")
         out.append("</tr>")
@@ -2113,7 +2166,7 @@ def report_html(designs, group: str, ph: float = 7.4, title: str = "") -> str:
 
     # any property against any other
     if len(axes) > 2:
-        pick = [c for c in everything if f'"{c}"' in axes]
+        pick = [c for c in [*everything, *file_columns] if f'"{c}"' in axes]
         default_x = "cLogP" if "cLogP" in pick else pick[0]
         default_y = "logD" if "logD" in pick else pick[min(1, len(pick) - 1)]
         out.append("<h2>One property against another</h2>")
@@ -2194,6 +2247,11 @@ def report_html(designs, group: str, ph: float = 7.4, title: str = "") -> str:
                     lab = f"Log D (pH {ph:g})"
                 out.append(f"<tr><th>{lab}</th><td{_verdict_class(value)}>"
                            f"{_escape(value)}</td></tr>")  # fmt: skip
+            out.append("</table></div>")
+        if given[k]:
+            out.append('<div class="panel"><p class="pt2">From the file</p><table>')
+            for key, value in given[k].items():
+                out.append(f"<tr><th>{_escape(key)}</th><td>{_escape(value)}</td></tr>")
             out.append("</table></div>")
         out.append("</div>")
         if spots or conjugates:
