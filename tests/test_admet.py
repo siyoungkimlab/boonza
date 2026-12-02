@@ -243,6 +243,12 @@ def test_any_property_can_go_on_either_axis():
     designs = [(f"2PM{k}", IMATINIB, "", admet.properties(mol), mol) for k in (1, 2, 3)]
     page = admet.report_html(designs, "series 1")
     assert 'id="plot-x"' in page and 'id="plot-y"' in page and 'id="plot"' in page
+    # either axis can be logarithmic (a measured IC50 runs over orders of magnitude); what
+    # a log axis cannot place, zero and below, is left out and counted, not drawn at the edge
+    assert 'id="plot-x-log"' in page and 'id="plot-y-log"' in page
+    assert "function logTicks(lo, hi)" in page and "(ly ? logTicks : ticks)(ay[0], ay[1])" in page
+    assert "if ((lx && x <= 0) || (ly && y <= 0)) { dropped++; continue; }" in page
+    assert "a log axis takes only values above zero" in page
     for column in ("MW", "cLogP", "logD", "TPSA", "QED"):
         assert f'<option value="{column}"' in page, column
     # the data the plot draws from is in the page, with nothing that could close the

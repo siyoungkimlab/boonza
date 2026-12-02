@@ -1880,6 +1880,7 @@ _JS = r"""
 
   // --- any property against any other ---------------------------------------------------
   var xs = document.getElementById('plot-x'), ys = document.getElementById('plot-y');
+  var xlog = document.getElementById('plot-x-log'), ylog = document.getElementById('plot-y-log');
   var holder = document.getElementById('plot');
   function css(name) {
     return getComputedStyle(root).getPropertyValue(name).trim() || '#888';
@@ -1887,16 +1888,24 @@ _JS = r"""
   function plot() {
     if (!holder || !xs || !ys) return;
     var kx = xs.value, ky = ys.value;
-    var pts = [];
+    // a log axis (an IC50 over orders of magnitude) has no place for zero or below:
+    // those designs are left out, and the plot says how many
+    var lx = !!(xlog && xlog.checked), ly = !!(ylog && ylog.checked);
+    var pts = [], dropped = 0;
     for (var i = 0; i < DATA.length; i++) {
       var x = DATA[i].p[kx], y = DATA[i].p[ky];
       if (typeof x === 'number' && typeof y === 'number') {
+        if ((lx && x <= 0) || (ly && y <= 0)) { dropped++; continue; }
         pts.push({ i: DATA[i].i, name: DATA[i].n, x: x, y: y });
       }
     }
-    if (!pts.length) { holder.innerHTML = '<p class="sub">nothing to plot here.</p>'; return; }
+    var left = dropped ? '<p class="sub">' + dropped + (dropped === 1 ? ' design is' : ' designs are')
+      + ' left out: a log axis takes only values above zero.</p>' : '';
+    if (!pts.length) { holder.innerHTML = left || '<p class="sub">nothing to plot here.</p>'; return; }
+    var log10 = function (v) { return Math.log(v) / Math.LN10; };
+    var tx = function (v) { return lx ? log10(v) : v; }, ty = function (v) { return ly ? log10(v) : v; };
     var W = 560, H = 330, L = 58, R = 14, T = 14, B = 40;
-    var xv = pts.map(function (p) { return p.x; }), yv = pts.map(function (p) { return p.y; });
+    var xv = pts.map(function (p) { return tx(p.x); }), yv = pts.map(function (p) { return ty(p.y); });
     function span(v) {
       var lo = Math.min.apply(null, v), hi = Math.max.apply(null, v);
       if (lo === hi) { lo -= 1; hi += 1; }
@@ -1904,15 +1913,29 @@ _JS = r"""
       return [lo - pad, hi + pad];
     }
     var ax = span(xv), ay = span(yv);
-    var sx = function (v) { return L + (v - ax[0]) / (ax[1] - ax[0]) * (W - L - R); };
-    var sy = function (v) { return H - B - (v - ay[0]) / (ay[1] - ay[0]) * (H - T - B); };
+    var sx = function (v) { return L + (tx(v) - ax[0]) / (ax[1] - ax[0]) * (W - L - R); };
+    var sy = function (v) { return H - B - (ty(v) - ay[0]) / (ay[1] - ay[0]) * (H - T - B); };
     function ticks(lo, hi) {
       var step = Math.pow(10, Math.floor(Math.log(Math.abs(hi - lo) / 4) / Math.LN10));
       var k = (hi - lo) / step;
       if (k > 8) step *= 5; else if (k > 4) step *= 2;
       var out = [], start = Math.ceil(lo / step) * step;
-      for (var v = start; v <= hi + step * 1e-6 && out.length < 12; v += step) out.push(v);
+      for (var v = start; v <= hi + step * 1e-6 && out.length < 12; v += step) {
+        out.push(Math.abs(v) < step * 1e-6 ? 0 : v);  // zero, not what is left of the sum
+      }
       return out;
+    }
+    // on a log axis (lo and hi are its ends as powers of ten): the decades, with 2 and
+    // 5 between them when there are few, and plain ticks when it spans less than one
+    function logTicks(lo, hi) {
+      var out = [], every = Math.max(1, Math.ceil((hi - lo) / 8)), mult = hi - lo < 2.5 ? [1, 2, 5] : [1];
+      for (var e = Math.floor(lo); e <= Math.ceil(hi); e += every) {
+        mult.forEach(function (m) {
+          var v = m * Math.pow(10, e), at = log10(v);
+          if (at >= lo - 1e-9 && at <= hi + 1e-9) out.push(v);
+        });
+      }
+      return out.length > 1 ? out : ticks(Math.pow(10, lo), Math.pow(10, hi));
     }
     function label(v) {
       return Math.abs(v) >= 1000 || (v !== 0 && Math.abs(v) < 0.01)
@@ -1924,14 +1947,14 @@ _JS = r"""
              + ky + ' against ' + kx + '">'];
     s.push('<rect x="' + L + '" y="' + T + '" width="' + (W - L - R) + '" height="'
            + (H - T - B) + '" fill="none" stroke="' + line + '"/>');
-    ticks(ax[0], ax[1]).forEach(function (v) {
+    (lx ? logTicks : ticks)(ax[0], ax[1]).forEach(function (v) {
       s.push('<line x1="' + sx(v).toFixed(1) + '" y1="' + T + '" x2="' + sx(v).toFixed(1)
              + '" y2="' + (H - B) + '" stroke="' + line + '" stroke-width="0.6"/>'
              + '<text x="' + sx(v).toFixed(1) + '" y="' + (H - B + 15)
              + '" text-anchor="middle" font-size="10" fill="' + muted + '">'
              + label(v) + '</text>');
     });
-    ticks(ay[0], ay[1]).forEach(function (v) {
+    (ly ? logTicks : ticks)(ay[0], ay[1]).forEach(function (v) {
       s.push('<line x1="' + L + '" y1="' + sy(v).toFixed(1) + '" x2="' + (W - R) + '" y2="'
              + sy(v).toFixed(1) + '" stroke="' + line + '" stroke-width="0.6"/>'
              + '<text x="' + (L - 6) + '" y="' + (sy(v) + 3.5).toFixed(1)
@@ -1950,10 +1973,12 @@ _JS = r"""
              + ' — click to go to it</title></circle>');
     });
     s.push('</svg>');
-    holder.innerHTML = s.join('');
+    holder.innerHTML = s.join('') + left;
   }
   if (xs && ys) {
     xs.onchange = ys.onchange = plot;
+    if (xlog) xlog.onchange = plot;
+    if (ylog) ylog.onchange = plot;
     plot();
   }
 })();
@@ -2178,6 +2203,9 @@ def report_html(designs, group: str, ph: float = 7.4, title: str = "", fields=No
                 mark = " selected" if c == chosen else ""
                 out.append(f'<option value="{_escape(c)}"{mark}>{_escape(c)}</option>')
             out.append("</select>")
+            out.append(f'<label class="switch" for="plot-{which}-log" title="a logarithmic '
+                       'axis: for values over orders of magnitude, such as an IC50">'
+                       f'<input type="checkbox" id="plot-{which}-log">log</label>')  # fmt: skip
         out.append('<span class="sub" style="margin:0">click a point to go to that design'
                    "</span>" + _figure_buttons("the plot") + "</div>")  # fmt: skip
         out.append('<div id="plot"></div></div>')
