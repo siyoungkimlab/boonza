@@ -2320,10 +2320,10 @@ export function setupUI(app) {
   // here, so the picture and the numbers beside it can never be of different molecules.
   async function ligandTarget() {
     const sel = app.selection();
-    let m = sel[0]?.[0], within = draw2D.which;
+    let m = sel[0]?.[0], within = draw2D.which, all = [];  // all: the ligands to step through
     const ids = sel[0]?.[1] || [];
     if (!m) {
-      const all = await ligandList();
+      all = await ligandList();
       if (all.length) {
         draw2D.which = Math.max(0, Math.min(draw2D.which, all.length - 1));
         const pick = all[draw2D.which];
@@ -2337,7 +2337,7 @@ export function setupUI(app) {
     if (!m?.topo) {
       try { await app.load(m); } catch (e) { /* the caller says so */ }
     }
-    return m?.topo ? { m, ids, within } : null;
+    return m?.topo ? { m, ids, within, all } : null;
   }
   // --- the ligand's numbers, top left, live while it is built -------------------------
   //
@@ -2395,7 +2395,7 @@ export function setupUI(app) {
     const target = await ligandTarget();
     if (ticket !== pending2D) return;
     if (!target) return;
-    const { m, ids, within } = target;
+    const { m, ids, within, all } = target;
     const drawing = `${m.index}:${within}:${ids.join(",")}`;
     if (draw2D.at !== drawing) {  // another molecule: its own picture, not the last one's
       Object.assign(draw2D, { rotate: 0, flip: "", branches: [], layout: 0, picked: null });

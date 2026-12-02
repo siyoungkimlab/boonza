@@ -4201,6 +4201,10 @@ def test_the_readout_refreshes_on_the_drawing_s_trigger_and_shares_its_ligand():
     # the drawing asks it too, rather than keeping its own copy of the resolution
     body = ui[ui.index("async function refresh2D()") :][:1200]
     assert "await ligandTarget()" in body
+    # the drawing's arrows step through the ligands the target was chosen from: it hands
+    # them over, or the panel has no `all` to give its toolbar and says so instead of drawing
+    assert "const { m, ids, within, all } = target;" in body
+    assert "return m?.topo ? { m, ids, within, all } : null;" in ui
     footer = ui[ui.index("function footerEdit()") :]
     footer = footer[: footer.index('const box = $("footer-edit")')]
     assert "refreshLigProps" in footer and "refresh2D" in footer
