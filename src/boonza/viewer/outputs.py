@@ -860,14 +860,19 @@ class Viewer:
     def series_report(self, group: str, ph: float = PH) -> str:
         """Series ``group`` as one self-contained HTML page: every design's
         physicochemical, lipophilicity (logD at ``ph``), solubility, absorption and
-        druglikeness properties, the BOILED-Egg, and a 2D drawing each.  Everything is
+        druglikeness properties, the BOILED-Egg, and a 2D drawing each, with the data
+        fields each design was opened with shown beside them.  Everything else is
         computed here from the structures; nothing is sent anywhere."""
         from . import admet
 
-        designs = []
+        designs, fields = [], []
         for k in self.series(group):
             session = self.session(k)
             mol = _rdkit_mol(session.system)
+            # what the design was opened with (an SDF's data fields), beside what is
+            # computed: the same fields series_sdf writes back, the note in its own place
+            fields.append({c: v for c, v in self.models[k].row.items()
+                           if c not in ("series", "SMILES", "note") and v is not None})  # fmt: skip
             props = {}
             if mol is not None:
                 try:
@@ -880,7 +885,7 @@ class Viewer:
             designs.append((self.models[k].name, smiles, self.models[k].row.get("note", ""),
                             props, mol))  # fmt: skip
         return admet.report_html(designs, group, ph, title=f"{group} - {self.title}"
-                                 if self.title else group)  # fmt: skip
+                                 if self.title else group, fields=fields)  # fmt: skip
 
     def save_series_report(self, group: str, path, ph: float = PH) -> str:
         """:meth:`series_report` written to ``path`` (``.html``); the path written."""
