@@ -4602,10 +4602,45 @@ def test_binding_sites_are_found_on_the_trajectory_that_is_open(served, tmp_path
     # the density is a map of the view, drawn first where a cell became part of a site
     assert out["map"] == 0 and out["maps"][0]["name"] == "where the ligand goes (swim)"
     assert out["maps"][0]["level"] >= 20 and v.maps[0].of == 0
-    # found again (every other frame): the first map is closed, not left under the new one
+    # every box of the panel starts at what would be used anyway: the selections worked
+    # out for this system, the command's own numbers, and what the run's folder says
+    status, _headers, body = _get("api/sites_defaults?m=0")
+    d = json.loads(body)
+    assert status == 200 and d["ligand"] == DEFAULT_LIGAND and d["align"] == out["align"]
+    assert d["receptor"] == out["receptor"] and d["receptor"].startswith(f"not ({DEFAULT_LIGAND})")
+    assert (d["enrichment"], d["spacing"], d["radius"], d["rank"], d["shell"]) == (
+        20.0, 1.0, "sigma", "pocket", "center")  # fmt: skip
+    assert (d["buried"], d["min_volume"], d["hysteresis"]) == (0.4, 20.0, 2.0)
+    assert d["interval_ns"] is None and d["nframes"] == 150
+    # given a ligand, the receptor is whatever it is not
+    around = json.loads(_get("api/sites_defaults?m=0&ligand=resname%20XYZ")[2])
+    assert around["ligand"] == "resname XYZ" and around["receptor"].startswith("not (resname XYZ)")
+    # a run's folder says how far apart its frames are and how warm it was; and a swim's
+    # probes are the chain it put them in, which is how a coarse-grained run is read
+    run = tmp_path / "sim_0" / "md"
+    run.mkdir(parents=True)
+    (run / "md.toml").write_text("production_report_interval_ns = 0.25\ntemperature = 310.0\n")
+    session.path = run / "solvated.dms"
+    told = session.sites_defaults()
+    assert told["interval_ns"] == 0.25 and told["temperature"] == 310.0 and told["from_run"]
+    probes = s.clone()
+    for c in range(1, probes.nchains):
+        probes.chains["name"][c] = "LIG"
+    assert viewer.Session(probes).sites_selections()["ligand"] == "chain LIG"
+    session.path = None
+    # a receptor of one's own, a window of the frames and the command's other settings
+    status, part = post("api/sites", {"m": 0, "receptor": "protein", "first": 30, "last": 130,
+                                      "stride": 2, "rank": "occupied", "min_volume": 10,
+                                      "interval_ns": 0.1})  # fmt: skip
+    assert status == 200 and part["frames"] == 50 and part["receptor"] == "protein"
+    assert (part["first"], part["last"], part["interval_ns"]) == (30, 130, 0.2)
+    assert part["closed"] == [0] and all(30 <= x["frame"] < 130 for x in part["sites"])
+    occupied = [x["occupancy"] for x in part["sites"]]
+    assert occupied == sorted(occupied, reverse=True) and len(occupied) == 2
+    # found again (every other frame): the last map is closed, not left under the new one
     status, again = post("api/sites", {"m": 0, "stride": 2})
-    assert again["frames"] == 75 and again["closed"] == [0] and again["map"] == 1
-    assert again["refit"] is False and v.maps[0].closed and "residence_ns" not in again["sites"][0]
+    assert again["frames"] == 75 and again["closed"] == [1] and again["map"] == 2
+    assert again["refit"] is False and v.maps[1].closed and "residence_ns" not in again["sites"][0]
     assert len(again["sites"]) == 2
     # a structure alone has no trajectory to find them over, and says so
     alone = viewer.Viewer([viewer.Model("one", lambda: viewer.Session(s))])
@@ -4621,4 +4656,8 @@ def test_binding_sites_are_found_on_the_trajectory_that_is_open(served, tmp_path
     # frames in hand were superposed otherwise: they are fetched again
     assert "if (out.refit) { m.frames.clear(); await app.setFrame(state.frame); }" in ui
     assert "One trajectory is one run" in ui
+    assert "api/sites_defaults?m=${m.index}" in ui  # the boxes are filled, not left to be guessed
+    for option in ("receptor", "spacing", "radius", "rank", "shell", "buried", "min_volume",
+                   "temperature", "hysteresis", "periodic", "interval_ns"):  # fmt: skip
+        assert f"{option}: " in ui[ui.index('app.post("api/sites", {') :][:900], option
     assert 'addLabel(s.center, `site ${k}`, "pocket")' in main

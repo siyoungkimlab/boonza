@@ -344,8 +344,13 @@ molecules out of a hundred is a different finding from one that fifty visit.
 `boonza view` runs it on the trajectory that is open, with nothing written
 first: Analyze | Binding Sites lists the sites, numbers them in the view, and
 draws the density they were found in as a map. A click on a site goes to a
-frame where a copy sits in it and selects the pocket's atoms. That is one
-trajectory, so one run: for what several runs agree on, pool them here.
+frame where a copy sits in it and selects the pocket's atoms. The panel opens
+with every setting filled in — the ligand, the atoms to align on and the
+receptor as selections worked out for the system (a swim's probes by their
+chain), the command's own numbers, and the frame interval and temperature of
+the run the file came from when its folder says — so each can be edited rather
+than guessed. That is one trajectory, so one run: for what several runs agree
+on, pool them here.
 
 From the command line, either one system with several trajectories, or a
 work directory per run:

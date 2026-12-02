@@ -70,10 +70,16 @@ The page (``data/viewer``, plain WebGL2, no libraries) only draws.  It asks:
                               energies, and with path how it went step by step; or
                               {"m": M, "mobile": sel, "restraint": kcal/mol/A^2}; a
                               design is minimized in its receptor
-    POST /api/sites           {"m": M, "ligand": sel, "align": sel, "enrichment": x,
-                              "stride": n, "interval_ns": t} -> where the ligand goes
-                              over model M's trajectory (boonza.sites): the sites, and
-                              their density added to the maps
+    GET  /api/sites_defaults?m=M&ligand=sel  every setting of /api/sites as it stands
+                              for model M when not given (the selections worked out for
+                              the system, around ``ligand`` when that is given)
+    POST /api/sites           {"m": M, "ligand", "align", "receptor": selections,
+                              "enrichment", "spacing", "radius", "rank", "shell",
+                              "buried", "min_volume", "first", "last", "stride",
+                              "interval_ns", "temperature", "hysteresis", "periodic"}
+                              -> where the ligand goes over model M's trajectory
+                              (boonza.sites): the sites, and their density added to
+                              the maps
     POST /api/gbsa            {"m": M, "model": GBn2|OBC2|OBC1|HCT|GBn, "salt": mol/L,
                               "frame": i, "all": bool, "stride": n} -> the ligand's
                               MM/GBSA binding energy (kcal/mol) by term, on the frame
@@ -179,6 +185,9 @@ class _Handler(BaseHTTPRequestHandler):
             pos, box = self.viewer.session(arg("m")).frame(arg("i"))
             self._send(pos.tobytes(), "application/octet-stream",
                        headers={"X-Box": json.dumps(box.tolist())})  # fmt: skip
+        elif url.path == "/api/sites_defaults":
+            ligand = query.get("ligand", [""])[0]
+            self._json(self.viewer.session(arg("m")).sites_defaults(ligand or None))
         elif url.path == "/api/map":
             maps = self.viewer.maps
             if not 0 <= arg("i") < len(maps) or maps[arg("i")].closed:
@@ -460,16 +469,16 @@ class _Handler(BaseHTTPRequestHandler):
                 )
             )
         elif url.path == "/api/sites":
-            self._json(
-                self.viewer.binding_sites(
-                    int(body.get("m", 0)),
-                    ligand=str(body.get("ligand") or "") or None,
-                    align=str(body.get("align") or "") or None,
-                    enrichment=float(body.get("enrichment", 20.0)),
-                    stride=int(body.get("stride", 1)),
-                    interval_ns=float(body["interval_ns"]) if body.get("interval_ns") else None,
-                )
-            )
+            text = ("ligand", "align", "receptor", "radius", "rank", "shell")
+            number = ("enrichment", "spacing", "buried", "min_volume", "interval_ns",
+                      "temperature", "hysteresis")  # fmt: skip
+            settings = {k: str(body[k]) for k in text if body.get(k)}
+            settings |= {k: float(body[k]) for k in number if body.get(k) not in (None, "")}
+            settings |= {k: int(body[k]) for k in ("first", "last", "stride")
+                         if body.get(k) not in (None, "")}  # fmt: skip
+            if "periodic" in body:
+                settings["periodic"] = bool(body["periodic"])
+            self._json(self.viewer.binding_sites(int(body.get("m", 0)), **settings))
         elif url.path == "/api/gbsa":
             self._json(
                 self.viewer.gbsa(

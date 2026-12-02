@@ -1252,51 +1252,106 @@ export function setupUI(app) {
   // it wrote: the sites as a table and as numbers in the view, and the density they were
   // found in as a map (mapsPanel).  One trajectory is one run, and the panel says so:
   // what the command says about runs agreeing is not here to be said.
-  function sitesPanel() {
+  // Every box starts at what the analysis would use if left alone -- the selections worked
+  // out for this system (a swim's probes are found by their chain), boonza sites' own
+  // numbers, and the frame interval and temperature of the run the file came from when
+  // its folder says -- so what is run is what is read, and changing one is editing it.
+  const SITES_CHOICES = {
+    rank: [["pocket", "the pocket: room and enclosure"], ["occupied", "how long it is held"],
+           ["agreement", "how many copies chose it"], ["burial", "enclosure alone"]],
+    radius: [["sigma", "spheres of half sigma"], ["rmin", "spheres of half rmin"], ["beads", "each atom or bead a point"],
+             ["point", "the molecule one point"]],
+    shell: [["center", "2 Å from a centre"], ["surface", "clear of the surfaces"], ["none", "no near edge"]],
+  };
+  async function sitesPanel() {
+    const m = app.currentModel();
+    const usable = m?.topo && m.topo.nframes >= 2;
+    if (usable && !m.sitesForm) {
+      try {
+        const d = await app.getJSON(`api/sites_defaults?m=${m.index}`);
+        m.sitesForm = { ...d, first: 1, last: d.nframes, stride: 1, interval_ns: d.interval_ns ?? "", auto: { align: d.align, receptor: d.receptor } };
+      } catch (e) { app.message(e.message, true); return; }
+    }
     panel("sites", "Binding Sites", body => {
-      const m = app.currentModel();
       body.append(el("p", { className: "help" }, "Where the ligand goes over this trajectory, as boonza sites finds it: "
         + "the places its centre is found many times more often than wandering through the box would explain, each "
         + "with the pocket it sits in. Every copy of the ligand counts."));
-      if (!m?.topo || m.topo.nframes < 2) {
+      if (!usable) {
         body.append(el("p", { className: "help" }, "This needs a trajectory: open the structure with one "
           + "(boonza view solvated.dms trajectory.dcd)."));
         return;
       }
-      const saved = (k, d) => localStorage.getItem(`boonza.sites.${k}`) ?? d;
-      const field = (key, value, props = {}) => {
-        const box = el("input", { value: saved(key, value), spellcheck: false, ...props });
-        box.onchange = () => localStorage.setItem(`boonza.sites.${key}`, box.value);
+      const form = m.sitesForm;
+      const field = (key, props = {}) => {
+        const box = el("input", { value: form[key] ?? "", spellcheck: false, ...props });
+        box.oninput = () => { form[key] = box.value; };
         return box;
       };
-      const ligand = field("ligand", "", { style: "flex:1;min-width:230px", placeholder: "default: what is not polymer, water or ions" });
-      const align = field("align", "", { style: "flex:1;min-width:230px", placeholder: "default: protein and name CA (backbone beads if coarse-grained)" });
-      const enrichment = field("enrichment", 20, { type: "number", min: 1, step: 1, style: "width:60px" });
-      const stride = field("stride", 1, { type: "number", min: 1, step: 1, style: "width:60px" });
-      const interval = field("interval", "", { type: "number", min: 0, step: "any", style: "width:70px", placeholder: "none" });
+      const wide = { style: "flex:1;min-width:250px" }, short = { type: "number", step: "any", style: "width:64px" };
+      const ligand = field("ligand", { ...wide, title: "the ligand's atoms, every copy of it" });
+      const align = field("align", { ...wide, title: "the atoms each frame is superposed on" });
+      const receptor = field("receptor", { ...wide, title: "what a pocket is measured against: a site with no pocket in it is not reported" });
+      // the other two follow the ligand while they are still as they were worked out
+      ligand.onchange = async () => {
+        try {
+          const d = await app.getJSON(`api/sites_defaults?m=${m.index}&ligand=${encodeURIComponent(ligand.value.trim())}`);
+          for (const [key, box] of [["align", align], ["receptor", receptor]]) {
+            if (form[key] === form.auto[key]) { form[key] = box.value = d[key]; }
+            form.auto[key] = d[key];
+          }
+        } catch (e) { app.message(e.message, true); }
+      };
+      const choice = key => {
+        const s = el("select");
+        for (const [v, l] of SITES_CHOICES[key]) s.add(new Option(`${v} — ${l}`, v, false, v === form[key]));
+        s.onchange = () => { form[key] = s.value; };
+        return s;
+      };
+      const periodic = el("input", { type: "checkbox", checked: form.periodic !== false });
+      periodic.onchange = () => { form.periodic = periodic.checked; };
       const find = button("Find the sites", async () => {
         try {
-          const read = Math.ceil(m.topo.nframes / Math.max(1, +stride.value || 1));
+          const first = Math.max(1, Math.round(+form.first) || 1), last = Math.min(m.topo.nframes, Math.round(+form.last) || m.topo.nframes);
+          const stride = Math.max(1, Math.round(+form.stride) || 1);
+          const read = Math.ceil(Math.max(0, last - first + 1) / stride);
           const out = await app.busy(`finding where the ligand goes over ${read} frames`, () => app.post("api/sites", {
-            m: m.index, ligand: ligand.value.trim(), align: align.value.trim(), enrichment: +enrichment.value || 20,
-            stride: Math.max(1, Math.round(+stride.value) || 1), interval_ns: +interval.value || null }));
+            m: m.index, ligand: String(form.ligand).trim(), align: String(form.align).trim(), receptor: String(form.receptor).trim(),
+            enrichment: form.enrichment, spacing: form.spacing, radius: form.radius, rank: form.rank, shell: form.shell,
+            buried: form.buried, min_volume: form.min_volume, first: first - 1, last, stride,
+            interval_ns: +form.interval_ns || null, temperature: form.temperature, hysteresis: form.hysteresis,
+            periodic: form.periodic !== false }));
           m.sites = out;
           for (const k of out.closed || []) { const old = state.maps[k]; if (old) { old.closed = true; old.values = old.drawn = null; } }
           await app.addMaps(out.maps);
           // the frames are superposed as the sites were measured: the ones in hand are not
           if (out.refit) { m.frames.clear(); await app.setFrame(state.frame); } else app.rebuild();
-          sitesPanel();
+          await sitesPanel();
           if (panels.maps) mapsPanel();
           app.message(out.sites.length ? `${out.sites.length} binding site${out.sites.length === 1 ? "" : "s"}: click one in the table to go to it`
             : "no site: nowhere is the ligand found that much more often than bulk explains (a lower enrichment finds weaker ones)");
         } catch (e) { app.message(e.message, true); }
       }, "blue");
-      body.append(row(el("span", { className: "what" }, "ligand"), ligand),
-                  row(el("span", { className: "what" }, "align on"), align),
-                  row(el("span", { className: "what" }, "enrichment"), enrichment, el("span", {}, "× bulk"),
-                      el("span", { className: "what", style: "width:auto;margin-left:8px" }, "every"), stride, el("span", {}, "th frame")),
-                  row(el("span", { className: "what" }, "frames are"), interval, el("span", {}, "ns apart (for residence times and ΔG)")),
-                  row(find));
+      const what = text => el("span", { className: "what" }, text), also = text => el("span", { className: "what", style: "width:auto;margin-left:8px" }, text);
+      body.append(row(what("ligand"), ligand), row(what("align on"), align), row(what("receptor"), receptor),
+                  row(what("frames"), field("first", { ...short, min: 1, step: 1 }), el("span", {}, "to"), field("last", { ...short, min: 1, step: 1 }),
+                      el("span", {}, "every"), field("stride", { ...short, min: 1, step: 1, style: "width:50px" })),
+                  row(what("time step"), field("interval_ns", { ...short, min: 0, placeholder: "none", title: "ns between the trajectory's frames" }),
+                      el("span", {}, form.from_run ? "ns between frames (the run's own setting)" : "ns between frames: with it, residence times and ΔG")),
+                  row(what("enrichment"), field("enrichment", { ...short, min: 1 }), el("span", {}, "× bulk: how much more visited a site must be")));
+      const more = el("details", { open: !!form.more });
+      more.ontoggle = () => { form.more = more.open; };
+      more.append(el("summary", { className: "help", style: "cursor:pointer" }, "More options (boonza sites' own, at its defaults)"),
+                  row(what("rank by"), choice("rank")),
+                  row(what("occupancy"), choice("radius")),
+                  row(what("pocket edge"), choice("shell")),
+                  row(what("grid"), field("spacing", { ...short, min: 0.25 }), el("span", {}, "Å"),
+                      also("buried"), field("buried", { ...short, min: 0, max: 1, title: "how enclosed a pocket must be: 0 open water, 1 shut in" }),
+                      also("smallest"), field("min_volume", { ...short, min: 0, title: "the smallest pocket reported" }), el("span", {}, "Å³")),
+                  row(what("for rates"), field("temperature", { ...short, min: 1 }), el("span", {}, "K"),
+                      also("leave at"), field("hysteresis", { ...short, min: 1, title: "a copy leaves a site at this many times the distance it enters at" }),
+                      el("span", {}, "× the way in")),
+                  row(el("label", {}, periodic, " the box is periodic")));
+      body.append(more, row(find, button("Defaults", async () => { m.sitesForm = null; await sitesPanel(); })));
       const got = m.sites;
       if (!got) return;
       const num = (v, d = 1) => v === null || v === undefined ? "–" : Number(v).toFixed(d);
@@ -1328,7 +1383,7 @@ export function setupUI(app) {
       body.append(el("h4", {}, got.sites.length ? "Sites" : "No site"), ...(got.sites.length ? [table] : []),
                   el("p", { className: "help" }, notes.join(" ")),
                   row(button("Density map…", () => mapsPanel()),
-                      button("Clear", () => { m.sites = null; app.rebuild(); sitesPanel(); })));
+                      button("Clear", async () => { m.sites = null; app.rebuild(); await sitesPanel(); })));
     });
   }
 
