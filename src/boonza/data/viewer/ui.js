@@ -1413,6 +1413,7 @@ export function setupUI(app) {
       { label: "Models and Representations", run: toggleSide, checked: () => !$("window").classList.contains("nomodels") },
       { label: "Sequence", run: () => toggleSequence(), checked: () => !$("seqbar").hidden },
       { label: "Builder", run: builderPanel, checked: () => !$("ldock").hidden },
+      { label: "Density Maps…", run: () => mapsPanel() },
       { label: "Command Line", run: () => openCLI(), key: "Space" },
       { label: "Python Console", run: togglePython, key: "`", off: () => !app.PYTHON },
     ],
@@ -5463,6 +5464,7 @@ export function setupUI(app) {
   };
 
   // an empty view (nothing given, or the last model closed): the builder, to start
+  app.onMaps = () => mapsPanel();
   app.onEmpty = () => {
     openDock("builder");
     setHydrogens("all");
@@ -5595,6 +5597,64 @@ export function setupUI(app) {
                   row(el("label", {}, tied, " sphere inscribed"), r),
                   note);
     }, [innerWidth - 700, innerHeight - 300]);
+  }
+  // Density maps (main.js: mapLayers): each one's level, and how its surface is drawn.
+  // The slider runs faster at the top of a map that is all positive (a density: most of
+  // its range is a few peaks, and the levels worth looking at are near the bottom).
+  const fmtLevel = v => Math.abs(v) >= 1000 || (v !== 0 && Math.abs(v) < 0.01) ? v.toExponential(2) : String(+v.toPrecision(3));
+  function mapsPanel() {
+    panel("maps", "Density Maps", body => {
+      const live = state.maps.filter(m => !m.closed);
+      if (!live.length) {
+        body.append(el("p", { className: "help" }, "No map is open. File | Open takes a .dx file (boonza sites writes "
+          + "density.dx), and so does boonza view on the command line, beside the structure."));
+        return;
+      }
+      for (const m of live) {
+        const span = m.max - m.min || 1, curved = m.min >= 0;
+        const toLevel = t => m.min + span * (curved ? t ** 3 : t), toSlider = v => { const t = Math.min(1, Math.max(0, (v - m.min) / span)); return curved ? Math.cbrt(t) : t; };
+        const on = el("input", { type: "checkbox", checked: m.shown });
+        const slider = el("input", { type: "range", min: 0, max: 1, step: 0.001, value: toSlider(m.level), style: "flex:1;min-width:150px" });
+        const level = el("input", { type: "number", value: fmtLevel(m.level), step: "any", style: "width:76px" });
+        const style = el("select");
+        for (const [v, l] of [["surface", "surface"], ["mesh", "mesh"]]) style.add(new Option(l, v, false, v === m.style));
+        const color = el("input", { type: "color", value: m.color });
+        const alpha = el("input", { type: "range", min: 0.1, max: 1, step: 0.05, value: m.alpha, style: "width:90px" });
+        const both = el("input", { type: "checkbox", checked: m.both });
+        const note = el("p", { className: "help" });
+        const say = () => {
+          const sigma = m.sigma ? `${((m.level - m.mean) / m.sigma).toFixed(1)} σ over the mean` : "";
+          note.textContent = `${m.counts.join(" × ")} points, values ${fmtLevel(m.min)} to ${fmtLevel(m.max)}`
+            + ` · level ${fmtLevel(m.level)}${sigma ? ` (${sigma})` : ""}`
+            + (m.shown && m.drawn ? ` · ${m.drawn.triangles} triangles${m.drawn.triangles ? "" : ": nothing reaches this level"}` : "");
+        };
+        const apply = () => { alpha.disabled = m.style === "mesh"; app.rebuild(); say(); };
+        on.onchange = () => { m.shown = on.checked; apply(); };
+        slider.oninput = () => { m.level = toLevel(+slider.value); level.value = fmtLevel(m.level); apply(); };
+        level.onchange = () => {
+          if (!Number.isFinite(+level.value) || level.value === "") { level.value = fmtLevel(m.level); return; }
+          m.level = +level.value; slider.value = toSlider(m.level); apply();
+        };
+        style.onchange = () => { m.style = style.value; apply(); };
+        color.oninput = () => { m.color = color.value; apply(); };
+        alpha.oninput = () => { m.alpha = +alpha.value; apply(); };
+        both.onchange = () => { m.both = both.checked; apply(); };
+        const close = button("✕", async () => {
+          try { await app.post("api/map_close", { i: m.index }); } catch (e) { /* closed here all the same */ }
+          m.closed = true; m.values = m.drawn = null;
+          app.rebuild();
+          mapsPanel();
+        });
+        close.title = "close this map";
+        body.append(row(el("label", { style: "flex:1" }, on, ` ${m.name}`), close),
+                    row(el("span", { className: "what" }, "level"), slider, level),
+                    row(el("span", { className: "what" }, "drawn as"), style, color, el("span", {}, "opacity"), alpha));
+        if (m.min < 0 && m.max > 0) body.append(row(el("label", {}, both, " and at minus the level, in red")));
+        body.append(note);
+        alpha.disabled = m.style === "mesh";
+        say();
+      }
+    });
   }
   function fogPanel() {
     panel("fog", "Fog", body => {
@@ -5920,9 +5980,18 @@ export function setupUI(app) {
       const out = id ? await app.busy(`opening ${path.toUpperCase()} (from RCSB unless it is a file here)`,
                                       () => app.post("api/open", { path }))
                      : await app.post("api/open", { path });
-      await addModels(out);
+      const maps = await app.addMaps(out.maps);
+      if (out.added.length) await addModels(out);
+      else if (maps.length) {  // a map adds no model: it is drawn over what is here
+        const alone = !app.shownModels().length;
+        app.rebuild();
+        if (alone) app.resetView();
+      }
+      if (maps.length) mapsPanel();
       if (path.endsWith(".bview") && out.page) await app.restorePage(out.page);
-      app.message(`opened ${path}: ${out.added.length} model(s)`);
+      app.message(maps.length && !out.added.length
+        ? `opened ${path}: a density map, drawn at ${fmtLevel(maps[0].level)} (its level is in Window | Density Maps)`
+        : `opened ${path}: ${out.added.length} model(s)`);
       return true;
     } catch (e) { app.message(e.message, true); return false; }
   }

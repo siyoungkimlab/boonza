@@ -4420,3 +4420,114 @@ def test_a_movie_of_the_view(served):
     white, black, red, blue = got["px"]
     assert white == [235] * 4 + [128, 128] and black == [16] * 4 + [128, 128]
     assert red == [63] * 4 + [102, 240] and blue == [32] * 4 + [240, 118]
+
+
+def _write_dx(path, values, origin=(1.0, 2.0, 3.0), steps=(0.5, 0.5, 1.0)):
+    nx, ny, nz = values.shape
+    lines = [
+        f"object 1 class gridpositions counts {nx} {ny} {nz}",
+        "origin {} {} {}".format(*origin),
+    ]
+    lines += ["delta {} {} {}".format(*(s if d == a else 0 for d in range(3)))
+              for a, s in enumerate(steps)]  # fmt: skip
+    lines.append(f"object 2 class gridconnections counts {nx} {ny} {nz}")
+    lines.append(f"object 3 class array type double rank 0 items {values.size} data follows")
+    flat = values.reshape(-1)
+    lines += [" ".join(f"{x:.6g}" for x in flat[i : i + 3]) for i in range(0, flat.size, 3)]
+    lines += ['attribute "dep" string "positions"', 'object "density" class field']
+    Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_a_density_map_is_drawn_over_the_models(served, tmp_path):
+    """A .dx map (the density.dx of boonza sites, an APBS potential) opens beside a
+    structure, on the command line or from the page.  It is no model: the page is sent
+    the grid and draws the surface where it crosses a level, so the level is a slider."""
+    import shutil
+    import subprocess
+
+    from boonza.viewer import maps
+
+    rng = np.random.default_rng(0)
+    values = rng.normal(size=(6, 5, 4)).astype(np.float32)
+    _write_dx(tmp_path / "density.dx", values)
+    m = maps.load_map(tmp_path / "density.dx")
+    assert m.values.shape == (6, 5, 4) and np.allclose(m.values, values, atol=1e-5)
+    assert m.origin.tolist() == [1, 2, 3] and np.diag(m.delta).tolist() == [0.5, 0.5, 1.0]
+    assert values.min() < m.level() < values.max()
+    (tmp_path / "short.dx").write_text(
+        (tmp_path / "density.dx").read_text().split("data follows")[0] + "data follows\n1 2 3\n"
+    )
+    with pytest.raises(ValueError, match="3 values for a grid of 6 x 5 x 4"):
+        maps.load_map(tmp_path / "short.dx")
+
+    # beside a structure it is a map of the view, not a model of it
+    v = viewer.from_paths([DATA / "1LYZ.cif", tmp_path / "density.dx"])
+    assert len(v.models) == 1 and [x.name for x in v.maps] == ["density.dx"]
+    get, post = served(v)
+    info = json.loads(get("api/models")[2])["maps"]
+    assert info[0]["counts"] == [6, 5, 4] and info[0]["min"] == pytest.approx(values.min())
+    status, _headers, body = get("api/map?i=0")
+    assert status == 200 and np.array_equal(np.frombuffer(body, "<f4").reshape(6, 5, 4), m.values)
+    assert get("api/map?i=3")[0] == 404
+    # opened from the page: no model is added, a map is
+    status, out = post("api/open", {"path": str(tmp_path / "density.dx")})
+    assert status == 200 and out["added"] == [] and len(out["maps"]) == 2
+    assert post("api/map_close", {"i": 0})[0] == 200
+    assert json.loads(get("api/models")[2])["maps"][0]["closed"] and get("api/map?i=0")[0] == 404
+    assert get("api/map?i=1")[0] == 200
+
+    # the command line sets maps aside, so a structure and its trajectory are still that
+    cli = (Path(boonza.__file__).parent / "cli.py").read_text(encoding="utf-8")
+    assert "paths = [p for p in paths if not (os.path.isfile(p) and is_map(p))]" in cli
+    here = Path(boonza.__file__).parent / "data/viewer"
+    assert get("volume.js")[0] == 200
+    main = (here / "main.js").read_text(encoding="utf-8")
+    ui = (here / "ui.js").read_text(encoding="utf-8")
+    assert "scene.layers.push(...maps);" in main and "await addMaps(listing.maps)" in main
+    assert '{ label: "Density Maps…", run: () => mapsPanel() }' in ui
+    assert "const maps = await app.addMaps(out.maps);" in ui
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node draws the surface")
+    # a ball of radius 5 on a grid of unequal steps: the surface at each level is the
+    # sphere it should be, closed, with normals pointing out of it
+    script = f"""
+      import {{ isosurface, wireframe }} from {json.dumps((here / "volume.js").as_uri())};
+      const n = [33, 41, 25], d = [[0.5, 0, 0], [0, 0.4, 0], [0, 0, 0.65]], o = [-8, -8, -7.8];
+      const v = new Float32Array(n[0] * n[1] * n[2]);
+      for (let i = 0; i < n[0]; i++) for (let j = 0; j < n[1]; j++) for (let k = 0; k < n[2]; k++)
+        v[(i * n[1] + j) * n[2] + k] =
+          5 - Math.hypot(o[0] + i * 0.5, o[1] + j * 0.4, o[2] + k * 0.65);
+      const out = [];
+      for (const [level, below, r] of [[0, false, 5], [2, false, 3], [1, true, 6]]) {{
+        const m = isosurface(v, n, o, d, level, below), P = m.position, N = m.normal;
+        let worst = 0, inward = 0;
+        for (let p = 0; p < P.length; p += 3) {{
+          const R = Math.hypot(P[p], P[p + 1], P[p + 2]);
+          worst = Math.max(worst, Math.abs(R - r));
+          const dot = P[p] * N[p] + P[p + 1] * N[p + 1] + P[p + 2] * N[p + 2];
+          if ((below ? -dot : dot) <= 0) inward++;
+        }}
+        const edges = new Map();
+        for (let t = 0; t < m.index.length; t += 3) for (let e = 0; e < 3; e++) {{
+          const a = m.index[t + e], b = m.index[t + (e + 1) % 3];
+          const key = a < b ? a + "," + b : b + "," + a;
+          edges.set(key, (edges.get(key) || 0) + 1);
+        }}
+        const open = [...edges.values()].filter(c => c !== 2).length;
+        const lines = wireframe(m).length / 6;
+        out.push({{ worst, inward, open, triangles: m.index.length / 3, lines }});
+      }}
+      const none = isosurface(v, n, o, d, 99);
+      console.log(JSON.stringify({{ out, none: none.index.length }}));
+    """
+    run = [node, "--input-type=module", "-e", script]
+    got = json.loads(
+        subprocess.run(run, capture_output=True, text=True, check=True, encoding="utf-8").stdout
+    )
+    for part in got["out"]:
+        assert part["worst"] < 0.05 and part["inward"] == 0 and part["open"] == 0, part
+        # the mesh is the surface cut by the grid's planes: far fewer lines than edges
+        assert 0 < part["lines"] < part["triangles"]
+    assert got["none"] == 0  # a level nothing reaches draws nothing

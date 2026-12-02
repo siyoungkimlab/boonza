@@ -113,6 +113,7 @@ class Viewer:
         self.columns = list(columns)
         self.align = align
         self.page = None  # a saved session's page state, handed to the page as it opens
+        self.maps: list = []  # density maps (maps.Map), drawn over the models
         # a few numbers about the whole view, drawn in its top-right corner:
         # [{"label": ..., "value": ..., "title": what it is}]
         self.summary: list[dict] = []
@@ -183,7 +184,8 @@ class Viewer:
 
         out = {"title": self.title, "columns": self.columns, "groups": GROUPS,
                "ligandffs": ligand_force_fields(),
-               "models": [{**m.info(), "closed": m.closed} for m in self.models]}  # fmt: skip
+               "models": [{**m.info(), "closed": m.closed} for m in self.models],
+               "maps": [m.info() for m in self.maps]}  # fmt: skip
         if self.page is not None:
             out["page"] = self.page
         if self.summary:
@@ -239,6 +241,7 @@ class Viewer:
         if not path.exists():
             raise FileNotFoundError(path)
         opened = from_paths([path])
+        self.maps += opened.maps  # a map is drawn over the models: it adds none
         new = opened.models
         if opened.page is not None:  # a session: its page state, by the new indices
             self.page = {**opened.page, "offset": len(self.models)}
@@ -1097,9 +1100,13 @@ def from_paths(paths, merge: bool = False, fit: str = "", scaffold=None, cg_fram
         return from_session(paths[0])
     if len(paths) == 1 and paths[0].is_dir():
         return from_folder(paths[0], merge=merge, fit=fit, scaffold=scaffold, cg_frames=cg_frames)
-    models, columns = [], []
+    from .maps import is_map, load_map
+
+    models, columns, maps = [], [], []
     for p in paths:
-        if p.is_dir():
+        if p.is_file() and is_map(p):
+            maps.append(load_map(p))
+        elif p.is_dir():
             v = from_folder(p, merge=merge, fit=fit, scaffold=scaffold, cg_frames=cg_frames)
             for m in v.models:
                 m.group = m.group or p.name
@@ -1114,7 +1121,9 @@ def from_paths(paths, merge: bool = False, fit: str = "", scaffold=None, cg_fram
         else:
             models.append(Model(p.name, lambda p=p: _session(p, **kwargs), group="files"))
     title = " + ".join(p.name for p in paths)
-    return Viewer(models, title=title, columns=columns)
+    v = Viewer(models, title=title, columns=columns)
+    v.maps = maps
+    return v
 
 
 def _rdkit_mol(system):

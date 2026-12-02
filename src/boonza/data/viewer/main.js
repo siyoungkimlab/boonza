@@ -14,6 +14,7 @@ import { Renderer } from "./gl.js";
 import { setupMouse } from "./mouse.js";
 import { surface } from "./surface.js";
 import { setupUI } from "./ui.js";
+import { corners, isosurface, wireframe } from "./volume.js";
 
 const $ = id => document.getElementById(id);
 const canvas = $("view");
@@ -44,6 +45,7 @@ const repShine = rep => material(rep.material)[3];
 
 const state = {
   title: "", columns: [], models: [], current: 0, frame: 0,
+  maps: [],                          // density maps (newMap), drawn over the models
   playing: false, pending: null, loading: false,
   masks: [true, true, true, true],  // pickable: receptor, ligand, solvent, ribbons
   hydrogens: "polar",               // shown: all, polar, none
@@ -726,6 +728,66 @@ function membraneGuides(models, g) {
   return [fill, wire];
 }
 
+// --- density maps ------------------------------------------------------------------
+//
+// A map is a grid of numbers from a file (maps.py), drawn as the surface where it
+// crosses a level: see-through, or as a mesh of lines.  The page holds the grid, so
+// the level follows its slider; the surface is made again only when the level changes.
+
+const MAP_COLORS = ["#4f9dff", "#f0a23b", "#57c26f", "#d86bd0", "#e5e04a"];
+const MAP_NEGATIVE = [0.86, 0.22, 0.2];  // the surface at minus the level, where a map has both signs
+
+function newMap(info, index) {
+  return { index, name: info.name, closed: !!info.closed, counts: info.counts, origin: info.origin, delta: info.delta,
+           min: info.min, max: info.max, mean: info.mean, sigma: info.sigma, level: info.level,
+           shown: true, style: "surface", color: MAP_COLORS[index % MAP_COLORS.length], alpha: 0.55, both: false,
+           values: null, drawn: null };  // fmt: skip
+}
+
+// the maps of a listing that are new here, each with its grid fetched; returns them
+async function addMaps(list) {
+  const added = [];
+  for (const info of (list || []).slice(state.maps.length)) {
+    const m = newMap(info, state.maps.length);
+    state.maps.push(m);
+    if (!m.closed) added.push(m);
+  }
+  await Promise.all(added.map(async m => {
+    const r = await fetch(apiURL(`api/map?i=${m.index}`));
+    if (!r.ok) throw new Error(`the map ${m.name} could not be read`);
+    m.values = new Float32Array(await r.arrayBuffer());
+  }));
+  return added;
+}
+
+function mapLayers() {
+  const out = [];
+  for (const m of state.maps) {
+    if (!m.shown || m.closed || !m.values) continue;
+    const key = `${m.level}|${m.both}`;
+    if (m.drawn?.key !== key) {
+      const parts = [isosurface(m.values, m.counts, m.origin, m.delta, m.level)];
+      if (m.both) parts.push(isosurface(m.values, m.counts, m.origin, m.delta, m.level, true));
+      m.drawn = { key, parts, wires: [], triangles: parts.reduce((n, p) => n + p.index.length / 3, 0) };
+    }
+    m.drawn.parts.forEach((mesh, k) => {
+      const rgb = k ? MAP_NEGATIVE : named(m.color) || [0.31, 0.62, 1];
+      const paint = n => { const c = new Float32Array(n); for (let v = 0; v < n; v += 3) c.set(rgb, v); return c; };
+      if (m.style === "mesh") {
+        const lines = m.drawn.wires[k] || (m.drawn.wires[k] = wireframe(mesh));
+        const layer = emptyLayer(1, 0, false);
+        layer.lines = { position: lines, color: paint(lines.length) };
+        out.push(layer);
+      } else {
+        const layer = emptyLayer(Math.min(m.alpha, 0.999), 1, false);  // its own layer, even at full strength
+        layer.mesh = { position: mesh.position, normal: mesh.normal, color: paint(mesh.position.length), index: mesh.index };
+        out.push(layer);
+      }
+    });
+  }
+  return out;
+}
+
 // a surface representation's mesh: made again when its atoms move, or its coloring,
 // atoms or the resolution change.  Electrostatic and hydrophobic color it by property;
 // a color name paints it that color, anything else leaves it plain
@@ -837,6 +899,11 @@ function rebuild() {
   }
   // the membrane guides go in as their own see-through layers, after the opaque ones
   if (state.membrane) scene.layers.push(...membraneGuides(models, state.membrane));
+  const maps = mapLayers();
+  if (maps.length) {  // lines are solid: before whatever is see-through, as the renderer expects
+    scene.layers.push(...maps);
+    scene.layers = [...scene.layers.filter(l => l.alpha >= 1), ...scene.layers.filter(l => l.alpha < 1)];
+  }
   renderer.setScene(scene);
   makeLabels();
   draw();
@@ -1041,6 +1108,8 @@ function drawnXYZ(only = null) {
     }
   }
   if (!out.length && !only) for (const m of shownModels()) out.push(...m.pos);
+  // a map and nothing else: the view frames its grid
+  if (!out.length && !only) for (const m of state.maps) if (m.shown && !m.closed) out.push(...corners(m.counts, m.origin, m.delta));
   return out;
 }
 
@@ -1502,9 +1571,9 @@ const app = {
   rebuild, redraw, draw, flyTo, flyToView, cameraView, stopFlight, centerView, resetView, viewAll, bounds, measure, xyz,
   pick, inRect, unproject, nearerAtom, beginMove, rotateSelected, translateSelected, turnDihedral, endMove,
   setFrame, play, nframes, frameOf, updatePlayer, refreshContacts, refreshHbonds, TOKEN,
-  range, STYLE, pageState, restorePage, PYTHON, withPictureScene, withPictureScenes,
+  range, STYLE, pageState, restorePage, PYTHON, withPictureScene, withPictureScenes, addMaps,
   REP_STYLES, MATERIALS, makeRep, colorRep, repIds, isRibbon, repStyle, repsChanged, aggregate, repAlpha,
-  onSelection: () => {}, onModels: () => {}, onEmpty: () => {}, onReps: () => {}, onFrame: () => {},  // ui.js fills these in
+  onSelection: () => {}, onModels: () => {}, onEmpty: () => {}, onReps: () => {}, onFrame: () => {}, onMaps: () => {},  // ui.js fills these in
 };
 app.STATIC = STATIC;
 window.boonzaView = app;  // for scripting the page (and testing it)
@@ -1545,9 +1614,11 @@ async function main() {
     state.groups = listing.groups || {};  // the builder's functional groups: name -> SMILES
     state.models = listing.models.map((m, index) => newModel(m, index));
     document.title = listing.title ? `${listing.title} · boonza` : "boonza";
+    try { await addMaps(listing.maps); } catch (e) { message(e.message, true); }
     if (!state.models.length) {  // an empty view: build something, or open it
       rebuild();
-      app.onEmpty();
+      if (state.maps.length) { resetView(); app.onMaps(); }  // or a map alone, to look at
+      else app.onEmpty();
       return;
     }
     const first = state.models.find(m => m.shown) || state.models[0];
@@ -1559,6 +1630,7 @@ async function main() {
     if (listing.page) await restorePage(listing.page);
     app.onSelection();
     app.onReady?.();
+    if (state.maps.length) app.onMaps();
     const n = shownModels().reduce((k, m) => k + m.topo.natoms, 0);
     const intro = `${listing.title || "boonza"}: ${n} atoms${live().length > 1 ? `, ${live().length} models` : ""}`;
     message(intro);
