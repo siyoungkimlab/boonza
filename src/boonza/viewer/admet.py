@@ -1899,13 +1899,19 @@ _JS = r"""
         pts.push({ i: DATA[i].i, name: DATA[i].n, x: x, y: y });
       }
     }
-    var left = dropped ? '<p class="sub">' + dropped + (dropped === 1 ? ' design is' : ' designs are')
-      + ' left out: a log axis takes only values above zero.</p>' : '';
-    if (!pts.length) { holder.innerHTML = left || '<p class="sub">nothing to plot here.</p>'; return; }
+    var left = !dropped ? '' : '<p class="sub">' + dropped
+      + (dropped === 1 ? ' design is' : ' designs are')
+      + ' left out: a log axis takes only values above zero.</p>';
+    if (!pts.length) {
+      holder.innerHTML = left || '<p class="sub">nothing to plot here.</p>';
+      return;
+    }
     var log10 = function (v) { return Math.log(v) / Math.LN10; };
-    var tx = function (v) { return lx ? log10(v) : v; }, ty = function (v) { return ly ? log10(v) : v; };
+    var tx = function (v) { return lx ? log10(v) : v; };
+    var ty = function (v) { return ly ? log10(v) : v; };
     var W = 560, H = 330, L = 58, R = 14, T = 14, B = 40;
-    var xv = pts.map(function (p) { return tx(p.x); }), yv = pts.map(function (p) { return ty(p.y); });
+    var xv = pts.map(function (p) { return tx(p.x); });
+    var yv = pts.map(function (p) { return ty(p.y); });
     function span(v) {
       var lo = Math.min.apply(null, v), hi = Math.max.apply(null, v);
       if (lo === hi) { lo -= 1; hi += 1; }
@@ -1928,7 +1934,8 @@ _JS = r"""
     // on a log axis (lo and hi are its ends as powers of ten): the decades, with 2 and
     // 5 between them when there are few, and plain ticks when it spans less than one
     function logTicks(lo, hi) {
-      var out = [], every = Math.max(1, Math.ceil((hi - lo) / 8)), mult = hi - lo < 2.5 ? [1, 2, 5] : [1];
+      var out = [], every = Math.max(1, Math.ceil((hi - lo) / 8));
+      var mult = hi - lo < 2.5 ? [1, 2, 5] : [1];
       for (var e = Math.floor(lo); e <= Math.ceil(hi); e += every) {
         mult.forEach(function (m) {
           var v = m * Math.pow(10, e), at = log10(v);
