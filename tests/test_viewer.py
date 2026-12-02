@@ -4325,3 +4325,98 @@ def test_the_command_line_does_not_cover_the_atom_information():
     for rule in ("#message {", "#ligprops {"):
         line = style[style.index(rule) :][: style[style.index(rule) :].index("}")]
         assert "var(--cli-h, 0px)" in line, rule
+
+
+def test_a_movie_of_the_view(served):
+    """Render | Movie saves the picture of each frame (and of the view turning) as an
+    MP4, written by the page itself: the browser encodes H.264, movie.js puts it in the
+    container.  Where the browser has no encoder, the frames go into a zip of PNGs."""
+    import io
+    import shutil
+    import struct
+    import subprocess
+    import zipfile
+
+    here = Path(boonza.__file__).parent / "data/viewer"
+    ui = (here / "ui.js").read_text(encoding="utf-8")
+    main = (here / "main.js").read_text(encoding="utf-8")
+    get, _post = served(viewer.Session(boonza.load(DATA / "1LYZ.cif")))
+    status, headers, _body = get("movie.js")
+    assert status == 200 and headers["Content-Type"].startswith("text/javascript")
+    assert 'import { canEncode, crc32, h264, zipper } from "./movie.js";' in ui
+    # the detailed scene is built once for the whole movie, and put back whatever happens
+    assert "async function withPictureScenes(work)" in main and "await app.withPictureScenes(" in ui
+    film = ui[ui.index('const film = button("Save Movie"') :][:5000]
+    # the frame and the view are where they were afterwards, and Stop saves nothing
+    assert "cam.rot = home.rot; cam.center = home.center;" in film
+    assert "await app.setFrame(home.frame)" in film and "nothing saved" in film
+    # an MP4 has no alpha, and H.264 no odd sizes
+    assert 'const transparent = !mp && back.value === "none";' in film
+    assert 'if (format.value === "mp4") { w -= w % 2; h -= h % 2; }' in ui
+    assert "format.options[0].disabled = !canEncode();" in ui
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node runs the container's code")
+    script = f"""
+      import {{ i420, mp4, zipper }} from {json.dumps((here / "movie.js").as_uri())};
+      const hex = async blob => Buffer.from(await blob.arrayBuffer()).toString("hex");
+      const zip = zipper();
+      zip.add("a-1.png", new Uint8Array([1, 2, 3, 4, 5]));
+      zip.add("a-2.png", new Uint8Array(70000).fill(7));
+      const samples = [5, 3, 4, 6].map((n, i) =>
+        ({{ data: new Uint8Array(n).fill(i + 1), key: i % 2 === 0 }}));
+      const movie = mp4({{ width: 640, height: 360, fps: 25, samples,
+                          description: new Uint8Array([1, 100, 0, 31]) }});
+      const px = [[255, 255, 255], [0, 0, 0], [255, 0, 0], [0, 0, 255]].map(c =>
+        [...i420(new Uint8Array(16).map((_, k) => k % 4 === 3 ? 255 : c[k % 4]), 2, 2)]);
+      console.log(JSON.stringify({{ zip: await hex(zip.finish()), mp4: await hex(movie), px }}));
+    """
+    run = [node, "--input-type=module", "-e", script]
+    out = subprocess.run(run, capture_output=True, text=True, check=True, encoding="utf-8").stdout
+    got = json.loads(out)
+
+    with zipfile.ZipFile(io.BytesIO(bytes.fromhex(got["zip"]))) as z:
+        assert z.testzip() is None and z.namelist() == ["a-1.png", "a-2.png"]
+        assert (
+            z.read("a-1.png") == bytes([1, 2, 3, 4, 5]) and z.read("a-2.png") == bytes([7]) * 70000
+        )
+
+    data = bytes.fromhex(got["mp4"])
+
+    def boxes(lo, hi):  # the boxes in data[lo:hi]: {type: (start of its content, end)}
+        found = {}
+        while lo < hi:
+            size, kind = struct.unpack(">I4s", data[lo : lo + 8])
+            assert size >= 8 and lo + size <= hi
+            found[kind.decode()] = (lo + 8, lo + size)
+            lo += size
+        return found
+
+    top = boxes(0, len(data))
+    assert list(top) == ["ftyp", "moov", "mdat"]  # the index first: it plays as it arrives
+    assert data[slice(*top["mdat"])] == bytes([1] * 5 + [2] * 3 + [3] * 4 + [4] * 6)
+    trak = boxes(*boxes(*top["moov"])["trak"])
+    mdia = boxes(*trak["mdia"])
+    scale, duration = struct.unpack(">II", data[mdia["mdhd"][0] + 12 : mdia["mdhd"][0] + 20])
+    assert duration / scale == pytest.approx(4 / 25)
+    stbl = boxes(*boxes(*mdia["minf"])["stbl"])
+    words = {
+        k: struct.unpack(f">{(b - a) // 4}I", data[a:b])
+        for k, (a, b) in stbl.items()
+        if k != "stsd"
+    }
+    assert words["stsz"][1:] == (0, 4, 5, 3, 4, 6)  # each frame's size
+    assert words["stss"][1:] == (2, 1, 3)  # the frames a player can seek to
+    assert words["stts"][1:] == (1, 4, duration // 4)
+    assert words["stco"][1:] == (1, top["mdat"][0])  # where the frames start
+    stsd = data[slice(*stbl["stsd"])]
+    assert stsd[12:16] == b"avc1" and struct.unpack(">HH", stsd[40:44]) == (640, 360)
+    assert (
+        b"avcC" + bytes([1, 100, 0, 31]) in stsd
+        and b"colrnclx" + bytes([0, 1, 0, 1, 0, 1, 0]) in stsd
+    )
+    # BT.709 in video range: Y for each of the four pixels, then one U and one V
+    white, black, red, blue = got["px"]
+    assert white == [235] * 4 + [128, 128] and black == [16] * 4 + [128, 128]
+    assert red == [63] * 4 + [102, 240] and blue == [32] * 4 + [240, 118]

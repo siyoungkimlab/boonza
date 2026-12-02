@@ -859,6 +859,21 @@ function withPictureScene(draw) {
   }
 }
 
+// many pictures (a movie): the detailed scene stays while ``work(renderer)`` goes
+// through them, whatever it changes on the way (the frame, the camera)
+async function withPictureScenes(work) {
+  state.picture = true;
+  setDetail(2); renderer.detail = 2;
+  try {
+    rebuild();
+    return await work(renderer);
+  } finally {
+    state.picture = false;
+    setDetail(1); renderer.detail = 1;
+    rebuild();
+  }
+}
+
 // --- labels: atom labels, meters, pocket numbers ------------------------------------
 
 function labelText(m, a) {
@@ -1487,7 +1502,7 @@ const app = {
   rebuild, redraw, draw, flyTo, flyToView, cameraView, stopFlight, centerView, resetView, viewAll, bounds, measure, xyz,
   pick, inRect, unproject, nearerAtom, beginMove, rotateSelected, translateSelected, turnDihedral, endMove,
   setFrame, play, nframes, frameOf, updatePlayer, refreshContacts, refreshHbonds, TOKEN,
-  range, STYLE, pageState, restorePage, PYTHON, withPictureScene,
+  range, STYLE, pageState, restorePage, PYTHON, withPictureScene, withPictureScenes,
   REP_STYLES, MATERIALS, makeRep, colorRep, repIds, isRibbon, repStyle, repsChanged, aggregate, repAlpha,
   onSelection: () => {}, onModels: () => {}, onEmpty: () => {}, onReps: () => {}, onFrame: () => {},  // ui.js fills these in
 };
