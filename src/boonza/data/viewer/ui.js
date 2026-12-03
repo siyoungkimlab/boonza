@@ -662,6 +662,9 @@ export function setupUI(app) {
       }
       const unit = select([["ns", "ns"], ["us", "\u00b5s"]], saved("clockUnit", "ns"));
       unit.onchange = () => keep("clockUnit", unit.value);
+      const corner = select([["bl", "lower left"], ["br", "lower right"], ["tl", "upper left"], ["tr", "upper right"],
+                             ["bc", "lower middle"], ["tc", "upper middle"]], saved("clockAt", "bl"));
+      corner.onchange = () => keep("clockAt", corner.value);
       const clockFont = el("input", { type: "number", min: 4, max: 96, value: saved("clockFont", 16), style: "width:46px" });
       clockFont.onchange = () => keep("clockFont", clockFont.value);
       const clockDigits = el("input", { type: "number", min: 0, max: 6, value: saved("clockDigits", 1), style: "width:40px" });
@@ -726,7 +729,7 @@ export function setupUI(app) {
               const pic = r.picture(cam, p.w, p.h, { outline: outline.checked, ao: ao.checked, background: bg, transparent,
                                                      fog: fog.checked, quality: +quality.value });
               if (labels.checked) drawLabels(pic, px, dark);
-              if (timed) drawTime(pic, timeText(p.frames[k] * ns, unit.value, +clockDigits.value), clockPx, dark);
+              if (timed) drawTime(pic, timeText(p.frames[k] * ns, unit.value, +clockDigits.value), clockPx, dark, corner.value);
               if (mp) await sink.add(pic.getContext("2d").getImageData(0, 0, p.w, p.h).data);
               else {
                 const png = await new Promise(ok => pic.toBlob(ok, "image/png"));
@@ -757,6 +760,7 @@ export function setupUI(app) {
       if (traj) {
         body.append(row(clockLabel, between, el("span", {}, "ns a frame \u00b7 in"), unit));
         body.append(row(el("span", { className: "what" }, ""), el("span", {}, "size (pt)"), clockFont, el("span", {}, "decimals"), clockDigits));
+        body.append(row(el("span", { className: "what" }, ""), el("span", {}, "at the"), corner));
       }
       body.append(row(el("span", { className: "what" }, "view"), turn, every, period, seconds, by, swing, degrees));
       body.append(row(el("span", { className: "what" }, "size"), movieSize, fps, el("span", {}, "pictures a second")));
@@ -790,16 +794,19 @@ export function setupUI(app) {
     }
   }
 
-  // the time of a movie's picture, in its lower left corner, `px` pixels high
-  function drawTime(pic, text, px, dark) {
-    const g = pic.getContext("2d");
-    g.textAlign = "left"; g.textBaseline = "alphabetic"; g.lineJoin = "round";
+  // the time of a movie's picture, `px` pixels high, at one of its corners or the
+  // middle of its lower or upper edge (`at`: b or t, then l, c or r)
+  function drawTime(pic, text, px, dark, at = "bl") {
+    const g = pic.getContext("2d"), pad = px * 0.7;
+    g.textAlign = { l: "left", c: "center", r: "right" }[at[1]];
+    g.textBaseline = at[0] === "t" ? "top" : "alphabetic"; g.lineJoin = "round";
     g.font = `${px}px Arial, Helvetica, sans-serif`;
     g.lineWidth = Math.max(1, px * 0.18);
     g.strokeStyle = dark ? "#000" : "#fff";
     g.fillStyle = dark ? "#fff" : "#000";
-    g.strokeText(text, px * 0.7, pic.height - px * 0.7);
-    g.fillText(text, px * 0.7, pic.height - px * 0.7);
+    const x = { l: pad, c: pic.width / 2, r: pic.width - pad }[at[1]], y = at[0] === "t" ? pad : pic.height - pad;
+    g.strokeText(text, x, y);
+    g.fillText(text, x, y);
   }
 
   // a PNG with its resolution (a pHYs chunk after IHDR), so it places at its size in print

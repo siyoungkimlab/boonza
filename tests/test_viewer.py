@@ -4381,6 +4381,7 @@ def test_a_movie_of_the_view(served):
     # the time written on a picture: the unit asked for, with the micro sign itself
     assert got["times"] == ["12.5 ns", "1.25 \u00b5s", "3 ns"]
     assert "if (timed) drawTime(pic, timeText(p.frames[k] * ns, unit.value" in ui
+    assert '["tr", "upper right"]' in ui and "clockPx, dark, corner.value);" in ui
 
     with zipfile.ZipFile(io.BytesIO(bytes.fromhex(got["zip"]))) as z:
         assert z.testzip() is None and z.namelist() == ["a-1.png", "a-2.png"]
