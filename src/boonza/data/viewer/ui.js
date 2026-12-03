@@ -361,6 +361,11 @@ export function setupUI(app) {
     "-",
     { label: "Off", run: () => labels("off") },
   ];
+  function toggleSiteNumbers(on = !state.siteNumbers) {
+    state.siteNumbers = on;
+    localStorage.setItem("boonza.sitenumbers", on ? "1" : "0");
+    app.rebuild();
+  }
   function togglePocketNumbers() {
     state.pocketNumbers = !state.pocketNumbers;
     app.message(`pocket numbers ${state.pocketNumbers ? "shown" : "hidden"}`);
@@ -410,6 +415,8 @@ export function setupUI(app) {
     "-",
     { label: "Contacts", run: toggleContacts, checked: () => state.contacts },
     { label: "Pocket Numbers", run: togglePocketNumbers, checked: () => state.pocketNumbers },
+    { label: "Binding Site Numbers", run: () => { toggleSiteNumbers(); if (panels.sites) sitesPanel(); }, checked: () => state.siteNumbers,
+      off: () => !app.live().some(m => m.sites) },
     { label: "Unit Cell", run: toggleCell, checked: () => !!state.cell },
     { label: "Secondary Structure of Each Frame", run: () => { state.ssEachFrame = !state.ssEachFrame; app.setFrame(state.frame); },
       checked: () => !!state.ssEachFrame },
@@ -1246,6 +1253,213 @@ export function setupUI(app) {
     });
   }
 
+  // --- binding sites: where the ligand goes over the trajectory shown ------------------
+  //
+  // boonza sites, run here on the trajectory that is open rather than read from a folder
+  // it wrote: the sites as a table and as numbers in the view, and the density they were
+  // found in as a map (mapsPanel).  One trajectory is one run, and the panel says so:
+  // what the command says about runs agreeing is not here to be said.
+  // Every box starts at what the analysis would use if left alone -- the selections worked
+  // out for this system (a swim's probes are found by their chain), boonza sites' own
+  // numbers, and the frame interval and temperature of the run the file came from when
+  // its folder says -- so what is run is what is read, and changing one is editing it.
+  const SITES_CHOICES = {
+    rank: [["occupied", "how long it is held"], ["pocket", "the pocket: room and enclosure"],
+           ["agreement", "how many copies chose it"], ["burial", "enclosure alone"]],
+    radius: [["sigma", "spheres of half sigma"], ["rmin", "spheres of half rmin"], ["beads", "each atom or bead a point"],
+             ["point", "the molecule one point"]],
+    shell: [["center", "2 Å from a centre"], ["surface", "clear of the surfaces"], ["none", "no near edge"]],
+  };
+  // what a result's table can be put in order of, once it is found: [label, the number
+  // a site is ranked by, larger first unless `up`].  The first four are boonza sites' own
+  // rankings; the sites keep the numbers they were found with, whatever the order
+  const SITES_ORDERS = {
+    found: ["as found", null],
+    occupied: ["occupied", s => s.occupancy],
+    pocket: ["pocket (room × burial)", s => s.volume * s.burial],
+    agreement: ["copies", s => s.copies],
+    burial: ["burial", s => s.burial],
+    volume: ["pocket volume", s => s.volume],
+    arrivals: ["arrivals", s => s.arrivals],
+    stay: ["residence time", s => s.residence_ns],
+    dG: ["ΔG (most negative first)", s => s.dG, true],
+  };
+  async function sitesPanel() {
+    // the model the analysis reads, and the result looked at: a result is a model of
+    // its own (a sphere a site, its density shown with it), so the current model is
+    // either one of those or the trajectory itself
+    const now = app.currentModel();
+    const result = now?.sites ? now : null;
+    const m = result ? state.models[result.sites.of] : now;
+    const usable = m?.topo && m.topo.nframes >= 2 && !m.closed;
+    if (usable && !m.sitesForm) {
+      try {
+        const d = await app.getJSON(`api/sites_defaults?m=${m.index}`);
+        m.sitesForm = { ...d, first: 1, last: d.nframes, stride: 1, interval_ns: d.interval_ns ?? "",
+                        auto: { align: d.align, glue: d.glue, receptor: d.receptor } };
+      } catch (e) { app.message(e.message, true); return; }
+    }
+    panel("sites", "Binding Sites", body => {
+      body.append(el("p", { className: "help" }, "Where the ligand goes over this trajectory, as boonza sites finds it: "
+        + "the places its centre is found many times more often than wandering through the box would explain, each "
+        + "with the pocket it sits in. Every copy of the ligand counts."));
+      if (!usable) {
+        body.append(el("p", { className: "help" }, "This needs a trajectory: open the structure with one "
+          + "(boonza view solvated.dms trajectory.dcd)."));
+        return;
+      }
+      const form = m.sitesForm;
+      const field = (key, props = {}) => {
+        const box = el("input", { value: form[key] ?? "", spellcheck: false, ...props });
+        box.oninput = () => { form[key] = box.value; };
+        return box;
+      };
+      const wide = { style: "flex:1;min-width:250px" }, short = { type: "number", step: "any", style: "width:64px" };
+      const ligand = field("ligand", { ...wide, title: "the ligand's atoms, every copy of it" });
+      const align = field("align", { ...wide, title: "the atoms each frame is superposed on (boonza sites --fit)" });
+      const glue = field("glue", { ...wide, title: "atoms whose molecules are made whole and kept together across the box in every frame: "
+        + "a receptor of several chains is otherwise in several periodic images" });
+      const receptor = field("receptor", { ...wide, title: "what a pocket is measured against: a site with no pocket in it is not reported" });
+      // the others follow the ligand while they are still as they were worked out
+      ligand.onchange = async () => {
+        try {
+          const d = await app.getJSON(`api/sites_defaults?m=${m.index}&ligand=${encodeURIComponent(ligand.value.trim())}`);
+          for (const [key, box] of [["align", align], ["glue", glue], ["receptor", receptor]]) {
+            if (form[key] === form.auto[key]) { form[key] = box.value = d[key]; }
+            form.auto[key] = d[key];
+          }
+        } catch (e) { app.message(e.message, true); }
+      };
+      const choice = key => {
+        const s = el("select");
+        for (const [v, l] of SITES_CHOICES[key]) s.add(new Option(`${v} — ${l}`, v, false, v === form[key]));
+        s.onchange = () => { form[key] = s.value; };
+        return s;
+      };
+      const periodic = el("input", { type: "checkbox", checked: form.periodic !== false });
+      periodic.onchange = () => { form.periodic = periodic.checked; };
+      const find = button("Find the sites", async () => {
+        try {
+          const first = Math.max(1, Math.round(+form.first) || 1), last = Math.min(m.topo.nframes, Math.round(+form.last) || m.topo.nframes);
+          const stride = Math.max(1, Math.round(+form.stride) || 1);
+          const read = Math.ceil(Math.max(0, last - first + 1) / stride), began = performance.now();
+          const out = await app.busy(`finding where the ligand goes over ${read} frames`, () => app.post("api/sites", {
+            m: m.index, ligand: String(form.ligand).trim(), align: String(form.align).trim(), glue: String(form.glue).trim(),
+            receptor: String(form.receptor).trim(),
+            enrichment: form.enrichment, spacing: form.spacing, radius: form.radius, rank: form.rank, shell: form.shell,
+            buried: form.buried, min_volume: form.min_volume, first: first - 1, last, stride,
+            interval_ns: +form.interval_ns || null, temperature: form.temperature, hysteresis: form.hysteresis,
+            periodic: form.periodic !== false }));
+          // the result is a model of its own, current now: its table is what the panel shows
+          for (const info of out.models.slice(state.models.length)) state.models.push(app.newModel(info, state.models.length));
+          await app.addMaps(out.maps);
+          const made = state.models[out.added[0]];
+          if (made) { state.current = made.index; await app.show([made]); }
+          // the frames are drawn as the sites were measured: the ones in hand are not
+          if (out.refit) { m.frames.clear(); await app.setFrame(state.frame); } else app.rebuild();
+          app.onModels();
+          await sitesPanel();
+          if (panels.maps) mapsPanel();
+          const took = `${read} frames in ${((performance.now() - began) / 1000).toFixed(0)} s`;
+          app.message(out.sites.length ? `${out.sites.length} binding site${out.sites.length === 1 ? "" : "s"} (${took}): click one in the table to go to it`
+            : "no site: nowhere is the ligand found that much more often than bulk explains (a lower enrichment finds weaker ones)");
+        } catch (e) { app.message(e.message, true); }
+      }, "blue");
+      const what = text => el("span", { className: "what" }, text), also = text => el("span", { className: "what", style: "width:auto;margin-left:8px" }, text);
+      body.append(row(what("ligand"), ligand), row(what("fit"), align), row(what("glue"), glue), row(what("receptor"), receptor),
+                  row(what("frames"), field("first", { ...short, min: 1, step: 1 }), el("span", {}, "to"), field("last", { ...short, min: 1, step: 1 }),
+                      el("span", {}, "every"), field("stride", { ...short, min: 1, step: 1, style: "width:50px" })),
+                  row(what("time step"), field("interval_ns", { ...short, min: 0, placeholder: "none", title: "ns between the trajectory's frames" }),
+                      el("span", {}, form.from_run ? "ns between frames (the run's own setting)" : "ns between frames: with it, residence times and ΔG")),
+                  row(what("enrichment"), field("enrichment", { ...short, min: 1 }), el("span", {}, "× bulk: how much more visited a site must be")));
+      const more = el("details", { open: !!form.more });
+      more.ontoggle = () => { form.more = more.open; };
+      more.append(el("summary", { className: "help", style: "cursor:pointer" }, "More options (boonza sites' own, at its defaults)"),
+                  row(what("rank by"), choice("rank")),
+                  row(what("occupancy"), choice("radius")),
+                  row(what("pocket edge"), choice("shell")),
+                  row(what("grid"), field("spacing", { ...short, min: 0.25 }), el("span", {}, "Å"),
+                      also("buried"), field("buried", { ...short, min: 0, max: 1, title: "how enclosed a pocket must be: 0 open water, 1 shut in" }),
+                      also("smallest"), field("min_volume", { ...short, min: 0, title: "the smallest pocket reported" }), el("span", {}, "Å³")),
+                  row(what("for rates"), field("temperature", { ...short, min: 1 }), el("span", {}, "K"),
+                      also("leave at"), field("hysteresis", { ...short, min: 1, title: "a copy leaves a site at this many times the distance it enters at" }),
+                      el("span", {}, "× the way in")),
+                  row(el("label", {}, periodic, " the box is periodic")));
+      body.append(more, row(find, button("Defaults", async () => { m.sitesForm = null; await sitesPanel(); })));
+      const others = app.live().filter(x => x.sites && x.sites.of === m.index);
+      if (!result) {
+        if (others.length) body.append(el("p", { className: "help" }, `${others.length} result${others.length === 1 ? "" : "s"} of this trajectory `
+          + "in the models' list (binding sites): click one for its table; its box shows and hides its sites and their density."));
+        return;
+      }
+      const got = result.sites;
+      const num = (v, d = 1) => v === null || v === undefined ? "–" : Number(v).toFixed(d);
+      const rates = got.interval_ns != null;
+      const heads = [["site", "as numbered in the view"], ["occupied", "share of the frames in which a copy is here"],
+        ["pocket Å³", "the room of the pocket it sits in"], ["burial", "how enclosed that pocket is: 1 shut in, 0 open water"],
+        ["copies", "ligand copies that visited"], ["arrivals", "separate visits: leaving and coming back counts twice"],
+        ...(rates ? [["stay ns", "residence time, from completed departures"], ["ΔG", "kcal/mol, from the rates on and off"]] : [])];
+      // the order of the table: boonza sites' rankings and the other columns, chosen here
+      // or by a click on a heading (again: the other way round)
+      const order = result.sitesOrder || (result.sitesOrder = { by: "found", flip: false });
+      const [, measure, up] = SITES_ORDERS[order.by] || SITES_ORDERS.found;
+      const listed = got.sites.map((s, k) => [s, k]);
+      if (measure) {
+        const value = s => { const v = measure(s); return v === null || v === undefined || Number.isNaN(v) ? null : v; };
+        listed.sort(([a, i], [b, j]) => {
+          const x = value(a), y = value(b);
+          if (x === null || y === null) return x === y ? i - j : x === null ? 1 : -1;  // what was not measured: last
+          return ((up ? x - y : y - x) || i - j) * (order.flip ? -1 : 1);
+        });
+      } else if (order.flip) listed.reverse();
+      const sortBy = by => { order.flip = order.by === by ? !order.flip : false; order.by = by; sitesPanel(); };
+      const column = { site: "found", occupied: "occupied", "pocket Å³": "volume", burial: "burial", copies: "agreement", arrivals: "arrivals",
+                       "stay ns": "stay", "ΔG": "dG" };  // fmt: skip
+      const table = el("table", { className: "sites-table" });
+      table.append(el("tr", {}, ...heads.map(([h, title]) => {
+        const th = el("th", { title: `${title} — click to order the table by it` }, h + (order.by === column[h] ? (order.flip ? " ▲" : " ▼") : ""));
+        th.onclick = () => sortBy(column[h]);
+        return th;
+      })));
+      listed.forEach(([s, k]) => {
+        const cells = [k, `${(100 * s.occupancy).toFixed(1)}%`, s.volume ? num(s.volume, 0) : "–", s.volume ? num(s.burial, 2) : "–",
+          s.copies, s.arrivals, ...(rates ? [num(s.residence_ns, 1), s.dG == null ? "–" : `${s.dG > 0 ? "+" : ""}${num(s.dG, 2)}`] : [])];
+        const tr = el("tr", { title: (s.rates || (rates && s.dG == null ? "no rate: no departure or no arrival was completed in this trajectory. " : ""))
+          + `click: frame ${s.frame + 1}, where a copy sits in it, with the pocket's atoms selected` }, ...cells.map(c => el("td", {}, String(c))));
+        tr.onclick = async () => {
+          await app.setFrame(s.frame);
+          app.select(m, s.pocket, "set");
+          app.flyTo(s.center, 14);
+        };
+        table.append(tr);
+      });
+      const ranking = el("select", { title: "the order of the table; the sites keep the numbers they were found with" });
+      for (const [key, [label]] of Object.entries(SITES_ORDERS)) {
+        if ((key === "stay" || key === "dG") && !rates) continue;
+        ranking.add(new Option(label, key, false, key === order.by));
+      }
+      ranking.onchange = () => { order.by = ranking.value; order.flip = false; sitesPanel(); };
+      const numbers = el("input", { type: "checkbox", checked: state.siteNumbers });
+      numbers.onchange = () => toggleSiteNumbers(numbers.checked);
+      const notes = [`${got.frames} of ${got.of} frames read, ${got.copies} ligand cop${got.copies === 1 ? "y" : "ies"}; `
+        + `${(100 * got.bulk).toFixed(0)}% of their time in bulk.`];
+      if (got.drift && got.drift[1] >= 2) notes.push(`The protein moved up to ${got.drift[1].toFixed(1)} Å from the first frame once superposed: `
+        + "its pockets are measured against a shape it no longer has.");
+      notes.push("One trajectory is one run: nothing here says whether another run would agree. boonza sites pools runs.");
+      if (got.refit) notes.push(`The frames are now drawn as they were measured (molecules whole, the receptor kept together, fitted on ${got.align}), so a site stays where it is drawn.`);
+      const ran = got.settings || {};
+      const how = `Found with: ligand ${got.ligand} · fit ${got.align} · glue ${got.glue} · receptor ${got.receptor} · enrichment ${got.enrichment} · `
+        + `frames ${got.first + 1} to ${got.last} every ${got.stride} · ranked by ${ran.rank} · ${ran.radius} occupancy · `
+        + `${ran.shell} edge · grid ${ran.spacing} Å` + (got.interval_ns ? ` · ${got.interval_ns} ns between the frames read` : "");
+      body.append(el("h4", {}, result.name),
+                  row(el("span", { className: "what" }, "order by"), ranking,
+                      el("label", { style: "margin-left:10px" }, numbers, " site numbers in the view")),
+                  table, el("p", { className: "help" }, notes.join(" ")),
+                  el("p", { className: "help" }, how),
+                  row(button("Density level…", () => mapsPanel())));
+    });
+  }
+
   // --- a minimization played back: the atoms as they moved, the energy by iteration ----------
   let playback = null;
   function stopPath() {
@@ -1399,6 +1613,7 @@ export function setupUI(app) {
       { label: "Minimize Ligand Only", run: () => minimize({ mode: "ligand" }) },
       { label: "Dynamics…", run: dynamicsPanel },
       { label: "Binding Energy (MM/GBSA)…", run: gbsaPanel },
+      { label: "Binding Sites (Free Binding)…", run: () => sitesPanel(), off: () => app.nframes() < 2 },
       { label: "Torsion Profile…", run: () => profilePanel() },
       { label: "Ramachandran Plot…", run: () => ramaPanel() },
       "-",
@@ -5090,6 +5305,8 @@ export function setupUI(app) {
         state.current = m.index;
         await app.load(m);
         modelsDock(); repsPanel();
+        // a Binding Sites result: its table (and the panel follows the model while open)
+        if (m.sites || panels.sites) sitesPanel();
       };
       row.oncontextmenu = e => {
         e.preventDefault();
@@ -5619,6 +5836,12 @@ export function setupUI(app) {
         const style = el("select");
         for (const [v, l] of [["surface", "surface"], ["mesh", "mesh"]]) style.add(new Option(l, v, false, v === m.style));
         const color = el("input", { type: "color", value: m.color });
+        const colorBy = el("select", { title: "by density: from the level (blue) to the highest the map gets inside what is drawn (red) — "
+          + "where a ligand was most" });
+        const ofResult = m.of !== null && state.models[m.of]?.sites;  // a Binding Sites result's density
+        for (const [v, l] of [["density", "by density (hot spots)"], ["one", "one colour"], ...(ofResult ? [["sites", "by binding site"]] : [])]) {
+          colorBy.add(new Option(l, v, false, v === m.colorBy));
+        }
         const alpha = el("input", { type: "range", min: 0.1, max: 1, step: 0.05, value: m.alpha, style: "width:90px" });
         const both = el("input", { type: "checkbox", checked: m.both });
         const note = el("p", { className: "help" });
@@ -5626,9 +5849,12 @@ export function setupUI(app) {
           const sigma = m.sigma ? `${((m.level - m.mean) / m.sigma).toFixed(1)} σ over the mean` : "";
           note.textContent = `${m.counts.join(" × ")} points, values ${fmtLevel(m.min)} to ${fmtLevel(m.max)}`
             + ` · level ${fmtLevel(m.level)}${sigma ? ` (${sigma})` : ""}`
-            + (m.shown && m.drawn ? ` · ${m.drawn.triangles} triangles${m.drawn.triangles ? "" : ": nothing reaches this level"}` : "");
+            + (m.shown && m.drawn ? ` · ${m.drawn.triangles} triangles${m.drawn.triangles ? "" : ": nothing reaches this level"}` : "")
+            + (m.colorBy === "density" && m.drawn?.range && m.drawn.triangles
+              ? ` · blue ${fmtLevel(m.drawn.range[0])} to red ${fmtLevel(m.drawn.range[1])}, the highest inside what is drawn` : "")
+            + (m.colorBy === "sites" ? " · a colour for each site; grey is no site's" : "");
         };
-        const apply = () => { alpha.disabled = m.style === "mesh"; app.rebuild(); say(); };
+        const apply = () => { alpha.disabled = m.style === "mesh"; color.disabled = m.colorBy !== "one"; app.rebuild(); say(); };
         on.onchange = () => { m.shown = on.checked; apply(); };
         slider.oninput = () => { m.level = toLevel(+slider.value); level.value = fmtLevel(m.level); apply(); };
         level.onchange = () => {
@@ -5637,6 +5863,7 @@ export function setupUI(app) {
         };
         style.onchange = () => { m.style = style.value; apply(); };
         color.oninput = () => { m.color = color.value; apply(); };
+        colorBy.onchange = () => { m.colorBy = colorBy.value; apply(); };
         alpha.oninput = () => { m.alpha = +alpha.value; apply(); };
         both.onchange = () => { m.both = both.checked; apply(); };
         const close = button("✕", async () => {
@@ -5648,10 +5875,11 @@ export function setupUI(app) {
         close.title = "close this map";
         body.append(row(el("label", { style: "flex:1" }, on, ` ${m.name}`), close),
                     row(el("span", { className: "what" }, "level"), slider, level),
-                    row(el("span", { className: "what" }, "drawn as"), style, color, el("span", {}, "opacity"), alpha));
+                    row(el("span", { className: "what" }, "drawn as"), style, el("span", {}, "opacity"), alpha),
+                    row(el("span", { className: "what" }, "colour"), colorBy, color));
         if (m.min < 0 && m.max > 0) body.append(row(el("label", {}, both, " and at minus the level, in red")));
         body.append(note);
-        alpha.disabled = m.style === "mesh";
+        alpha.disabled = m.style === "mesh"; color.disabled = m.colorBy !== "one";
         say();
       }
     });
@@ -6074,6 +6302,7 @@ export function setupUI(app) {
     try {
       await app.post("api/close", { m: m.index });
       m.closed = true; m.shown = false;
+      for (const map of state.maps) if (map.of === m.index) { map.closed = true; map.values = map.drawn = null; }  // a result's density
       state.meters = state.meters.filter(x => x.model !== m);
       const rest = app.live();
       app.setColorBy(null);  // one model left keeps its own colors

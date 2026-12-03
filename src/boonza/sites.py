@@ -165,14 +165,16 @@ class SiteSet:
 #: How to order the sites found.  Volume is not among them: it moves with the
 #: enrichment threshold, and a wide shallow groove would outrank a tight deep one.
 _RANKS = {
+    # how much of the run something was there -- dwell, and the default: it is what
+    # the run measured, and the number a site is read by first.  One sticky copy can
+    # carry it, which is what the other three are for
+    "occupied": lambda s: (-s.occupancy, -len(s.points), tuple(s.center)),
     # the pocket itself: how much room there is and how enclosed it is, which is
-    # what a ligand needs.  It is the default because dwell is not it: on the one
+    # what a ligand needs.  Worth asking for where dwell misleads: on the one
     # protein where the answer is known (a crystal ligand in a 4qoc/3lnz pair),
     # the true pocket came second of two by dwell under Martini and twelfth of 25
     # under SIRAH, and first and third by this
     "pocket": lambda s: (-s.volume * s.burial, -s.occupancy, tuple(s.center)),
-    # how much of the run something was there -- dwell, which one sticky copy can carry
-    "occupied": lambda s: (-s.occupancy, -len(s.points), tuple(s.center)),
     # how many copies chose it, which for a library of probes is the firmer claim:
     # unlike molecules agreeing beats one molecule staying
     "agreement": lambda s: (-s.copies, -s.occupancy, tuple(s.center)),
@@ -386,7 +388,10 @@ class Occupancy:
         if not len(ijk):
             return
         flat = (ijk[:, 0] * self.dims[1] + ijk[:, 1]) * self.dims[2] + ijk[:, 2]
-        self.counts += np.bincount(flat, minlength=self.counts.size)
+        # only the cells touched: a count over the whole grid, for every radius of
+        # every copy of every frame, was most of the time a run took to read
+        cells, times = np.unique(flat, return_counts=True)
+        self.counts[cells] += times
         self.total += len(ijk)
 
     def _stencil(self, radius: float) -> np.ndarray:
@@ -720,10 +725,59 @@ def known_ligand(holo, reference, ligand: str | None = None, align: str | None =
     return best
 
 
+class Together:
+    """The molecules a set of atoms is in, each made whole and all of them moved to the
+    periodic images that bring them jointly closest: a receptor as one thing.
+
+    A trajectory keeps each molecule in the box, so a receptor of several chains is
+    written with its chains in different periodic images, and a chain that straddles
+    the edge in two halves.  Superposing a frame on its alpha carbons then fits a
+    scattered protein onto a whole one -- the fit is poor, it differs from frame to
+    frame, and every ligand position carried through it lands somewhere it never was.
+    On a seven-chain channel that read as the protein 44 A from itself, and 12 sites
+    where reading it joined finds 41.
+
+    ``atoms`` are the atoms to read (the whole of those molecules, since making one
+    whole follows its bonds); call it with their positions and the frame's box.
+    """
+
+    def __init__(self, system, ids):
+        from .glue import Glue
+
+        frag = np.asarray(system.fragids)
+        ids = np.asarray(ids, np.int64)
+        self.atoms = np.flatnonzero(np.isin(frag, np.unique(frag[ids])))
+        self._fix = Glue(system.clone(self.atoms), glue=[np.searchsorted(self.atoms, ids)],
+                         whole="all", wrap=False)  # fmt: skip
+
+    def __call__(self, positions, box) -> np.ndarray:
+        box = np.asarray(box, float)
+        return self._fix(positions, box)[0] if box.any() else np.asarray(positions, float)
+
+
+def _joined(reference, align: str):
+    """``reference`` with the molecules of ``align`` together (:class:`Together`); itself
+    when it has no box or they already are."""
+    cell = np.asarray(reference.cell, float)
+    fit = _ids(reference, align)
+    if not cell.any() or not len(fit):
+        return reference
+    joined = Together(reference, fit)
+    before = np.asarray(reference.positions, float)[joined.atoms]
+    after = joined(before, cell)
+    if np.allclose(before, after, atol=1e-6):
+        return reference
+    out = reference.clone()
+    xyz = np.asarray(out.positions, float).copy()
+    xyz[joined.atoms] = after
+    out.positions = xyz
+    return out
+
+
 def ligand_centroids(system, positions=None, reference=None, ligand: str = DEFAULT_LIGAND,
                      align: str = "protein and name CA", periodic: bool = True,
                      occupancy: Occupancy | None = None, radius: str | None = "sigma",
-                     drift: list | None = None,
+                     drift: list | None = None, glue: str | None = None,
                      ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:  # fmt: skip
     """``(centroids (nframes ncopies, 3), (frame, copy) of each, the box volume of each)``.
 
@@ -764,11 +818,19 @@ def ligand_centroids(system, positions=None, reference=None, ligand: str = DEFAU
                          "reference; they are paired in order")  # fmt: skip
     target = ref.positions[rfit]
 
-    need = np.union1d(fit, lig)
+    # the molecules the fit atoms are in are read whole, to be put together across
+    # the box before anything is fitted on them
+    # (``glue``: those of another selection instead, where the fit is on part of what
+    # has to stay together)
+    joined = Together(system, _ids(system, glue) if glue else fit) if periodic else None
+    need = np.union1d(fit if joined is None else joined.atoms, lig)
     at = {a: i for i, a in enumerate(need.tolist())}
     fit_at = np.array([at[a] for a in fit.tolist()])
     copy_at = [np.array([at[a] for a in c.tolist()]) for c in copies]
-    blocks, _ = _boxed_blocks(system, positions, need)
+    joined_at = None if joined is None else np.searchsorted(need, joined.atoms)
+    # a block is held whole: fewer frames of it where there are more atoms to a frame
+    blocks, _ = _boxed_blocks(system, positions, need,
+                              size=int(min(512, max(8, 2e7 // max(len(need), 1)))))  # fmt: skip
 
     # the copies in blocks of equal size, so a frame's hundreds of them are one set
     # of array operations rather than hundreds of calls on three floats apiece.
@@ -786,6 +848,8 @@ def ligand_centroids(system, positions=None, reference=None, ligand: str = DEFAU
             box = box if periodic and np.asarray(box).any() else None
             size = abs(float(np.linalg.det(box))) if box is not None else 0.0
             cell = prepare_box(box)  # once a frame: every copy in it shares the box
+            if joined is not None and box is not None:
+                X[joined_at] = joined(X[joined_at], box)
             rot, shift = kabsch(X[fit_at], target)
             if drift is not None:  # how far this frame's protein is from the reference's
                 drift.append(float(np.sqrt((((X[fit_at] @ rot.T + shift) - target) ** 2)
@@ -920,9 +984,9 @@ def sites(system, runs=None, reference=None, ligand: str = DEFAULT_LIGAND,
           align: str = "protein and name CA", spacing: float = 1.0,
           enrichment: float = 20.0,
           periodic: bool = True, pocket_protein: str | None = None,
-          rank: str = "pocket", radius: str | None = "sigma",
+          rank: str = "occupied", radius: str | None = "sigma",
           buried: float = BURIED, min_volume: float = MIN_VOLUME,
-          shell: str = "center") -> SiteSet:  # fmt: skip
+          shell: str = "center", glue: str | None = None) -> SiteSet:  # fmt: skip
     """Where the ligand is found across ``runs``, most occupied first.
 
     ``runs`` is one trajectory (or array of frames) or a list of them; each is
@@ -932,11 +996,20 @@ def sites(system, runs=None, reference=None, ligand: str = DEFAULT_LIGAND,
     bulk solvent would explain; everything else is bulk, and is labelled -1
     rather than forced into a site.
 
-    ``rank`` orders what is found: ``"pocket"`` (the default) by how much room the
-    pocket has and how enclosed it is, ``"occupied"`` by dwell, ``"agreement"`` by
-    how many copies chose it, ``"burial"`` by enclosure alone.  Dwell is the
-    tempting one and the wrong one: a sticky patch of surface holds something for
-    most of a run without being anywhere a ligand could sit.
+    ``rank`` orders what is found: ``"occupied"`` (the default) by dwell, the share
+    of the frames something is there; ``"pocket"`` by how much room the pocket has
+    and how enclosed it is; ``"agreement"`` by how many copies chose it;
+    ``"burial"`` by enclosure alone.  Dwell is what the run measured, and it can
+    mislead: a sticky patch of surface holds something for most of a run without
+    being anywhere a ligand could sit, which is what ``"pocket"`` is there to ask.
+
+    Each frame is read with the molecules ``align`` is in made whole and put
+    together across the box before it is superposed (:class:`Together`), and the
+    reference likewise: a receptor of several chains is otherwise in several
+    periodic images, and a fit on those measures every site against a protein
+    that is not one.  ``glue`` names what is kept together instead, where it is more
+    than ``align`` reaches: a fit on one domain of a receptor whose other chains
+    should still come along.
 
     The result carries ``drift``: how far each frame's ``align`` atoms end up from
     the reference's once superposed.  Every site and every pocket is measured in
@@ -1000,12 +1073,14 @@ def sites(system, runs=None, reference=None, ligand: str = DEFAULT_LIGAND,
         runs = [runs]
     pairs = _pairs(system, runs)
     reference = reference if reference is not None else pairs[0][0]
+    if periodic:  # what every frame is fitted on, and every pocket measured against
+        reference = _joined(reference, glue or align)
     points, where, sizes, drift, drift_runs = [], [], [], [], []
     shape = Occupancy(reference.positions[_ids(reference, align)], spacing)
     for r, (own, run) in enumerate(pairs):
         before = len(drift)
         xyz, rows, boxes = ligand_centroids(own, run, reference, ligand, align, periodic,
-                                            shape, radius, drift)  # fmt: skip
+                                            shape, radius, drift, glue)  # fmt: skip
         drift_runs += [r] * (len(drift) - before)
         points.append(xyz)
         where.append(np.column_stack([np.full(len(rows), r), rows[:, 1], rows[:, 0]]))

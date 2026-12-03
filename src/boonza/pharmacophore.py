@@ -121,7 +121,8 @@ def _unnamed_beads(system, atoms) -> bool:
 
 def feature_points(system, positions=None, reference=None, ligand: str = DEFAULT_LIGAND,
                    align: str = "protein and name CA", families=FAMILIES, periodic: bool = True,
-                   backbone: bool = False) -> tuple[dict, np.ndarray]:  # fmt: skip
+                   backbone: bool = False, glue: str | None = None,
+                   ) -> tuple[dict, np.ndarray]:  # fmt: skip
     """``({family: (n, 3) positions}, {family: (n,) which copy})`` in the reference's frame."""
     per_copy = ligand_features(system, ligand, families, backbone)
     lig = _ids(system, ligand)
@@ -133,14 +134,22 @@ def feature_points(system, positions=None, reference=None, ligand: str = DEFAULT
                          "reference; they are paired in order")  # fmt: skip
     target = ref.positions[rfit]
 
-    need = np.union1d(fit, lig)
+    # as boonza.sites reads a frame: the molecules of the fit together before it
+    from .sites import Together
+
+    joined = Together(system, _ids(system, glue) if glue else fit) if periodic else None
+    need = np.union1d(fit if joined is None else joined.atoms, lig)
     fit_at = np.searchsorted(need, fit)
+    joined_at = None if joined is None else np.searchsorted(need, joined.atoms)
     groups = [[(fam, np.searchsorted(need, atoms)) for fam, atoms in copy] for copy in per_copy]
     places = {fam: [] for fam in families}
     owners = {fam: [] for fam in families}
-    for xyz, boxes in _boxed_blocks(system, positions, need)[0]:
+    size = int(min(512, max(8, 2e7 // max(len(need), 1))))
+    for xyz, boxes in _boxed_blocks(system, positions, need, size=size)[0]:
         for X, box in zip(xyz, boxes, strict=True):
             box = box if periodic and np.asarray(box).any() else None
+            if joined is not None and box is not None:
+                X[joined_at] = joined(X[joined_at], box)
             rot, shift = kabsch(X[fit_at], target)
             anchor = X[fit_at].mean(0)
             for copy, features in enumerate(groups):
@@ -156,7 +165,8 @@ def feature_points(system, positions=None, reference=None, ligand: str = DEFAULT
 
 def feature_maps(system, runs=None, reference=None, ligand: str = DEFAULT_LIGAND,
                  align: str = "protein and name CA", families=FAMILIES, spacing: float = 1.0,
-                 periodic: bool = True, backbone: bool = False) -> dict[str, Density]:  # fmt: skip
+                 periodic: bool = True, backbone: bool = False,
+                 glue: str | None = None) -> dict[str, Density]:  # fmt: skip
     """A map per feature family: how much more often than bulk each kind is found where.
 
     Every map shares one grid, so they can be read against each other -- a
@@ -166,12 +176,16 @@ def feature_maps(system, runs=None, reference=None, ligand: str = DEFAULT_LIGAND
     """
     pairs = _pairs(system, runs)
     reference = reference if reference is not None else pairs[0][0]
+    if periodic:  # as boonza.sites has it, so the maps and the sites share a frame
+        from .sites import _joined
+
+        reference = _joined(reference, glue or align)
     places = {fam: [] for fam in families}
     owners = {fam: [] for fam in families}
     volume, seen = 0.0, 0
     for own, run in pairs:
         here, whose = feature_points(own, run, reference, ligand, align, families, periodic,
-                                     backbone)  # fmt: skip
+                                     backbone, glue)  # fmt: skip
         for fam in families:
             places[fam].append(here[fam])
             owners[fam].append(whose[fam] + seen)

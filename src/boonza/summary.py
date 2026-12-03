@@ -417,7 +417,9 @@ def _smiles(s, ids) -> str | None:
         from rdkit import Chem
 
         mol = s.to_rdkit(ids)
-        return Chem.MolToSmiles(Chem.RemoveHs(mol))
+        from .chem import remove_hs
+
+        return Chem.MolToSmiles(remove_hs(mol))
     except Exception:
         return None
 

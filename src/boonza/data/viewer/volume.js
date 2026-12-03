@@ -94,9 +94,10 @@ function pack(position, normal, grid, index) {
 // The surface as a mesh of lines: where it cuts the planes of the grid, which is the
 // chicken wire a crystallographer's map is drawn as.  Every edge of every triangle
 // would be several times as many lines, most of them the diagonals the tetrahedra
-// happen to have, and say nothing more.  Returns the lines' end points, flat.
+// happen to have, and say nothing more.  Returns the lines' end points, flat, and the
+// vertex each one is (to colour a line as the surface is coloured there).
 export function wireframe(mesh) {
-  const { position, grid, index } = mesh, lines = [], seen = new Set(), nv = position.length / 3;
+  const { position, grid, index } = mesh, lines = [], ends = [], seen = new Set(), nv = position.length / 3;
   const whole = x => Math.abs(x - Math.round(x)) < 1e-4;
   const inPlane = (u, v) => {
     for (let d = 0; d < 3; d++) {
@@ -111,9 +112,40 @@ export function wireframe(mesh) {
       if (seen.has(key) || !inPlane(u, v)) continue;
       seen.add(key);
       lines.push(position[3 * u], position[3 * u + 1], position[3 * u + 2], position[3 * v], position[3 * v + 1], position[3 * v + 2]);
+      ends.push(u, v);
     }
   }
-  return new Float32Array(lines);
+  return { position: new Float32Array(lines), vertex: new Uint32Array(ends) };
+}
+
+// How high the map gets just inside the surface, at each of its vertices: the largest
+// value within ``reach`` grid steps (the smallest when ``below``: the other sign's
+// surface).  On the surface itself the map is the level everywhere, which says nothing;
+// this says which of the blobs drawn at that level is a peak and which a shoulder.
+export function peaks(values, counts, mesh, reach = 3, below = false) {
+  const [nx, ny, nz] = counts, g = mesh.grid, out = new Float32Array(g.length / 3);
+  for (let v = 0; v < out.length; v++) {
+    const ci = Math.round(g[3 * v]), cj = Math.round(g[3 * v + 1]), ck = Math.round(g[3 * v + 2]);
+    let best = -Infinity;
+    for (let i = Math.max(0, ci - reach); i <= Math.min(nx - 1, ci + reach); i++) {
+      for (let j = Math.max(0, cj - reach); j <= Math.min(ny - 1, cj + reach); j++) {
+        const row = (i * ny + j) * nz;
+        for (let k = Math.max(0, ck - reach); k <= Math.min(nz - 1, ck + reach); k++) {
+          const x = below ? -values[row + k] : values[row + k];
+          if (x > best) best = x;
+        }
+      }
+    }
+    out[v] = best;
+  }
+  return out;
+}
+
+// cold to hot, t from 0 to 1: blue, cyan, yellow, red
+const HEAT = [[0.16, 0.32, 0.95], [0.1, 0.8, 0.9], [1, 0.9, 0.15], [0.92, 0.15, 0.12]];
+export function heat(t) {
+  const x = Math.min(1, Math.max(0, t)) * (HEAT.length - 1), k = Math.min(HEAT.length - 2, Math.floor(x)), f = x - k;
+  return [0, 1, 2].map(d => HEAT[k][d] + f * (HEAT[k + 1][d] - HEAT[k][d]));
 }
 
 // the eight corners of a map's grid, flat: what the view frames when a map is all there is

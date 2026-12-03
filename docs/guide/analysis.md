@@ -249,7 +249,7 @@ what order their atoms come in. Neither makes them a different complex, so
 `--structures` takes them as they are:
 
 ```
-boonza poses --structures models/*.mae --ligandsel "chain L" --min-population 0 -o poses/
+boonza poses --structures models/*.mae --ligand "chain L" --min-population 0 -o poses/
 ```
 
 The heavy atoms of every file are paired with the first file's by chain,
@@ -341,6 +341,38 @@ of different sizes, from one run to the next. That is what lets a screen of
 several fragment sets be pooled into one answer — and a site occupied by two
 molecules out of a hundred is a different finding from one that fifty visit.
 
+`boonza view` runs it on the trajectory that is open, with nothing written
+first: Analyze | Binding Sites adds the result to the models' list — a sphere
+at each site, numbered, with the density they were found in. Its box shows
+and hides it, a click on it lists its sites, and running again with other
+settings adds another beside it. A click on a site goes to a frame where a
+copy sits in it and selects the pocket's atoms. What is measured is the
+frames as they are drawn (molecules whole, the receptor's chains kept
+together, superposed), so a site is where it is shown. The panel opens
+with every setting filled in — the ligand, the atoms to align on and the
+receptor as selections worked out for the system (a swim's probes by their
+chain), the command's own numbers, and the frame interval and temperature of
+the run the file came from when its folder says — so each can be edited rather
+than guessed. That is one trajectory, so one run: for what several runs agree
+on, pool them here.
+
+Sites come most occupied first (`rank="occupied"`, `--rank occupied`): the
+share of the frames something is there. `pocket` orders them by the pocket
+instead (its room times how enclosed it is), `agreement` by how many copies
+chose them, `burial` by enclosure alone. Dwell is what the run measured, and
+it can mislead: a sticky patch of surface holds something all run without
+being anywhere a ligand fits.
+
+Each frame is read with the receptor put together first. A trajectory keeps
+every molecule in the box, so a receptor of several chains is written with
+its chains in different periodic images, and superposing that on its alpha
+carbons fits a scattered protein onto a whole one. The molecules the align
+atoms are in are made whole and moved to the images that bring them jointly
+closest before the fit (`glue=`, `--glue` to name others); `--no-pbc`
+reads the frames as written, which is right only for a run without a box.
+What a pocket is measured against is everything but the ligand, water and
+ions (`pocket_protein=`, `--receptor`).
+
 From the command line, either one system with several trajectories, or a
 work directory per run:
 
@@ -381,7 +413,11 @@ boonza view solvated.dms sites/density.dx
 
 The level starts three standard deviations over the map's mean and follows a
 slider (Window | Density Maps), where the surface can also be turned into a
-mesh, recoloured or made more see-through. Any `.dx` map opens the same way,
+mesh or made more see-through. It is coloured by density: blue at the level,
+through to red where the map gets highest inside what is drawn, so the hot
+spots stand out from the shoulders. One colour of your choosing is the other
+way, and the density of a Binding Sites result can take a colour for each
+site. Any `.dx` map opens the same way,
 from the command line or File | Open; one with both signs (an electrostatic
 potential) can be drawn at minus the level too, in red. A saved session
 (File | Save Session) keeps its maps, with their levels.

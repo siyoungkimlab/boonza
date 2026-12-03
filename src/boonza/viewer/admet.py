@@ -919,7 +919,9 @@ def properties(mol, ph: float = 7.4, measured=None) -> dict:
     from rdkit import Chem
     from rdkit.Chem import QED, Crippen, Descriptors, Lipinski, rdMolDescriptors
 
-    mol = Chem.RemoveHs(mol)  # the descriptors count hydrogens themselves
+    from ..chem import remove_hs
+
+    mol = remove_hs(mol)  # the descriptors count hydrogens themselves
     mol = neutralised(mol)  # and the pKa table wants the neutral parent
     heavy = mol.GetNumHeavyAtoms()
     aromatic = sum(1 for a in mol.GetAtoms() if a.GetIsAromatic())
@@ -1311,7 +1313,9 @@ def depiction(mol, width: int = 240, height: int = 170, dark: bool = False,
     from rdkit.Chem.Draw import rdMolDraw2D
 
     try:
-        mol = AllChem.RemoveHs(mol)
+        from ..chem import remove_hs
+
+        mol = remove_hs(mol)
         AllChem.Compute2DCoords(mol)
         draw = rdMolDraw2D.MolDraw2DSVG(width, height)
         opts = draw.drawOptions()

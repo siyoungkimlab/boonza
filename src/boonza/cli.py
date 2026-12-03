@@ -9,7 +9,7 @@
     boonza describe system.dms "resname LIG and name C1" [--terms all] [--pairs]
     boonza dssp protein.pdb [--simplified]
     boonza kinase kinase.pdb [more.mae ...] [--chain A] [--json]   (DFG state and cluster)
-    boonza rmsd docked.pdb crystal.pdb [--ligandsel SEL] [--align order|sequence|none]
+    boonza rmsd docked.pdb crystal.pdb [--ligand SEL] [--align order|sequence|none]
     boonza rmsd system.pdb crystal.pdb --traj md.xtc     (one RMSD per frame)
     boonza drmsd system.pdb --traj md.xtc [--reference crystal.pdb] [--cutoff 5]
     boonza poses system.dms --traj md.dcd [--cutoff 1.5] [-o poses/]   (representative frames)
@@ -556,7 +556,7 @@ def _cg_poses_selections(args, system, workdirs=()) -> None:
         print(f"the pocket is made of {args.proteinsel!r} "
               "(a coarse-grained system has no CA atoms)")  # fmt: skip
     if getattr(args, "ligandsel", None) in (None, DEFAULT_LIGAND):
-        raise ValueError("say which probe to pose with --ligandsel, e.g. \"resname EK\": in a "
+        raise ValueError("say which probe to pose with --ligand, e.g. \"resname EK\": in a "
                          "coarse-grained system the default ligand selection would take the "
                          "protein itself.  'boonza probes' maps every probe at once")  # fmt: skip
 
@@ -1074,10 +1074,16 @@ def _sites(args) -> int:
     runs = _over_ns(runs, args)
     from .probemap import SOLVENT_NAMES
 
-    pocket_protein = f"not ({args.ligandsel}) and not resname {' '.join(SOLVENT_NAMES)}"
+    # the receptor is what is left without the ligand and the solvent -- by what they
+    # are as well as by the coarse-grained names: an all-atom water called SOL or TIP3
+    # is in no list of names, and a pocket measured against the water around the
+    # protein is measured against the wrong thing
+    pocket_protein = args.receptorsel or (
+        f"not ({args.ligandsel}) and not (water or ions) "
+        f"and not resname {' '.join(SOLVENT_NAMES)}")  # fmt: skip
     found = boonza.sites(system, runs, reference, ligand=args.ligandsel, align=args.alignsel,
                          spacing=args.spacing, enrichment=args.enrichment,
-                         periodic=not args.no_pbc,
+                         periodic=not args.no_pbc, glue=args.gluesel,
                          pocket_protein=pocket_protein, rank=args.rank,
                          radius=args.radius, shell=args.shell,
                          **({} if args.buried is None else {"buried": args.buried}),
@@ -1108,7 +1114,7 @@ def _sites(args) -> int:
               flush=True)  # fmt: skip
         maps = boonza.feature_maps(system, runs, reference, ligand=args.ligandsel,
                                    align=args.alignsel, spacing=args.spacing,
-                                   periodic=not args.no_pbc,
+                                   periodic=not args.no_pbc, glue=args.gluesel,
                                    backbone=args.feature_backbone)  # fmt: skip
         spots = boonza.hotspots(maps, enrichment=2.0 * args.enrichment)
         from boonza.pharmacophore import DSCORE
@@ -2210,9 +2216,10 @@ def _parser() -> argparse.ArgumentParser:
     q.add_argument("--mobsel", default=DEFAULT_FIT, help="atoms fitted in mobile")
     q.add_argument("--refsel", default=None,
                    help="atoms fitted in reference (default: --mobsel)")  # fmt: skip
-    q.add_argument("--ligandsel", default=DEFAULT_LIGAND, help="ligand atoms")
+    q.add_argument("--ligand", "--ligandsel", dest="ligandsel", default=DEFAULT_LIGAND,
+                   help="ligand atoms")  # fmt: skip
     q.add_argument("--ref-ligandsel", default=None,
-                   help="reference ligand (default: --ligandsel)")  # fmt: skip
+                   help="reference ligand (default: --ligand)")  # fmt: skip
     q.add_argument("--align", choices=("order", "sequence", "none"), default="order",
                    help="pair fit atoms in order, by sequence alignment, or no fit")  # fmt: skip
     q.add_argument("--traj", help="trajectory of the mobile system (DCD/XTC): one RMSD per frame")
@@ -2495,9 +2502,10 @@ def _parser() -> argparse.ArgumentParser:
     q.add_argument("system", help="structure (topology of --traj)")
     q.add_argument("--traj", help="trajectory (DCD/XTC): one dRMSD per frame")
     q.add_argument("--reference", help="reference structure (default: first frame)")
-    q.add_argument("--ligandsel", default=DEFAULT_LIGAND, help="ligand atoms")
+    q.add_argument("--ligand", "--ligandsel", dest="ligandsel", default=DEFAULT_LIGAND,
+                   help="ligand atoms")  # fmt: skip
     q.add_argument("--ref-ligandsel", default=None,
-                   help="reference ligand (default: --ligandsel)")  # fmt: skip
+                   help="reference ligand (default: --ligand)")  # fmt: skip
     q.add_argument("--proteinsel", default="protein and name CA", help="pocket candidates")
     q.add_argument("--cutoff", type=float, default=8.0, help="pocket cutoff (A)")
     q.add_argument("--no-symmetry", action="store_true", help="pair ligand atoms in order")
@@ -2513,7 +2521,8 @@ def _parser() -> argparse.ArgumentParser:
                         "that differ in hydrogens or atom order still compare")  # fmt: skip
     q.add_argument("--reference", help="structure the pocket comes from "
                    "(default: the frame whose ligand touches the most protein)")  # fmt: skip
-    q.add_argument("--ligandsel", default=DEFAULT_LIGAND, help="ligand atoms")
+    q.add_argument("--ligand", "--ligandsel", dest="ligandsel", default=DEFAULT_LIGAND,
+                   help="ligand atoms")  # fmt: skip
     q.add_argument("--proteinsel", default="protein and name CA", help="pocket candidates")
     q.add_argument("--pocket-cutoff", type=float, default=8.0, help="pocket cutoff (A)")
     q.add_argument("--pocketsel", default=None,
@@ -2542,7 +2551,8 @@ def _parser() -> argparse.ArgumentParser:
     q.add_argument("workdir", nargs="+", help="boonza md runs, each with its own solvated.dms")
     q.add_argument("-o", "--out", default="triage", help="where the summary and the "
                    "fingerprints go (default: triage)")  # fmt: skip
-    q.add_argument("--ligandsel", default="not (polymer or water or ions) and noh",
+    q.add_argument("--ligand", "--ligandsel", dest="ligandsel",
+                   default="not (polymer or water or ions) and noh",
                    help="the ligand whose pose is in question")  # fmt: skip
     q.add_argument("--proteinsel", default="protein and noh",
                    help="what the fingerprint measures the ligand against")  # fmt: skip
@@ -2570,7 +2580,7 @@ def _parser() -> argparse.ArgumentParser:
                    help="cosine distance joining two poses into one mode (default: 0.25); "
                         "check it against the widest pair each mode reports")  # fmt: skip
     q.add_argument("--max-modes", type=int, default=20, help="modes to keep, largest first")
-    q.add_argument("--ligandsel",
+    q.add_argument("--ligand", "--ligandsel", dest="ligandsel",
                    help="the ligand the session shows, and whose pocket (default: the "
                         "one 'boonza triage' was given)")  # fmt: skip
     q.add_argument("--reference",
@@ -2594,8 +2604,9 @@ def _parser() -> argparse.ArgumentParser:
     q.add_argument("-o", "--out", default="gbsa",
                    help="where summary.csv and frames/<run>.csv go (default: gbsa)")  # fmt: skip
     q.add_argument("--traj", help="trajectory of a single structure file (DCD/XTC)")
-    q.add_argument("--ligandsel", default=DEFAULT_LIGAND, help="the ligand")
-    q.add_argument("--receptorsel", default=None,
+    q.add_argument("--ligand", "--ligandsel", dest="ligandsel", default=DEFAULT_LIGAND,
+                   help="the ligand")  # fmt: skip
+    q.add_argument("--receptor", "--receptorsel", dest="receptorsel", default=None,
                    help="the receptor (default: everything else that is not solvent)")  # fmt: skip
     q.add_argument("--keep", help="what counts as solute, instead of 'everything but the "
                                   "water and ions' (e.g. to keep a structural ion)")  # fmt: skip
@@ -2637,8 +2648,26 @@ def _parser() -> argparse.ArgumentParser:
                    help="work directories, each read with its own solvated.dms: runs whose "
                         "ligands differ pool as long as the protein does not")  # fmt: skip
     q.add_argument("--reference", help="structure the runs are superposed on (default: the first)")
-    q.add_argument("--ligandsel", default=DEFAULT_LIGAND, help="ligand atoms, every copy")
-    q.add_argument("--alignsel", default=DEFAULT_ALIGN, help="atoms the runs align on")
+    q.add_argument(
+        "--ligand",
+        "--ligandsel",
+        dest="ligandsel",
+        default=DEFAULT_LIGAND,
+        help="ligand atoms, every copy",
+    )
+    q.add_argument("--fit", "--alignsel", dest="alignsel", default=DEFAULT_ALIGN,
+                   help="atoms every frame is superposed on (as boonza view --fit)")  # fmt: skip
+    q.add_argument("--glue", dest="gluesel", default=None, metavar="SEL",
+                   help="atoms whose molecules are made whole and kept together across "
+                        "the box in every frame, before it is fitted (default: those of "
+                        "--fit; as boonza view --glue).  A receptor of several chains is "
+                        "written with its chains in different periodic images, and a fit on "
+                        "those is a fit "
+                        "on nothing.  Not done with --no-pbc")  # fmt: skip
+    q.add_argument("--receptor", "--receptorsel", dest="receptorsel", default=None,
+                   metavar="SEL",
+                   help="what a pocket is measured against (default: everything but the "
+                        "ligand, water and ions)")  # fmt: skip
     q.add_argument("--spacing", type=float, default=1.0, help="grid spacing (A)")
     q.add_argument("--enrichment", type=float, default=20.0,
                    help="how many times more visited than bulk a site must be")  # fmt: skip
@@ -2648,12 +2677,13 @@ def _parser() -> argparse.ArgumentParser:
                         "(default), every bead as a sphere of half the sigma of its own "
                         "nonbonded term, so the map is the room it took up; rmin, the same "
                         "with half of 2^(1/6) sigma")  # fmt: skip
-    q.add_argument("--rank", choices=("pocket", "occupied", "agreement", "burial"),
-                   default="pocket",
-                   help="order the sites by their pocket (how much room, how enclosed; the "
-                        "default), by dwell, by how many copies chose them, or by enclosure "
-                        "alone.  Dwell is the tempting one and the wrong one: a sticky patch "
-                        "holds something all run without being anywhere a ligand fits")  # fmt: skip
+    q.add_argument("--rank", choices=("occupied", "pocket", "agreement", "burial"),
+                   default="occupied",
+                   help="order the sites by dwell (the share of the frames something is "
+                        "there; the default), by their pocket (how much room, how enclosed), "
+                        "by how many copies chose them, or by enclosure alone.  Dwell can "
+                        "mislead -- a sticky patch holds something all run without being "
+                        "anywhere a ligand fits -- which 'pocket' is there to ask")  # fmt: skip
     q.add_argument("--feature-backbone", action="store_true",
                    help="with --features on a Martini run, also type the BB beads (an amide: "
                         "donor and acceptor), which every probe carries")  # fmt: skip

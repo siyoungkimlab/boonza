@@ -60,6 +60,8 @@ PHARM_COLOURS = {"DON": "#87ceeb", "ACC": "#fa8072", "CAT": "#3f6fff", "ANI": "#
 MIN_RIBBON = 5
 #: split refuses to make more models than this
 SPLIT_MAX = 200
+#: the colours of successive Binding Sites results (their spheres), so two are told apart
+SITE_COLORS = ("orange", "cyan", "magenta", "yellow", "green")
 #: where a series' logD and ionised form are worked out, physiological by default
 PH = 7.4
 #: the backbones a new peptide can be built in (boonza.build.CONFORMATIONS, less its aliases)
@@ -85,6 +87,9 @@ class Model:
     frame: dict | None = None
     # a design's receptor (a series member's): the model it is made against, by index
     receptor: int | None = None
+    # a result of Binding Sites: what was found over another model's trajectory (the
+    # report of Session.binding_sites, with "of": that model and "map": its density)
+    sites: dict | None = None
     closed: bool = False
     _session: Session | None = None
 
@@ -97,6 +102,8 @@ class Model:
             out["swatch"] = self.swatch
         if self.summary:
             out["summary"] = self.summary
+        if self.sites:
+            out["sites"] = self.sites
         if self.frame:
             out["frame"] = self.frame
         if self.receptor is not None:
@@ -747,6 +754,29 @@ class Viewer:
             out["path"] = _split_path(out["path"], [(m, None)])
         return out
 
+    def binding_sites(self, m: int, **settings) -> dict:
+        """The binding sites of model ``m``'s trajectory (:meth:`Session.binding_sites`),
+        as a model of their own: a sphere at each site, numbered as the report lists
+        them, with the density they were found in as a map that is shown and hidden
+        with it.  Each run adds one, so the same trajectory can be read with different
+        settings and the results kept side by side; ``"added"`` is the new model, or
+        nothing where no site was found."""
+        report, density = self.session(m).binding_sites(**settings)
+        report["of"] = m
+        if not report["sites"]:
+            return {**report, "added": [], **self.listing()}
+        n = 1 + sum(1 for x in self.models if x.sites is not None)
+        name = f"sites {n} of {self.models[m].name}"
+        centres = np.array([s["center"] for s in report["sites"]], float)
+        session = sphere_session(centres, np.full(len(centres), 1.2), ["SIT"] * len(centres),
+                                 SITE_COLORS[(n - 1) % len(SITE_COLORS)], title=name)  # fmt: skip
+        density.of, density.name = len(self.models), name
+        self.maps.append(density)
+        report["map"] = len(self.maps) - 1
+        self.models.append(Model(name, lambda: session, group="binding sites", sites=report,
+                                 _session=session))  # fmt: skip
+        return {**report, "added": [len(self.models) - 1], **self.listing()}
+
     def gbsa(self, m: int, model: str = "GBn2", salt: float = 0.0, frame: int = 0,
              all_frames: bool = False, stride: int = 1) -> dict:  # fmt: skip
         """MM/GBSA binding energy of model ``m``'s ligand (see :meth:`Session.gbsa`).
@@ -926,6 +956,9 @@ class Viewer:
             raise IndexError(f"model {m} of {len(self.models)}")
         self.models[m].closed = True
         self.models[m]._session = None
+        for x in self.maps:  # a result's density goes with it
+            if x.of == m and not x.closed:
+                x.close()
 
 
 def _protonate_if_bare(session: Session, m: int | None) -> dict | None:
@@ -1150,12 +1183,10 @@ def from_paths(paths, merge: bool = False, fit: str = "", scaffold=None, cg_fram
 def _rdkit_mol(system):
     """A system as an RDKit molecule, or None where RDKit will not have it (a
     half-built design, a metal its valence rules reject)."""
-    from rdkit import Chem
-
-    from ..chem import to_rdkit
+    from ..chem import remove_hs, to_rdkit
 
     try:  # hydrogens implicit, as the descriptors count them (a C-OH is not rotatable)
-        return Chem.RemoveHs(to_rdkit(system, sanitize=True, implicit_hydrogens=True))
+        return remove_hs(to_rdkit(system, sanitize=True, implicit_hydrogens=True))
     except Exception:
         return None
 

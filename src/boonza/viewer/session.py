@@ -308,6 +308,37 @@ class MemoryTrajectory:
         return Frames(idx, pos, self.boxes[idx], zeros, zeros.astype(np.int64))
 
 
+class _AsDrawn:
+    """The frames of a session as it draws them -- molecules whole, the glued ones
+    together, superposed -- read as a trajectory is.  An analysis that reads these
+    measures what is on the screen: raw frames have a protein of several chains in
+    several periodic images, and a fit on those is a fit on nothing."""
+
+    def __init__(self, session, frames):
+        self.session, self.frames = session, np.asarray(frames, np.int64)
+        self.natoms = session.system.natoms
+
+    def __len__(self) -> int:
+        return len(self.frames)
+
+    def chunks(self, size: int = 256, atoms=None):
+        from ..trajectory import Frames
+
+        s = self.session
+        ids = slice(None) if atoms is None else np.asarray(atoms, np.int64)
+        for start in range(0, len(self.frames), size):
+            idx = self.frames[start : start + size]
+            xyz, boxes = [], []
+            for i in idx:  # not through the cache: a pass over the run would empty it
+                pos, box = s._raw(int(i))
+                if s.glue is not None:
+                    pos, box = s.glue(pos, box)
+                xyz.append(np.asarray(pos, np.float64)[ids])
+                boxes.append(np.asarray(box, np.float64))
+            zeros = np.zeros(len(idx))
+            yield Frames(idx, np.array(xyz), np.array(boxes), zeros, zeros.astype(np.int64))
+
+
 def _plain(v):
     """A value JSON can hold: a numpy scalar as a Python one, and a float that is
     not finite as None rather than a NaN a browser would choke on."""
@@ -1082,7 +1113,7 @@ class Session:
         piece ends filled with hydrogen."""
         from rdkit import Chem
 
-        from ..chem import to_rdkit
+        from ..chem import remove_hs, to_rdkit
 
         s = self.system
         if self.radii is not None:
@@ -1130,7 +1161,7 @@ class Session:
                 continue
             try:
                 mol = to_rdkit(s, ids, sanitize=True, implicit_hydrogens=True)
-                text = Chem.MolToSmiles(Chem.RemoveHs(mol))
+                text = Chem.MolToSmiles(remove_hs(mol))
                 note = ""
             except Exception as e:  # a valence RDKit rejects (a metal, a half-built atom)
                 mol = to_rdkit(s, ids, sanitize=False, implicit_hydrogens=False)
@@ -1882,6 +1913,230 @@ class Session:
         if prepared is None:
             self._undo.pop()  # nothing changed: nothing to undo
         return p, prepared, np.asarray(p.atoms["view_index"], dtype=np.int64)
+
+    def sites_selections(self, ligand: str | None = None) -> dict:
+        """The three selections Binding Sites works with, as it would choose them for
+        this system: ``ligand`` (every copy of what binds), ``align`` (what each frame
+        is superposed on) and ``receptor`` (what a pocket is measured against).
+
+        The ligand is the view's own (``--ligand``) when it was given one; else the
+        chain a swim puts its ligands or probes in; else, for a coarse-grained run
+        with a ``probes.json`` beside it, those residues; else whatever is not
+        polymer, water or ions.  A coarse-grained system has no alpha carbons, so it
+        is aligned on its backbone beads -- the receptor's, since a probe has
+        backbone beads of its own and a fit on those is a fit on what moves.  Given
+        ``ligand``, the other two are worked out around it."""
+        import json
+        import re
+
+        from ..md.cgswim import PROBE_CHAIN
+        from ..md.monitor import CG_BACKBONE
+        from ..probemap import SOLVENT_NAMES
+        from ..symmetry import DEFAULT_LIGAND
+
+        s = self.system
+        solvent = f"resname {' '.join(SOLVENT_NAMES)}"
+        if not ligand:
+            chains = sorted(c for c in {str(x).strip() for x in s.chains["name"]}
+                            if re.fullmatch(PROBE_CHAIN + r"\d*", c))  # fmt: skip
+            probes: list[str] = []
+            for folder in self._run_folders():
+                if (folder / "probes.json").is_file():
+                    probes = json.loads((folder / "probes.json").read_text("utf-8"))["probes"]
+                    break
+            if self.ligand:
+                ligand = self.ligand
+            elif chains:
+                ligand = f"chain {' '.join(chains)}"
+            elif probes:
+                ligand = f"(resname {' '.join(dict.fromkeys(probes))}) and not {solvent}"
+            else:
+                ligand = DEFAULT_LIGAND
+        if len(s.select("protein and name CA")):
+            align = "protein and name CA"
+        else:
+            beads = [n for n in CG_BACKBONE if len(s.select(f"name {n}"))]
+            align = f"(name {' '.join(beads or CG_BACKBONE)}) and not ({ligand})"
+        # the receptor is what is left without the ligand and the solvent -- by what
+        # they are as well as by the coarse-grained names: an all-atom water called
+        # SOL or TIP3 is in no list of names, and a pocket measured against the
+        # water around the protein is measured against the wrong thing
+        # what is kept together across the box: what the view glues already, else the
+        # molecules of the fit
+        return {"ligand": ligand, "align": align, "glue": self.glued or align,
+                "receptor": f"not ({ligand}) and not (water or ions) "
+                            f"and not {solvent}"}  # fmt: skip
+
+    def _run_folders(self) -> list:
+        """Where the files of the run this structure came from would be: its folder and
+        the one above (``sim_0/md/solvated.dms`` has its probes.json and md.toml there)."""
+        here = getattr(self, "path", None)
+        return [] if here is None else [Path(here).parent, Path(here).parent.parent]
+
+    def sites_defaults(self, ligand: str | None = None) -> dict:
+        """Every setting of :meth:`binding_sites` as it stands when not given: the
+        selections (:meth:`sites_selections`), ``boonza sites``' own defaults, and --
+        where the structure sits in the folder of a ``boonza md`` or ``swim`` run -- the
+        time between frames and the temperature that run wrote down, which is what
+        the command reads them from too."""
+        import tomllib
+
+        from ..md.config import TEMPERATURE
+        from ..sites import BURIED, MIN_VOLUME
+
+        wrote: dict = {}
+        for folder in self._run_folders():
+            for name in ("final.toml", "md.toml"):
+                if not wrote and (folder / name).is_file():
+                    try:
+                        wrote = tomllib.loads((folder / name).read_text(encoding="utf-8"))
+                    except (OSError, tomllib.TOMLDecodeError):
+                        wrote = {}
+        interval = wrote.get("production_report_interval_ns")
+        return {**self.sites_selections(ligand), "enrichment": 20.0, "spacing": 1.0,
+                "radius": "sigma", "rank": "occupied", "shell": "center", "buried": BURIED,
+                "min_volume": MIN_VOLUME, "hysteresis": 2.0, "periodic": True,
+                "interval_ns": float(interval) if interval else None,
+                "temperature": float(wrote.get("temperature", TEMPERATURE)),
+                "from_run": bool(interval), "nframes": self.nframes}  # fmt: skip
+
+    def binding_sites(self, ligand: str | None = None, align: str | None = None,
+                      receptor: str | None = None, glue: str | None = None,
+                      enrichment: float = 20.0,
+                      spacing: float = 1.0, radius: str = "sigma", rank: str = "occupied",
+                      shell: str = "center", buried: float | None = None,
+                      min_volume: float | None = None, first: int = 0,
+                      last: int | None = None, stride: int = 1,
+                      interval_ns: float | None = None, temperature: float | None = None,
+                      hysteresis: float = 2.0, periodic: bool = True):  # fmt: skip
+        """Where the ligand goes over the trajectory shown (:func:`boonza.sites`, as
+        ``boonza sites`` runs it), worked out here rather than read from a folder:
+        ``(report, density)``, the density a :class:`~boonza.viewer.maps.Map` of how
+        often a ligand's centre is at each point against what bulk explains.
+
+        What is measured is the frames as they are drawn, so a site is where it is
+        shown in every frame.  For that they are drawn, from here on, with molecules
+        whole, the molecules of ``align`` kept together across the box (unless the
+        view glues something already) and superposed on ``align``, on the first frame
+        (``report["refit"]`` when that changed what is shown).  Raw frames will not
+        do: a receptor of several chains sits in several periodic images there, and
+        a fit on those measures every site against a protein that is not one.
+
+        ``ligand``, ``align``, ``glue`` and ``receptor`` are selections, each chosen
+        for the system when not given (:meth:`sites_selections`); ``glue`` is what is
+        kept together across the box, ``receptor`` what a pocket is measured against,
+        and a site with no pocket in it is not reported.
+        ``enrichment``, ``spacing``, ``radius``, ``rank``, ``shell``, ``buried`` and
+        ``min_volume`` are :func:`boonza.sites`' own, with its defaults.
+
+        The frames read are ``first`` up to ``last`` (not included; the end when
+        None), every ``stride``-th.  ``interval_ns`` is the time between the
+        trajectory's frames, and with it each site has its residence time and dG
+        (:func:`boonza.kinetics`, at ``temperature`` and ``hysteresis``); the stride
+        is counted in, as a run read every tenth frame is measured against ten times
+        the interval.  One trajectory is one run: what `boonza sites` says about
+        agreement between runs is not here to be said."""
+        from ..kinetics import kinetics
+        from ..md.config import TEMPERATURE
+        from ..sites import LEAST_COUNT, sites
+        from .maps import Map
+
+        if self.trajectory is None or self.nframes < 2:
+            raise ValueError("binding sites are found over a trajectory: open the structure "
+                             "with its trajectory")  # fmt: skip
+        s = self.system
+        chosen = self.sites_selections(ligand)
+        ligand = chosen["ligand"]
+        align, pocket = align or chosen["align"], receptor or chosen["receptor"]
+        glued = glue or self.glued or align
+        for what, sel, least in (("the ligand", ligand, 1), ("the atoms to align on", align, 3),
+                                 ("the receptor", pocket, 4),
+                                 ("the atoms to keep together", glued, 1)):  # fmt: skip
+            if len(s.select(sel)) < least:
+                raise ValueError(f"{what}: {sel!r} selects {len(s.select(sel))} atoms here")
+        stride = max(int(stride), 1)
+        first = min(max(int(first), 0), self.nframes - 1)
+        last = self.nframes if last is None else min(max(int(last), first + 1), self.nframes)
+        window = slice(first, last, stride)
+        frames = np.arange(self.nframes)[window]
+        if len(frames) < 2:
+            raise ValueError(f"frames {first + 1} to {last}, every {stride}: fewer than two")
+        extra = {} if buried is None else {"buried": float(buried)}
+        if min_volume is not None:
+            extra["min_volume"] = float(min_volume)
+        with self._lock:
+            # the frames as they are drawn are what is measured, so they have to be
+            # drawn fit to measure: whole, superposed on the atoms asked for, and the
+            # molecules those atoms are in kept together across the box -- a receptor
+            # of several chains is otherwise in several periodic images
+            refit = self.fit != align or self.glued != glued or not self.whole
+            if refit:
+                self.set_glue(True, self.center, align, glued)
+            reference = s.clone()
+            drawn = self.frame(0)
+            reference.positions = np.asarray(drawn[0], dtype=np.float64)
+            reference.cell = np.asarray(drawn[1], dtype=np.float64)  # turned with the fit
+            run = _AsDrawn(self, frames)
+            found = sites(s, [run], reference, ligand=ligand, align=align,
+                          spacing=float(spacing), enrichment=float(enrichment),
+                          periodic=bool(periodic), pocket_protein=pocket, rank=rank,
+                          radius=radius, shell=shell, **extra)  # fmt: skip
+        protein = np.asarray(s.select(pocket).ids, dtype=np.int64)
+        xyz = np.asarray(reference.positions)[protein]
+        between = float(interval_ns) * stride if interval_ns else None
+        listed = []
+        for k, site in enumerate(found):
+            rows = found.frames(k)  # (run, copy, frame) of the frames read
+            # the frame to look at it in: where a copy sat nearest the site's densest point
+            near = np.linalg.norm(found.centroids[site.points] - site.peak_point(), axis=1)
+            around = site.pocket_points()
+            around = around if len(around) else np.asarray(site.center, float)[None]
+            lo, hi = around.min(0) - POCKET, around.max(0) + POCKET
+            box = np.flatnonzero(((xyz >= lo) & (xyz <= hi)).all(1))
+            close = np.zeros(len(box), bool)
+            for start in range(0, len(around), 256):
+                d = np.linalg.norm(xyz[box][:, None] - around[None, start : start + 256], axis=2)
+                close |= (d <= POCKET).any(1)
+            one = {"center": site.center.tolist(), "peak": site.peak_point().tolist(),
+                   "occupancy": site.occupancy, "volume": site.volume, "burial": site.burial,
+                   "copies": site.copies, "arrivals": site.arrivals, "spread": site.spread,
+                   "frame": int(frames[rows[int(np.argmin(near)), 2]]),
+                   "pocket": protein[box[close]].tolist()}  # fmt: skip
+            if between:
+                try:
+                    r = kinetics(s, found, k, interval_ns=between,
+                                 temperature=float(temperature or TEMPERATURE),
+                                 hysteresis=float(hysteresis))  # fmt: skip
+                    one.update({"residence_ns": r.residence_ns, "dG": r.dG, "KD": r.KD,
+                                "dG_interval": list(r.dG_interval), "events": r.events,
+                                "consistent": bool(r.consistent)})  # fmt: skip
+                except ValueError as e:
+                    one["rates"] = str(e)
+            listed.append(one)
+        drift = np.asarray(found.drift if found.drift is not None else [], float)
+        report = {"sites": listed, "frames": int(len(frames)), "of": self.nframes,
+                  "first": first, "last": last, "stride": stride,
+                  "copies": int(len(np.unique(found.where[:, 1]))),
+                  "bulk": float((found.labels < 0).mean()) if len(found.labels) else 1.0,
+                  "drift": [float(np.median(drift)), float(drift.max())] if len(drift) else None,
+                  "ligand": ligand, "align": align, "receptor": pocket, "glue": glued,
+                  "enrichment": float(enrichment), "interval_ns": between,
+                  "refit": refit,
+                  # everything it was run with, to tell one result from another
+                  "settings": {"spacing": float(spacing), "radius": radius, "rank": rank,
+                               "shell": shell, "buried": buried, "min_volume": min_volume,
+                               "temperature": float(temperature or TEMPERATURE),
+                               "hysteresis": float(hysteresis),
+                               "periodic": bool(periodic)}}  # fmt: skip
+        d = found.density
+        # drawn first at what made a cell part of a site: that many times bulk, and
+        # never fewer visits than a site takes -- in a short run one visit to a cell
+        # is already many times bulk, and the map would be every place a copy passed
+        start = max(float(enrichment), LEAST_COUNT / max(float(d.expected), 1e-12))
+        density = Map("where the ligand goes", np.asarray(d.enrichment, np.float32),
+                      np.asarray(d.origin, float) + 0.5 * d.spacing, np.eye(3) * d.spacing,
+                      start=start)  # fmt: skip
+        return report, density
 
     def gbsa(self, model: str = "GBn2", salt: float = 0.0, frame: int = 0,
              all_frames: bool = False, stride: int = 1) -> dict:  # fmt: skip

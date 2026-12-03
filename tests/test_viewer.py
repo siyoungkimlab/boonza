@@ -4508,7 +4508,8 @@ def test_a_density_map_is_drawn_over_the_models(served, tmp_path):
     # a ball of radius 5 on a grid of unequal steps: the surface at each level is the
     # sphere it should be, closed, with normals pointing out of it
     script = f"""
-      import {{ isosurface, wireframe }} from {json.dumps((here / "volume.js").as_uri())};
+      import {{ heat, isosurface, peaks, wireframe }}
+        from {json.dumps((here / "volume.js").as_uri())};
       const n = [33, 41, 25], d = [[0.5, 0, 0], [0, 0.4, 0], [0, 0, 0.65]], o = [-8, -8, -7.8];
       const v = new Float32Array(n[0] * n[1] * n[2]);
       for (let i = 0; i < n[0]; i++) for (let j = 0; j < n[1]; j++) for (let k = 0; k < n[2]; k++)
@@ -4531,11 +4532,16 @@ def test_a_density_map_is_drawn_over_the_models(served, tmp_path):
           edges.set(key, (edges.get(key) || 0) + 1);
         }}
         const open = [...edges.values()].filter(c => c !== 2).length;
-        const lines = wireframe(m).length / 6;
+        const lines = wireframe(m).position.length / 6;
         out.push({{ worst, inward, open, triangles: m.index.length / 3, lines }});
       }}
       const none = isosurface(v, n, o, d, 99);
-      console.log(JSON.stringify({{ out, none: none.index.length }}));
+      // coloured by density: how high the map gets just inside the surface, which on the
+      // ball is more the smaller the surface drawn (nearer its centre, where it is 5)
+      const top = level => Math.max(...peaks(v, n, isosurface(v, n, o, d, level), 3));
+      const wire = wireframe(isosurface(v, n, o, d, 2));
+      console.log(JSON.stringify({{ out, none: none.index.length, tops: [top(0), top(2), top(4)],
+        ends: wire.vertex.length === wire.position.length / 3, heat: [heat(0), heat(1)] }}));
     """
     run = [node, "--input-type=module", "-e", script]
     got = json.loads(
@@ -4546,3 +4552,169 @@ def test_a_density_map_is_drawn_over_the_models(served, tmp_path):
         # the mesh is the surface cut by the grid's planes: far fewer lines than edges
         assert 0 < part["lines"] < part["triangles"]
     assert got["none"] == 0  # a level nothing reaches draws nothing
+    a, b, c = got["tops"]
+    assert 0 < a < b <= c <= 5.0 and c > 4.5 and a < 4.0
+    assert got["ends"]  # a line's two ends know their vertices, to be coloured as the surface
+    cold, hot = got["heat"]
+    assert cold[2] > cold[0] and hot[0] > hot[2]  # blue to red
+    # the default colouring, with one colour and (for a Binding Sites result) a colour a
+    # site as the other two
+    assert 'colorBy: "density",' in main
+    for choice in ('["density", "by density (hot spots)"]', '["one", "one colour"]',
+                   '["sites", "by binding site"]'):  # fmt: skip
+        assert choice in ui, choice
+
+
+def test_binding_sites_are_found_on_the_trajectory_that_is_open(served, tmp_path):
+    """Analyze | Binding Sites runs boonza.sites on the trajectory shown, where the
+    command reads runs and writes a folder: the sites come back as a table, numbered in
+    the view, and the density they were found in becomes a map.  The frames are
+    superposed as the sites were measured, or a site would not be where it is drawn."""
+    from boonza.symmetry import DEFAULT_LIGAND
+
+    true = (np.array([6.0, 0.0, 0.0]), np.array([-2.0, 7.0, 1.0]))
+    s = boonza.peptide("AAAAAAAAAA")
+    s.positions = s.positions - s.positions.mean(0)
+    for _ in range(3):
+        s.append(boonza.from_smiles("c1ccccc1"))
+    s.cell = np.diag([40.0, 40.0, 40.0])
+    heavy = s.select(DEFAULT_LIGAND).ids
+    every = s.select("not protein").ids
+    centre = [heavy[np.asarray(s.fragids)[heavy] == f] for f in np.unique(s.fragids[heavy])]
+    whole = [every[np.asarray(s.fragids)[every] == f] for f in np.unique(s.fragids[every])]
+    base = s.positions.copy()
+    for c, mol in zip(centre, whole, strict=True):
+        base[mol] -= base[c].mean(0)
+    # two benzenes settle into two sites after frame 30, the third wanders, and the
+    # protein tumbles: nothing is where it was from one frame to the next unless fitted
+    r = np.random.default_rng(1)
+    frames = []
+    for k in range(150):
+        x = base.copy()
+        for ci, mol in enumerate(whole):
+            x[mol] += (true[ci] + r.normal(scale=0.4, size=3) if ci < 2 and k > 30
+                       else r.uniform(-18, 18, size=3))  # fmt: skip
+        a = r.uniform(0, 2 * np.pi)
+        spin = np.array([[np.cos(a), -np.sin(a), 0.0], [np.sin(a), np.cos(a), 0.0], [0, 0, 1.0]])
+        frames.append(x @ spin.T + r.normal(scale=0.05, size=3))
+    s.positions = frames[0]
+    with boonza.open_writer(tmp_path / "swim.dcd", s.natoms) as w:
+        for x in frames:
+            w.write(x, box=np.diag([40.0, 40.0, 40.0]))
+    session = viewer.Session(s, boonza.open_trajectory(tmp_path / "swim.dcd", s), title="swim")
+    v = viewer.Viewer([viewer.Model("swim", lambda: session)])
+    _get, post = served(v)
+
+    status, out = post("api/sites", {"m": 0, "interval_ns": 0.1})
+    assert status == 200 and len(out["sites"]) == 2
+    assert out["frames"] == 150 and out["copies"] == 3 and out["refit"] is True
+    assert session.fit == "protein and name CA" == out["align"]
+    # what is measured is the frames as drawn, the molecules of the fit kept together:
+    # raw frames have a receptor of several chains in several periodic images
+    assert session.whole and session.glued == "protein and name CA"
+    assert out["drift"][1] < 0.5  # a rigid peptide, once superposed, has not moved
+    for site in out["sites"]:
+        assert 0.7 < site["occupancy"] < 0.85 and site["volume"] > 0 and len(site["pocket"]) > 5
+        assert "residence_ns" in site and "dG" in site  # asked for with the interval
+        # in the frame the table goes to, as that frame is now drawn, a copy sits in it
+        pos = session.frame(site["frame"])[0]
+        near = min(np.linalg.norm(pos[c].mean(0) - site["center"]) for c in centre)
+        assert near < 1.5, near
+    # the result is a model of its own -- a sphere a site, where the site is -- so it can
+    # be shown, hidden and closed in the models' list, and a second run kept beside it
+    assert out["added"] == [1] and out["models"][1]["name"] == "sites 1 of swim"
+    assert out["models"][1]["group"] == "binding sites"
+    assert out["models"][1]["sites"]["of"] == 0 and len(out["models"][1]["sites"]["sites"]) == 2
+    spheres = v.session(1).system
+    assert spheres.natoms == 2
+    assert np.allclose(spheres.positions, [x["center"] for x in out["sites"]], atol=1e-4)
+    # its density is a map that belongs to it (shown with it), drawn first where a cell
+    # became part of a site
+    assert out["map"] == 0 and out["maps"][0]["name"] == "sites 1 of swim"
+    assert out["maps"][0]["level"] >= 20 and out["maps"][0]["of"] == 1
+    # every box of the panel starts at what would be used anyway: the selections worked
+    # out for this system, the command's own numbers, and what the run's folder says
+    status, _headers, body = _get("api/sites_defaults?m=0")
+    d = json.loads(body)
+    assert status == 200 and d["ligand"] == DEFAULT_LIGAND and d["align"] == out["align"]
+    assert d["receptor"] == out["receptor"] and d["receptor"].startswith(f"not ({DEFAULT_LIGAND})")
+    # water and ions by what they are, not only by the coarse-grained names: an
+    # all-atom water called SOL is in no list of names
+    assert "and not (water or ions)" in d["receptor"]
+    assert (d["enrichment"], d["spacing"], d["radius"], d["rank"], d["shell"]) == (
+        20.0, 1.0, "sigma", "occupied", "center")  # fmt: skip
+    # what is kept together across the box: the molecules of the fit, unless the view
+    # glues something already
+    assert d["glue"] == d["align"] == out["glue"]
+    assert (d["buried"], d["min_volume"], d["hysteresis"]) == (0.4, 20.0, 2.0)
+    assert d["interval_ns"] is None and d["nframes"] == 150
+    # given a ligand, the receptor is whatever it is not
+    around = json.loads(_get("api/sites_defaults?m=0&ligand=resname%20XYZ")[2])
+    assert around["ligand"] == "resname XYZ" and around["receptor"].startswith("not (resname XYZ)")
+    # a run's folder says how far apart its frames are and how warm it was; and a swim's
+    # probes are the chain it put them in, which is how a coarse-grained run is read
+    run = tmp_path / "sim_0" / "md"
+    run.mkdir(parents=True)
+    (run / "md.toml").write_text("production_report_interval_ns = 0.25\ntemperature = 310.0\n")
+    session.path = run / "solvated.dms"
+    told = session.sites_defaults()
+    assert told["interval_ns"] == 0.25 and told["temperature"] == 310.0 and told["from_run"]
+    probes = s.clone()
+    for c in range(1, probes.nchains):
+        probes.chains["name"][c] = "LIG"
+    assert viewer.Session(probes).sites_selections()["ligand"] == "chain LIG"
+    session.path = None
+    # a receptor of one's own, a window of the frames and the command's other settings
+    status, part = post("api/sites", {"m": 0, "receptor": "protein", "first": 30, "last": 130,
+                                      "stride": 2, "rank": "pocket", "min_volume": 10,
+                                      "interval_ns": 0.1})  # fmt: skip
+    assert status == 200 and part["frames"] == 50 and part["receptor"] == "protein"
+    assert (part["first"], part["last"], part["interval_ns"]) == (30, 130, 0.2)
+    assert part["added"] == [2] and all(30 <= x["frame"] < 130 for x in part["sites"])
+    assert part["settings"]["rank"] == "pocket" and part["settings"]["min_volume"] == 10
+    # by its pocket when asked; by how long it is held when not, which is the default
+    room = [x["volume"] * x["burial"] for x in part["sites"]]
+    assert room == sorted(room, reverse=True) and len(room) == 2
+    occupied = [x["occupancy"] for x in out["sites"]]
+    assert occupied == sorted(occupied, reverse=True)
+    # found again (every other frame): a third result, the others still there
+    status, again = post("api/sites", {"m": 0, "stride": 2})
+    assert again["frames"] == 75 and again["added"] == [3] and again["map"] == 2
+    assert [x["name"] for x in again["models"][1:]] == [f"sites {k} of swim" for k in (1, 2, 3)]
+    assert again["refit"] is False and "residence_ns" not in again["sites"][0]
+    # closing a result closes its density with it
+    assert post("api/close", {"m": 2})[0] == 200
+    assert v.maps[1].closed and not v.maps[0].closed and not v.maps[2].closed
+    # nothing found (a threshold nothing reaches): no model is made of it
+    status, none = post("api/sites", {"m": 0, "enrichment": 1e9})
+    assert status == 200 and none["sites"] == [] and none["added"] == [] and len(v.models) == 4
+    assert len(again["sites"]) == 2
+    # a structure alone has no trajectory to find them over, and says so
+    alone = viewer.Viewer([viewer.Model("one", lambda: viewer.Session(s))])
+    with pytest.raises(ValueError, match="over a trajectory"):
+        alone.binding_sites(0)
+    with pytest.raises(ValueError, match="the ligand: 'resname XYZ' selects 0 atoms"):
+        v.binding_sites(0, ligand="resname XYZ")
+
+    here = Path(boonza.__file__).parent / "data/viewer"
+    ui = (here / "ui.js").read_text(encoding="utf-8")
+    main = (here / "main.js").read_text(encoding="utf-8")
+    assert '{ label: "Binding Sites (Free Binding)…", run: () => sitesPanel(),' in ui
+    # frames in hand were superposed otherwise: they are fetched again
+    assert "if (out.refit) { m.frames.clear(); await app.setFrame(state.frame); }" in ui
+    assert "One trajectory is one run" in ui
+    assert "api/sites_defaults?m=${m.index}" in ui  # the boxes are filled, not left to be guessed
+    for option in ("receptor", "spacing", "radius", "rank", "shell", "buried", "min_volume",
+                   "temperature", "hysteresis", "periodic", "interval_ns"):  # fmt: skip
+        assert f"{option}: " in ui[ui.index('app.post("api/sites", {') :][:900], option
+    assert 'addLabel(s.center, `site ${k}`, "pocket")' in main
+    # a result's density is drawn while the result is shown
+    assert "if (m.of !== null && !(state.models[m.of]?.shown" in main
+    assert "if (m.sites || panels.sites) sitesPanel();" in ui  # a click on it: its table
+    # found, the table can be put in the order of any of its numbers, the sites keeping
+    # the numbers they were found with; and the numbers in the view can be turned off
+    for order in ("occupied", "pocket", "agreement", "burial", "volume", "arrivals", "stay", "dG"):
+        assert f"    {order}: [" in ui[ui.index("const SITES_ORDERS = {") :][:900], order
+    assert "th.onclick = () => sortBy(column[h]);" in ui
+    assert '{ label: "Binding Site Numbers", run: () => { toggleSiteNumbers();' in ui
+    assert "if (state.siteNumbers) for (const [k, s] of (m.sites?.sites || []).entries())" in main
