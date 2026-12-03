@@ -4592,6 +4592,10 @@ def test_binding_sites_are_found_on_the_trajectory_that_is_open(served, tmp_path
     assert status == 200 and len(out["sites"]) == 2
     assert out["frames"] == 150 and out["copies"] == 3 and out["refit"] is True
     assert session.fit == "protein and name CA" == out["align"]
+    # what is measured is the frames as drawn, the molecules of the fit kept together:
+    # raw frames have a receptor of several chains in several periodic images
+    assert session.whole and session.glued == "protein and name CA"
+    assert out["drift"][1] < 0.5  # a rigid peptide, once superposed, has not moved
     for site in out["sites"]:
         assert 0.7 < site["occupancy"] < 0.85 and site["volume"] > 0 and len(site["pocket"]) > 5
         assert "residence_ns" in site and "dG" in site  # asked for with the interval
@@ -4608,6 +4612,9 @@ def test_binding_sites_are_found_on_the_trajectory_that_is_open(served, tmp_path
     d = json.loads(body)
     assert status == 200 and d["ligand"] == DEFAULT_LIGAND and d["align"] == out["align"]
     assert d["receptor"] == out["receptor"] and d["receptor"].startswith(f"not ({DEFAULT_LIGAND})")
+    # water and ions by what they are, not only by the coarse-grained names: an
+    # all-atom water called SOL is in no list of names
+    assert "and not (water or ions)" in d["receptor"]
     assert (d["enrichment"], d["spacing"], d["radius"], d["rank"], d["shell"]) == (
         20.0, 1.0, "sigma", "pocket", "center")  # fmt: skip
     assert (d["buried"], d["min_volume"], d["hysteresis"]) == (0.4, 20.0, 2.0)

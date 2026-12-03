@@ -386,7 +386,10 @@ class Occupancy:
         if not len(ijk):
             return
         flat = (ijk[:, 0] * self.dims[1] + ijk[:, 1]) * self.dims[2] + ijk[:, 2]
-        self.counts += np.bincount(flat, minlength=self.counts.size)
+        # only the cells touched: a count over the whole grid, for every radius of
+        # every copy of every frame, was most of the time a run took to read
+        cells, times = np.unique(flat, return_counts=True)
+        self.counts[cells] += times
         self.total += len(ijk)
 
     def _stencil(self, radius: float) -> np.ndarray:

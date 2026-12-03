@@ -1313,7 +1313,7 @@ export function setupUI(app) {
         try {
           const first = Math.max(1, Math.round(+form.first) || 1), last = Math.min(m.topo.nframes, Math.round(+form.last) || m.topo.nframes);
           const stride = Math.max(1, Math.round(+form.stride) || 1);
-          const read = Math.ceil(Math.max(0, last - first + 1) / stride);
+          const read = Math.ceil(Math.max(0, last - first + 1) / stride), began = performance.now();
           const out = await app.busy(`finding where the ligand goes over ${read} frames`, () => app.post("api/sites", {
             m: m.index, ligand: String(form.ligand).trim(), align: String(form.align).trim(), receptor: String(form.receptor).trim(),
             enrichment: form.enrichment, spacing: form.spacing, radius: form.radius, rank: form.rank, shell: form.shell,
@@ -1327,7 +1327,8 @@ export function setupUI(app) {
           if (out.refit) { m.frames.clear(); await app.setFrame(state.frame); } else app.rebuild();
           await sitesPanel();
           if (panels.maps) mapsPanel();
-          app.message(out.sites.length ? `${out.sites.length} binding site${out.sites.length === 1 ? "" : "s"}: click one in the table to go to it`
+          const took = `${read} frames in ${((performance.now() - began) / 1000).toFixed(0)} s`;
+          app.message(out.sites.length ? `${out.sites.length} binding site${out.sites.length === 1 ? "" : "s"} (${took}): click one in the table to go to it`
             : "no site: nowhere is the ligand found that much more often than bulk explains (a lower enrichment finds weaker ones)");
         } catch (e) { app.message(e.message, true); }
       }, "blue");
@@ -1379,7 +1380,7 @@ export function setupUI(app) {
       if (got.drift && got.drift[1] >= 2) notes.push(`The protein moved up to ${got.drift[1].toFixed(1)} Å from the first frame once superposed: `
         + "its pockets are measured against a shape it no longer has.");
       notes.push("One trajectory is one run: nothing here says whether another run would agree. boonza sites pools runs.");
-      if (got.refit) notes.push(`The frames are now superposed on ${got.align}, as the sites were measured, so a site stays where it is drawn.`);
+      if (got.refit) notes.push(`The frames are now drawn as they were measured (molecules whole, the receptor kept together, superposed on ${got.align}), so a site stays where it is drawn.`);
       body.append(el("h4", {}, got.sites.length ? "Sites" : "No site"), ...(got.sites.length ? [table] : []),
                   el("p", { className: "help" }, notes.join(" ")),
                   row(button("Density map…", () => mapsPanel()),

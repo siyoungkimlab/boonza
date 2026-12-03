@@ -308,20 +308,35 @@ class MemoryTrajectory:
         return Frames(idx, pos, self.boxes[idx], zeros, zeros.astype(np.int64))
 
 
-class _AtomsOf:
-    """A trajectory of the atoms a view shows, numbered as the view numbers them: what
-    an analysis reads when the view is of part of a system (``boonza view -s``)."""
+class _AsDrawn:
+    """The frames of a session as it draws them -- molecules whole, the glued ones
+    together, superposed -- read as a trajectory is.  An analysis that reads these
+    measures what is on the screen: raw frames have a protein of several chains in
+    several periodic images, and a fit on those is a fit on nothing."""
 
-    def __init__(self, trajectory, ids):
-        self.trajectory, self.ids = trajectory, np.asarray(ids, np.int64)
-        self.natoms = len(self.ids)
+    def __init__(self, session, frames):
+        self.session, self.frames = session, np.asarray(frames, np.int64)
+        self.natoms = session.system.natoms
 
     def __len__(self) -> int:
-        return len(self.trajectory)
+        return len(self.frames)
 
     def chunks(self, size: int = 256, atoms=None):
-        ids = self.ids if atoms is None else self.ids[np.asarray(atoms, np.int64)]
-        return self.trajectory.chunks(size, atoms=ids)
+        from ..trajectory import Frames
+
+        s = self.session
+        ids = slice(None) if atoms is None else np.asarray(atoms, np.int64)
+        for start in range(0, len(self.frames), size):
+            idx = self.frames[start : start + size]
+            xyz, boxes = [], []
+            for i in idx:  # not through the cache: a pass over the run would empty it
+                pos, box = s._raw(int(i))
+                if s.glue is not None:
+                    pos, box = s.glue(pos, box)
+                xyz.append(np.asarray(pos, np.float64)[ids])
+                boxes.append(np.asarray(box, np.float64))
+            zeros = np.zeros(len(idx))
+            yield Frames(idx, np.array(xyz), np.array(boxes), zeros, zeros.astype(np.int64))
 
 
 def _plain(v):
@@ -1942,8 +1957,13 @@ class Session:
         else:
             beads = [n for n in CG_BACKBONE if len(s.select(f"name {n}"))]
             align = f"(name {' '.join(beads or CG_BACKBONE)}) and not ({ligand})"
+        # the receptor is what is left without the ligand and the solvent -- by what
+        # they are as well as by the coarse-grained names: an all-atom water called
+        # SOL or TIP3 is in no list of names, and a pocket measured against the
+        # water around the protein is measured against the wrong thing
         return {"ligand": ligand, "align": align,
-                "receptor": f"not ({ligand}) and not {solvent}"}  # fmt: skip
+                "receptor": f"not ({ligand}) and not (water or ions) "
+                            f"and not {solvent}"}  # fmt: skip
 
     def _run_folders(self) -> list:
         """Where the files of the run this structure came from would be: its folder and
@@ -1991,11 +2011,13 @@ class Session:
         ``(report, density)``, the density a :class:`~boonza.viewer.maps.Map` of how
         often a ligand's centre is at each point against what bulk explains.
 
-        Every site is measured in one frame of reference, the protein superposed on
-        ``align``.  So that a site is where it is drawn in every frame, the frames
-        shown are superposed the same way from here on (``report["refit"]`` when that
-        changed them): on the first frame as it is drawn, which is the reference the
-        sites are measured in.
+        What is measured is the frames as they are drawn, so a site is where it is
+        shown in every frame.  For that they are drawn, from here on, with molecules
+        whole, the molecules of ``align`` kept together across the box (unless the
+        view glues something already) and superposed on ``align``, on the first frame
+        (``report["refit"]`` when that changed what is shown).  Raw frames will not
+        do: a receptor of several chains sits in several periodic images there, and
+        a fit on those measures every site against a protein that is not one.
 
         ``ligand``, ``align`` and ``receptor`` are selections, each chosen for the
         system when not given (:meth:`sites_selections`); ``receptor`` is what a
@@ -2037,16 +2059,17 @@ class Session:
         if min_volume is not None:
             extra["min_volume"] = float(min_volume)
         with self._lock:
-            refit = self.fit != align
+            # the frames as they are drawn are what is measured, so they have to be
+            # drawn fit to measure: whole, superposed on the atoms asked for, and the
+            # molecules those atoms are in kept together across the box -- a receptor
+            # of several chains is otherwise in several periodic images
+            glued = self.glued or align
+            refit = self.fit != align or self.glued != glued or not self.whole
             if refit:
-                self.set_glue(self.whole, self.center, align, self.glued)
+                self.set_glue(True, self.center, align, glued)
             reference = s.clone()
             reference.positions = np.asarray(self.frame(0)[0], dtype=np.float64)
-            traj = self.trajectory
-            if hasattr(traj, "chunks"):
-                run = traj[window] if self.ids is None else _AtomsOf(traj[window], self.ids)
-            else:  # frames held in memory (a file of several structures)
-                run = MemoryTrajectory(traj.positions[window], traj.boxes[window])
+            run = _AsDrawn(self, frames)
             found = sites(s, [run], reference, ligand=ligand, align=align,
                           spacing=float(spacing), enrichment=float(enrichment),
                           periodic=bool(periodic), pocket_protein=pocket, rank=rank,
