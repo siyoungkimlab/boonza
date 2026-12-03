@@ -342,9 +342,13 @@ several fragment sets be pooled into one answer — and a site occupied by two
 molecules out of a hundred is a different finding from one that fifty visit.
 
 `boonza view` runs it on the trajectory that is open, with nothing written
-first: Analyze | Binding Sites lists the sites, numbers them in the view, and
-draws the density they were found in as a map. A click on a site goes to a
-frame where a copy sits in it and selects the pocket's atoms. The panel opens
+first: Analyze | Binding Sites adds the result to the models' list — a sphere
+at each site, numbered, with the density they were found in. Its box shows
+and hides it, a click on it lists its sites, and running again with other
+settings adds another beside it. A click on a site goes to a frame where a
+copy sits in it and selects the pocket's atoms. What is measured is the
+frames as they are drawn (molecules whole, the receptor's chains kept
+together, superposed), so a site is where it is shown. The panel opens
 with every setting filled in — the ligand, the atoms to align on and the
 receptor as selections worked out for the system (a swim's probes by their
 chain), the command's own numbers, and the frame interval and temperature of

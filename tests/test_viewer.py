@@ -4603,9 +4603,18 @@ def test_binding_sites_are_found_on_the_trajectory_that_is_open(served, tmp_path
         pos = session.frame(site["frame"])[0]
         near = min(np.linalg.norm(pos[c].mean(0) - site["center"]) for c in centre)
         assert near < 1.5, near
-    # the density is a map of the view, drawn first where a cell became part of a site
-    assert out["map"] == 0 and out["maps"][0]["name"] == "where the ligand goes (swim)"
-    assert out["maps"][0]["level"] >= 20 and v.maps[0].of == 0
+    # the result is a model of its own -- a sphere a site, where the site is -- so it can
+    # be shown, hidden and closed in the models' list, and a second run kept beside it
+    assert out["added"] == [1] and out["models"][1]["name"] == "sites 1 of swim"
+    assert out["models"][1]["group"] == "binding sites"
+    assert out["models"][1]["sites"]["of"] == 0 and len(out["models"][1]["sites"]["sites"]) == 2
+    spheres = v.session(1).system
+    assert spheres.natoms == 2
+    assert np.allclose(spheres.positions, [x["center"] for x in out["sites"]], atol=1e-4)
+    # its density is a map that belongs to it (shown with it), drawn first where a cell
+    # became part of a site
+    assert out["map"] == 0 and out["maps"][0]["name"] == "sites 1 of swim"
+    assert out["maps"][0]["level"] >= 20 and out["maps"][0]["of"] == 1
     # every box of the panel starts at what would be used anyway: the selections worked
     # out for this system, the command's own numbers, and what the run's folder says
     status, _headers, body = _get("api/sites_defaults?m=0")
@@ -4641,13 +4650,21 @@ def test_binding_sites_are_found_on_the_trajectory_that_is_open(served, tmp_path
                                       "interval_ns": 0.1})  # fmt: skip
     assert status == 200 and part["frames"] == 50 and part["receptor"] == "protein"
     assert (part["first"], part["last"], part["interval_ns"]) == (30, 130, 0.2)
-    assert part["closed"] == [0] and all(30 <= x["frame"] < 130 for x in part["sites"])
+    assert part["added"] == [2] and all(30 <= x["frame"] < 130 for x in part["sites"])
+    assert part["settings"]["rank"] == "occupied" and part["settings"]["min_volume"] == 10
     occupied = [x["occupancy"] for x in part["sites"]]
     assert occupied == sorted(occupied, reverse=True) and len(occupied) == 2
-    # found again (every other frame): the last map is closed, not left under the new one
+    # found again (every other frame): a third result, the others still there
     status, again = post("api/sites", {"m": 0, "stride": 2})
-    assert again["frames"] == 75 and again["closed"] == [1] and again["map"] == 2
-    assert again["refit"] is False and v.maps[1].closed and "residence_ns" not in again["sites"][0]
+    assert again["frames"] == 75 and again["added"] == [3] and again["map"] == 2
+    assert [x["name"] for x in again["models"][1:]] == [f"sites {k} of swim" for k in (1, 2, 3)]
+    assert again["refit"] is False and "residence_ns" not in again["sites"][0]
+    # closing a result closes its density with it
+    assert post("api/close", {"m": 2})[0] == 200
+    assert v.maps[1].closed and not v.maps[0].closed and not v.maps[2].closed
+    # nothing found (a threshold nothing reaches): no model is made of it
+    status, none = post("api/sites", {"m": 0, "enrichment": 1e9})
+    assert status == 200 and none["sites"] == [] and none["added"] == [] and len(v.models) == 4
     assert len(again["sites"]) == 2
     # a structure alone has no trajectory to find them over, and says so
     alone = viewer.Viewer([viewer.Model("one", lambda: viewer.Session(s))])
@@ -4668,3 +4685,6 @@ def test_binding_sites_are_found_on_the_trajectory_that_is_open(served, tmp_path
                    "temperature", "hysteresis", "periodic", "interval_ns"):  # fmt: skip
         assert f"{option}: " in ui[ui.index('app.post("api/sites", {') :][:900], option
     assert 'addLabel(s.center, `site ${k}`, "pocket")' in main
+    # a result's density is drawn while the result is shown
+    assert "if (m.of !== null && !(state.models[m.of]?.shown" in main
+    assert "if (m.sites || panels.sites) sitesPanel();" in ui  # a click on it: its table

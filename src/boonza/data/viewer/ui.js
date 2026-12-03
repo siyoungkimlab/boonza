@@ -1264,8 +1264,13 @@ export function setupUI(app) {
     shell: [["center", "2 Å from a centre"], ["surface", "clear of the surfaces"], ["none", "no near edge"]],
   };
   async function sitesPanel() {
-    const m = app.currentModel();
-    const usable = m?.topo && m.topo.nframes >= 2;
+    // the model the analysis reads, and the result looked at: a result is a model of
+    // its own (a sphere a site, its density shown with it), so the current model is
+    // either one of those or the trajectory itself
+    const now = app.currentModel();
+    const result = now?.sites ? now : null;
+    const m = result ? state.models[result.sites.of] : now;
+    const usable = m?.topo && m.topo.nframes >= 2 && !m.closed;
     if (usable && !m.sitesForm) {
       try {
         const d = await app.getJSON(`api/sites_defaults?m=${m.index}`);
@@ -1320,11 +1325,14 @@ export function setupUI(app) {
             buried: form.buried, min_volume: form.min_volume, first: first - 1, last, stride,
             interval_ns: +form.interval_ns || null, temperature: form.temperature, hysteresis: form.hysteresis,
             periodic: form.periodic !== false }));
-          m.sites = out;
-          for (const k of out.closed || []) { const old = state.maps[k]; if (old) { old.closed = true; old.values = old.drawn = null; } }
+          // the result is a model of its own, current now: its table is what the panel shows
+          for (const info of out.models.slice(state.models.length)) state.models.push(app.newModel(info, state.models.length));
           await app.addMaps(out.maps);
-          // the frames are superposed as the sites were measured: the ones in hand are not
+          const made = state.models[out.added[0]];
+          if (made) { state.current = made.index; await app.show([made]); }
+          // the frames are drawn as the sites were measured: the ones in hand are not
           if (out.refit) { m.frames.clear(); await app.setFrame(state.frame); } else app.rebuild();
+          app.onModels();
           await sitesPanel();
           if (panels.maps) mapsPanel();
           const took = `${read} frames in ${((performance.now() - began) / 1000).toFixed(0)} s`;
@@ -1353,8 +1361,13 @@ export function setupUI(app) {
                       el("span", {}, "× the way in")),
                   row(el("label", {}, periodic, " the box is periodic")));
       body.append(more, row(find, button("Defaults", async () => { m.sitesForm = null; await sitesPanel(); })));
-      const got = m.sites;
-      if (!got) return;
+      const others = app.live().filter(x => x.sites && x.sites.of === m.index);
+      if (!result) {
+        if (others.length) body.append(el("p", { className: "help" }, `${others.length} result${others.length === 1 ? "" : "s"} of this trajectory `
+          + "in the models' list (binding sites): click one for its table; its box shows and hides its sites and their density."));
+        return;
+      }
+      const got = result.sites;
       const num = (v, d = 1) => v === null || v === undefined ? "–" : Number(v).toFixed(d);
       const rates = got.interval_ns != null;
       const heads = [["site", "as numbered in the view"], ["occupied", "share of the frames in which a copy is here"],
@@ -1381,10 +1394,13 @@ export function setupUI(app) {
         + "its pockets are measured against a shape it no longer has.");
       notes.push("One trajectory is one run: nothing here says whether another run would agree. boonza sites pools runs.");
       if (got.refit) notes.push(`The frames are now drawn as they were measured (molecules whole, the receptor kept together, superposed on ${got.align}), so a site stays where it is drawn.`);
-      body.append(el("h4", {}, got.sites.length ? "Sites" : "No site"), ...(got.sites.length ? [table] : []),
-                  el("p", { className: "help" }, notes.join(" ")),
-                  row(button("Density map…", () => mapsPanel()),
-                      button("Clear", async () => { m.sites = null; app.rebuild(); await sitesPanel(); })));
+      const ran = got.settings || {};
+      const how = `Found with: ligand ${got.ligand} · align ${got.align} · receptor ${got.receptor} · enrichment ${got.enrichment} · `
+        + `frames ${got.first + 1} to ${got.last} every ${got.stride} · ranked by ${ran.rank} · ${ran.radius} occupancy · `
+        + `${ran.shell} edge · grid ${ran.spacing} Å` + (got.interval_ns ? ` · ${got.interval_ns} ns between the frames read` : "");
+      body.append(el("h4", {}, result.name), table, el("p", { className: "help" }, notes.join(" ")),
+                  el("p", { className: "help" }, how),
+                  row(button("Density level…", () => mapsPanel())));
     });
   }
 
@@ -5233,6 +5249,8 @@ export function setupUI(app) {
         state.current = m.index;
         await app.load(m);
         modelsDock(); repsPanel();
+        // a Binding Sites result: its table (and the panel follows the model while open)
+        if (m.sites || panels.sites) sitesPanel();
       };
       row.oncontextmenu = e => {
         e.preventDefault();
@@ -6217,6 +6235,7 @@ export function setupUI(app) {
     try {
       await app.post("api/close", { m: m.index });
       m.closed = true; m.shown = false;
+      for (const map of state.maps) if (map.of === m.index) { map.closed = true; map.values = map.drawn = null; }  // a result's density
       state.meters = state.meters.filter(x => x.model !== m);
       const rest = app.live();
       app.setColorBy(null);  // one model left keeps its own colors

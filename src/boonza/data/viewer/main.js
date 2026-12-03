@@ -738,7 +738,7 @@ const MAP_COLORS = ["#4f9dff", "#f0a23b", "#57c26f", "#d86bd0", "#e5e04a"];
 const MAP_NEGATIVE = [0.86, 0.22, 0.2];  // the surface at minus the level, where a map has both signs
 
 function newMap(info, index) {
-  return { index, name: info.name, closed: !!info.closed, counts: info.counts, origin: info.origin, delta: info.delta,
+  return { index, name: info.name, closed: !!info.closed, of: info.of ?? null, counts: info.counts, origin: info.origin, delta: info.delta,
            min: info.min, max: info.max, mean: info.mean, sigma: info.sigma, level: info.level,
            shown: true, style: "surface", color: MAP_COLORS[index % MAP_COLORS.length], alpha: 0.55, both: false,
            values: null, drawn: null };  // fmt: skip
@@ -764,6 +764,8 @@ function mapLayers() {
   const out = [];
   for (const m of state.maps) {
     if (!m.shown || m.closed || !m.values) continue;
+    // a result's density is shown and hidden with the result (its box in the models' list)
+    if (m.of !== null && !(state.models[m.of]?.shown && !state.models[m.of].closed)) continue;
     const key = `${m.level}|${m.both}`;
     if (m.drawn?.key !== key) {
       const parts = [isosurface(m.values, m.counts, m.origin, m.delta, m.level)];

@@ -35,7 +35,7 @@ class Map:
     path: str = ""
     closed: bool = False
     start: float | None = None  # the level to draw it at first, where its maker knows one
-    of: int | None = None  # the model it was worked out from (Binding Sites), if any
+    of: int | None = None  # the model it belongs to (a Binding Sites result): shown with it
 
     def level(self) -> float:
         """A level worth starting at: three standard deviations over the mean, which
@@ -53,7 +53,7 @@ class Map:
     def info(self) -> dict:
         v = self.values[np.isfinite(self.values)]
         lo, hi = (float(v.min()), float(v.max())) if v.size else (0.0, 0.0)
-        return {"name": self.name, "path": self.path, "closed": self.closed,
+        return {"name": self.name, "path": self.path, "closed": self.closed, "of": self.of,
                 "counts": list(self.values.shape), "origin": self.origin.tolist(),
                 "delta": self.delta.tolist(), "min": lo, "max": hi,
                 "mean": float(v.mean()) if v.size else 0.0,

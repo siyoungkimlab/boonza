@@ -2114,7 +2114,13 @@ class Session:
                   "drift": [float(np.median(drift)), float(drift.max())] if len(drift) else None,
                   "ligand": ligand, "align": align, "receptor": pocket,
                   "enrichment": float(enrichment), "interval_ns": between,
-                  "refit": refit}  # fmt: skip
+                  "refit": refit,
+                  # everything it was run with, to tell one result from another
+                  "settings": {"spacing": float(spacing), "radius": radius, "rank": rank,
+                               "shell": shell, "buried": buried, "min_volume": min_volume,
+                               "temperature": float(temperature or TEMPERATURE),
+                               "hysteresis": float(hysteresis),
+                               "periodic": bool(periodic)}}  # fmt: skip
         d = found.density
         # drawn first at what made a cell part of a site: that many times bulk, and
         # never fewer visits than a site takes -- in a short run one visit to a cell
