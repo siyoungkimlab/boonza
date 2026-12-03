@@ -246,7 +246,7 @@ class Viewer:
                 z.writestr(f"maps/map{k}.npy", grid.getvalue())
                 kept.append({"index": k, "name": m.name, "file": f"maps/map{k}.npy",
                              "path": m.path, "origin": m.origin.tolist(),
-                             "delta": m.delta.tolist()})  # fmt: skip
+                             "delta": m.delta.tolist(), "unit": m.unit})  # fmt: skip
             z.writestr("session.json", json.dumps({
                 "format": "boonza view session", "version": 1, "title": self.title,
                 "columns": self.columns, "models": entries, "maps": kept,
@@ -261,7 +261,13 @@ class Viewer:
             return self.fetch(str(path))
         if not path.exists():
             raise FileNotFoundError(path)
-        opened = from_paths([path])
+        around = None
+        if path.suffix.lower() == ".mtz" and any(not m.closed for m in self.models):
+            from .maps import extent  # its maps cover the first model open
+
+            first = next(k for k, m in enumerate(self.models) if not m.closed)
+            around = extent(self.session(first).system.positions)
+        opened = from_paths([path], around=around)
         new = opened.models
         if opened.page is not None:  # a session: its page state, by the new indices
             self.page = {**opened.page, "offset": len(self.models),
@@ -1139,14 +1145,15 @@ def from_session(path) -> Viewer:
 
     for e in spec.get("maps", []):  # (none in a session saved before maps)
         v.maps.append(Map(e["name"], np.load(tmp / e["file"]), np.array(e["origin"], float),
-                          np.array(e["delta"], float), path=e.get("path", "")))  # fmt: skip
+                          np.array(e["delta"], float), path=e.get("path", ""),
+                          unit=e.get("unit", "")))  # fmt: skip
     page["mapIndices"] = [e["index"] for e in spec.get("maps", [])]
     v.page = page
     return v
 
 
 def from_paths(paths, merge: bool = False, fit: str = "", scaffold=None, cg_frames: bool = False,
-               **kwargs) -> Viewer:  # fmt: skip
+               around=None, **kwargs) -> Viewer:  # fmt: skip
     """Files (a model each), folders (see the module docstring) and saved sessions
     (.bview), in order."""
     paths = [Path(p) for p in paths]
@@ -1154,12 +1161,14 @@ def from_paths(paths, merge: bool = False, fit: str = "", scaffold=None, cg_fram
         return from_session(paths[0])
     if len(paths) == 1 and paths[0].is_dir():
         return from_folder(paths[0], merge=merge, fit=fit, scaffold=scaffold, cg_frames=cg_frames)
-    from .maps import is_map, load_map
+    from .maps import extent_of_files, is_map, load_maps
 
     models, columns, maps = [], [], []
+    if around is None and any(p.suffix.lower() == ".mtz" for p in paths):
+        around = extent_of_files(paths)  # an MTZ's maps cover the structure beside them
     for p in paths:
         if p.is_file() and is_map(p):
-            maps.append(load_map(p))
+            maps += load_maps(p, around)
         elif p.is_dir():
             v = from_folder(p, merge=merge, fit=fit, scaffold=scaffold, cg_frames=cg_frames)
             for m in v.models:

@@ -1988,11 +1988,12 @@ def _view(args) -> int:
     # a PDB ID that is not a file here: its mmCIF, downloaded into this folder
     paths = [str(viewer.fetch_pdb(p)) if not os.path.exists(p) and viewer.is_pdb_id(p) else p
              for p in args.paths]  # fmt: skip
-    # density maps (.dx) are drawn over whatever else is opened: they are set aside
+    # density maps (.dx, .mrc, .cube) are drawn over whatever else is opened: they are set aside
     # here, so a structure and its trajectory are still read as that
-    from .viewer.maps import is_map, load_map
+    from .viewer.maps import extent_of_files, is_map, load_maps
 
-    maps = [load_map(p) for p in paths if os.path.isfile(p) and is_map(p)]
+    around = extent_of_files(paths) if any(p.lower().endswith(".mtz") for p in paths) else None
+    maps = [m for p in paths if os.path.isfile(p) and is_map(p) for m in load_maps(p, around)]
     paths = [p for p in paths if not (os.path.isfile(p) and is_map(p))]
     if not paths:  # an empty view: build molecules, or open and fetch structures from it
         if args.coordinates or args.selection or args.center or args.fit:
@@ -2078,8 +2079,8 @@ def _parser() -> argparse.ArgumentParser:
                    "folder of boonza modes, triage, cavity or fep (the receptor and the "
                    "ligands' results), "
                    "or any folder with a view.json; and with any of them, density maps "
-                   "(.dx, e.g. the density.dx of boonza sites), drawn as a surface at a "
-                   "level set in the page")  # fmt: skip
+                   "(.dx, e.g. the density.dx of boonza sites; .mrc, .map, .ccp4; .cube; .mtz), "
+                   "drawn as a surface at a level set in the page")  # fmt: skip
     q.add_argument("-c", "--coordinates", help="coordinates for a topology (.top, .psf, "
                    "prmtop), e.g. a .gro; a Martini .top gives bead sizes")  # fmt: skip
     q.add_argument("-s", "--selection", help="view only these atoms (e.g. 'not water' for "

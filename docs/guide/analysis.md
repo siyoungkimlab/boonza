@@ -418,7 +418,21 @@ through to red where the map gets highest inside what is drawn, so the hot
 spots stand out from the shoulders. One colour of your choosing is the other
 way, and the density of a Binding Sites result can take a colour for each
 site. Any `.dx` map opens the same way,
-from the command line or File | Open; one with both signs (an electrostatic
+from the command line or File | Open, as do MRC and CCP4 maps (`.mrc`, `.map`,
+`.ccp4`, gzipped or not: a cryo-EM reconstruction, a crystallographic map)
+and Gaussian cube files (`.cube`). A map of more than 17 million points is
+averaged in blocks to a coarser grid before it is drawn.
+
+An MTZ file (`.mtz`) holds reflections, not a map, and the view makes the maps
+from it: `boonza view model.pdb refined.mtz` draws the 2mFo-DFc map as a blue
+mesh at 1 σ and the difference map as a green mesh at 3 σ (red at −3 σ),
+from the columns a refinement writes (`FWT`/`PHWT` and `DELFWT`/`PHDELWT`, or
+Phenix's `2FOFCWT`/`PH2FOFCWT` and `FOFCWT`/`PHFOFCWT`). A crystal's map has no
+edge, so it is kept within 5 Å of the atoms of the structure opened with it
+(one unit cell where there is none); its levels are in σ of the whole cell's density. An MTZ
+of measured intensities alone, with no phases, has no map to draw.
+
+A map with both signs (an electrostatic
 potential) can be drawn at minus the level too, in red. A saved session
 (File | Save Session) keeps its maps, with their levels.
 

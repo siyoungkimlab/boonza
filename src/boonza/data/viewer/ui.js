@@ -5903,7 +5903,8 @@ export function setupUI(app) {
       const live = state.maps.filter(m => !m.closed);
       if (!live.length) {
         body.append(el("p", { className: "help" }, "No map is open. File | Open takes a .dx file (boonza sites writes "
-          + "density.dx), and so does boonza view on the command line, beside the structure."));
+          + "density.dx), an MRC or CCP4 map (.mrc, .map, .ccp4, gzipped or not), a Gaussian cube or an MTZ of map coefficients, and so does boonza view "
+          + "on the command line, beside the structure."));
         return;
       }
       for (const m of live) {
@@ -5925,7 +5926,8 @@ export function setupUI(app) {
         const both = el("input", { type: "checkbox", checked: m.both });
         const note = el("p", { className: "help" });
         const say = () => {
-          const sigma = m.sigma ? `${((m.level - m.mean) / m.sigma).toFixed(1)} σ over the mean` : "";
+          // a map in σ already (an MTZ's, of its whole cell) is not measured again in the part held
+          const sigma = m.unit ? `in ${m.unit} of the unit cell's density` : m.sigma ? `${((m.level - m.mean) / m.sigma).toFixed(1)} σ over the mean` : "";
           note.textContent = `${m.counts.join(" × ")} points, values ${fmtLevel(m.min)} to ${fmtLevel(m.max)}`
             + ` · level ${fmtLevel(m.level)}${sigma ? ` (${sigma})` : ""}`
             + (m.shown && m.drawn ? ` · ${m.drawn.triangles} triangles${m.drawn.triangles ? "" : ": nothing reaches this level"}` : "")
