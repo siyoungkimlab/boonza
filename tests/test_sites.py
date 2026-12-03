@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from conftest import settled_peptide
 
 import boonza
 from boonza.symmetry import DEFAULT_LIGAND
@@ -18,7 +19,7 @@ TRUE = (np.array([6.0, 0.0, 0.0]), np.array([-2.0, 7.0, 1.0]))
 def swimming():
     """A protein with three benzenes: two settle into two sites after frame 30,
     the third wanders; four independent runs, the protein tumbling in each."""
-    s = boonza.peptide("AAAAAAAAAA")
+    s = settled_peptide("AAAAAAAAAA")
     s.positions = s.positions - s.positions.mean(0)
     for _ in range(3):
         s.append(boonza.from_smiles("c1ccccc1"))
@@ -1098,7 +1099,7 @@ def test_the_output_records_what_it_was_asked_for(tmp_path):
 
     from boonza.cli import main
 
-    s = boonza.peptide("AAAAAAAAAA")
+    s = settled_peptide("AAAAAAAAAA")
     s.positions = np.asarray(s.positions) - np.asarray(s.positions).mean(0)
     s.append(boonza.from_smiles("c1ccccc1"))
     s.cell = np.diag([40.0, 40.0, 40.0])
@@ -1141,9 +1142,9 @@ def test_a_receptor_of_several_chains_is_put_together_before_it_is_fitted(swimmi
     from boonza.sites import Together
 
     s, runs = swimming
-    two = boonza.peptide("AAAAAAAAAA")
+    two = settled_peptide("AAAAAAAAAA")
     two.positions = two.positions - two.positions.mean(0)
-    other = boonza.peptide("GGGGGG")
+    other = settled_peptide("GGGGGG")
     other.positions = other.positions - other.positions.mean(0) + np.array([0.0, -9.0, 0.0])
     npep, nother = two.natoms, other.natoms
     two.append(other)

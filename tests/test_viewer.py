@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from conftest import settled_peptide
 
 import boonza
 from boonza import viewer
@@ -4580,7 +4581,7 @@ def test_binding_sites_are_found_on_the_trajectory_that_is_open(served, tmp_path
     from boonza.symmetry import DEFAULT_LIGAND
 
     true = (np.array([6.0, 0.0, 0.0]), np.array([-2.0, 7.0, 1.0]))
-    s = boonza.peptide("AAAAAAAAAA")
+    s = settled_peptide("AAAAAAAAAA")
     s.positions = s.positions - s.positions.mean(0)
     for _ in range(3):
         s.append(boonza.from_smiles("c1ccccc1"))
