@@ -1982,10 +1982,18 @@ def _view(args) -> int:
     # a PDB ID that is not a file here: its mmCIF, downloaded into this folder
     paths = [str(viewer.fetch_pdb(p)) if not os.path.exists(p) and viewer.is_pdb_id(p) else p
              for p in args.paths]  # fmt: skip
+    # density maps (.dx) are drawn over whatever else is opened: they are set aside
+    # here, so a structure and its trajectory are still read as that
+    from .viewer.maps import is_map, load_map
+
+    maps = [load_map(p) for p in paths if os.path.isfile(p) and is_map(p)]
+    paths = [p for p in paths if not (os.path.isfile(p) and is_map(p))]
     if not paths:  # an empty view: build molecules, or open and fetch structures from it
         if args.coordinates or args.selection or args.center or args.fit:
             raise ValueError("-c, -s, --center and --fit go with a structure")
-        viewer.serve(viewer.Viewer([]), host=args.host, port=args.port,
+        empty = viewer.Viewer([], title=" + ".join(m.name for m in maps))
+        empty.maps = maps
+        viewer.serve(empty, host=args.host, port=args.port,
                      open_browser=not args.no_browser)  # fmt: skip
         return 0
     single = len(paths) == 1 and not os.path.isdir(paths[0]) and not paths[0].endswith(".bview")
@@ -2028,6 +2036,12 @@ def _view(args) -> int:
                               glue=args.glue, fit=args.fit, ligand=args.ligand,
                               title=title)  # fmt: skip
         what.path = Path(structure)
+    if maps:
+        if not isinstance(what, viewer.Viewer):  # one structure: a view of it, to hold them
+            session = what
+            what = viewer.Viewer([viewer.Model(session.title or "model", lambda: session)],
+                                 title=session.title)  # fmt: skip
+        what.maps += maps
     viewer.serve(what, host=args.host, port=args.port, open_browser=not args.no_browser)
     return 0
 
@@ -2057,7 +2071,9 @@ def _parser() -> argparse.ArgumentParser:
                    "(DCD, XTC, TRR, NetCDF, DTR/STK); or several structures; or the output "
                    "folder of boonza modes, triage, cavity or fep (the receptor and the "
                    "ligands' results), "
-                   "or any folder with a view.json")  # fmt: skip
+                   "or any folder with a view.json; and with any of them, density maps "
+                   "(.dx, e.g. the density.dx of boonza sites), drawn as a surface at a "
+                   "level set in the page")  # fmt: skip
     q.add_argument("-c", "--coordinates", help="coordinates for a topology (.top, .psf, "
                    "prmtop), e.g. a .gro; a Martini .top gives bead sizes")  # fmt: skip
     q.add_argument("-s", "--selection", help="view only these atoms (e.g. 'not water' for "

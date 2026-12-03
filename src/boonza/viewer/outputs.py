@@ -113,6 +113,7 @@ class Viewer:
         self.columns = list(columns)
         self.align = align
         self.page = None  # a saved session's page state, handed to the page as it opens
+        self.maps: list = []  # density maps (maps.Map), drawn over the models
         # a few numbers about the whole view, drawn in its top-right corner:
         # [{"label": ..., "value": ..., "title": what it is}]
         self.summary: list[dict] = []
@@ -183,7 +184,8 @@ class Viewer:
 
         out = {"title": self.title, "columns": self.columns, "groups": GROUPS,
                "ligandffs": ligand_force_fields(),
-               "models": [{**m.info(), "closed": m.closed} for m in self.models]}  # fmt: skip
+               "models": [{**m.info(), "closed": m.closed} for m in self.models],
+               "maps": [m.info() for m in self.maps]}  # fmt: skip
         if self.page is not None:
             out["page"] = self.page
         if self.summary:
@@ -192,8 +194,11 @@ class Viewer:
 
     def save_session(self, path, page: dict) -> str:
         """The whole session in one file (a zip): every open model as it is now (DMS,
-        edits included; a trajectory by its path), and the page's state (``page``:
-        what each atom shows, colours, selection, meters, the camera)."""
+        edits included; a trajectory by its path), every open density map (its grid,
+        so the session does not depend on the file it came from), and the page's state
+        (``page``: what each atom shows, colours, selection, meters, the camera, each
+        map's level and look)."""
+        import io
         import tempfile
         import zipfile
 
@@ -225,9 +230,20 @@ class Viewer:
                     "radii": s.radii.tolist() if s.radii is not None else None,
                     "glue": {"whole": s.whole, "center": s.center, "fit": s.fit},
                 })  # fmt: skip
+            kept = []
+            for k, m in enumerate(self.maps):
+                if m.closed:
+                    continue
+                grid = io.BytesIO()
+                np.save(grid, np.asarray(m.values, np.float32))
+                z.writestr(f"maps/map{k}.npy", grid.getvalue())
+                kept.append({"index": k, "name": m.name, "file": f"maps/map{k}.npy",
+                             "path": m.path, "origin": m.origin.tolist(),
+                             "delta": m.delta.tolist()})  # fmt: skip
             z.writestr("session.json", json.dumps({
                 "format": "boonza view session", "version": 1, "title": self.title,
-                "columns": self.columns, "models": entries, "page": page}))  # fmt: skip
+                "columns": self.columns, "models": entries, "maps": kept,
+                "page": page}))  # fmt: skip
         return str(path)
 
     def open(self, path) -> list[int]:
@@ -241,7 +257,9 @@ class Viewer:
         opened = from_paths([path])
         new = opened.models
         if opened.page is not None:  # a session: its page state, by the new indices
-            self.page = {**opened.page, "offset": len(self.models)}
+            self.page = {**opened.page, "offset": len(self.models),
+                         "mapOffset": len(self.maps)}  # fmt: skip
+        self.maps += opened.maps  # a map is drawn over the models: it adds none
         start = len(self.models)
         self.models += new
         for m in new:  # receptors by index in what was opened: now after what is here
@@ -1084,6 +1102,12 @@ def from_session(path) -> Viewer:
     # the page keys its state by the models' old indices: now 0, 1, 2 ... in order
     page = spec.get("page") or {}
     page["indices"] = [e["index"] for e in spec["models"]]
+    from .maps import Map
+
+    for e in spec.get("maps", []):  # (none in a session saved before maps)
+        v.maps.append(Map(e["name"], np.load(tmp / e["file"]), np.array(e["origin"], float),
+                          np.array(e["delta"], float), path=e.get("path", "")))  # fmt: skip
+    page["mapIndices"] = [e["index"] for e in spec.get("maps", [])]
     v.page = page
     return v
 
@@ -1097,9 +1121,13 @@ def from_paths(paths, merge: bool = False, fit: str = "", scaffold=None, cg_fram
         return from_session(paths[0])
     if len(paths) == 1 and paths[0].is_dir():
         return from_folder(paths[0], merge=merge, fit=fit, scaffold=scaffold, cg_frames=cg_frames)
-    models, columns = [], []
+    from .maps import is_map, load_map
+
+    models, columns, maps = [], [], []
     for p in paths:
-        if p.is_dir():
+        if p.is_file() and is_map(p):
+            maps.append(load_map(p))
+        elif p.is_dir():
             v = from_folder(p, merge=merge, fit=fit, scaffold=scaffold, cg_frames=cg_frames)
             for m in v.models:
                 m.group = m.group or p.name
@@ -1114,7 +1142,9 @@ def from_paths(paths, merge: bool = False, fit: str = "", scaffold=None, cg_fram
         else:
             models.append(Model(p.name, lambda p=p: _session(p, **kwargs), group="files"))
     title = " + ".join(p.name for p in paths)
-    return Viewer(models, title=title, columns=columns)
+    v = Viewer(models, title=title, columns=columns)
+    v.maps = maps
+    return v
 
 
 def _rdkit_mol(system):

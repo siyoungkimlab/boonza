@@ -372,6 +372,20 @@ peaks of the map and the centres of the clusters are two different
 calculations, so when they agree you can believe both. `boonza sites -o`
 writes it beside `sites.json`.
 
+`boonza view` draws it over the structure, as the surface where the map
+crosses a level:
+
+```
+boonza view solvated.dms sites/density.dx
+```
+
+The level starts three standard deviations over the map's mean and follows a
+slider (Window | Density Maps), where the surface can also be turned into a
+mesh, recoloured or made more see-through. Any `.dx` map opens the same way,
+from the command line or File | Open; one with both signs (an electrostatic
+potential) can be drawn at minus the level too, in red. A saved session
+(File | Save Session) keeps its maps, with their levels.
+
 ## Comparing different molecules
 
 `poses` compares a molecule with itself, frame by frame. It cannot say

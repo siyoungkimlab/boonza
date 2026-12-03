@@ -6,6 +6,8 @@ The page (``data/viewer``, plain WebGL2, no libraries) only draws.  It asks:
     GET  /api/topology?m=M    model M's atoms, residues, chains, bonds with orders,
                               DSSP, default representations (JSON, once)
     GET  /api/frame?m=M&i=N   positions of frame N as little-endian float32
+    GET  /api/map?i=K         the grid of density map K as little-endian float32 (its
+                              shape, origin and steps are in /api/models' "maps")
                               (natoms * 3), after Glue; the cell in X-Box
     GET  /api/ligands       {"ms": "0,1"} -> every ligand of those models, to step through
     GET  /api/ss?m=M&i=N      DSSP (simplified: H, E, C) of frame N
@@ -173,6 +175,12 @@ class _Handler(BaseHTTPRequestHandler):
             pos, box = self.viewer.session(arg("m")).frame(arg("i"))
             self._send(pos.tobytes(), "application/octet-stream",
                        headers={"X-Box": json.dumps(box.tolist())})  # fmt: skip
+        elif url.path == "/api/map":
+            maps = self.viewer.maps
+            if not 0 <= arg("i") < len(maps) or maps[arg("i")].closed:
+                self._json({"error": f"no map {arg('i')}"}, 404)
+            else:
+                self._send(maps[arg("i")].data(), "application/octet-stream")
         elif url.path == "/api/ss":
             self._json({"ss": self.viewer.session(arg("m")).ss(arg("i"))})
         elif url.path == "/api/ligands":
@@ -255,6 +263,13 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if url.path == "/api/open":
             self._json({"added": self.viewer.open(body["path"]), **self.viewer.listing()})
+            return
+        if url.path == "/api/map_close":
+            maps = self.viewer.maps
+            if not 0 <= int(body["i"]) < len(maps):
+                raise IndexError(f"map {body['i']} of {len(maps)}")
+            maps[int(body["i"])].close()
+            self._json({"closed": int(body["i"])})
             return
         if url.path == "/api/build":
             centre = body.get("centre") or (0, 0, 0)
