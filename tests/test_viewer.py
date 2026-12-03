@@ -4343,7 +4343,7 @@ def test_a_movie_of_the_view(served):
     get, _post = served(viewer.Session(boonza.load(DATA / "1LYZ.cif")))
     status, headers, _body = get("movie.js")
     assert status == 200 and headers["Content-Type"].startswith("text/javascript")
-    assert 'import { canEncode, crc32, h264, zipper } from "./movie.js";' in ui
+    assert 'import { canEncode, crc32, h264, timeText, zipper } from "./movie.js";' in ui
     # the detailed scene is built once for the whole movie, and put back whatever happens
     assert "async function withPictureScenes(work)" in main and "await app.withPictureScenes(" in ui
     film = ui[ui.index('const film = button("Save Movie"') :][:5000]
@@ -4359,7 +4359,7 @@ def test_a_movie_of_the_view(served):
     if node is None:
         pytest.skip("node runs the container's code")
     script = f"""
-      import {{ i420, mp4, zipper }} from {json.dumps((here / "movie.js").as_uri())};
+      import {{ i420, mp4, timeText, zipper }} from {json.dumps((here / "movie.js").as_uri())};
       const hex = async blob => Buffer.from(await blob.arrayBuffer()).toString("hex");
       const zip = zipper();
       zip.add("a-1.png", new Uint8Array([1, 2, 3, 4, 5]));
@@ -4370,11 +4370,18 @@ def test_a_movie_of_the_view(served):
                           description: new Uint8Array([1, 100, 0, 31]) }});
       const px = [[255, 255, 255], [0, 0, 0], [255, 0, 0], [0, 0, 255]].map(c =>
         [...i420(new Uint8Array(16).map((_, k) => k % 4 === 3 ? 255 : c[k % 4]), 2, 2)]);
-      console.log(JSON.stringify({{ zip: await hex(zip.finish()), mp4: await hex(movie), px }}));
+      const times = [timeText(12.5, "ns", 1), timeText(1250, "us", 2), timeText(3, "ns", 0)];
+      const files = {{ zip: await hex(zip.finish()), mp4: await hex(movie) }};
+      console.log(JSON.stringify({{ ...files, px, times }}));
     """
     run = [node, "--input-type=module", "-e", script]
     out = subprocess.run(run, capture_output=True, text=True, check=True, encoding="utf-8").stdout
     got = json.loads(out)
+
+    # the time written on a picture: the unit asked for, with the micro sign itself
+    assert got["times"] == ["12.5 ns", "1.25 \u00b5s", "3 ns"]
+    assert "if (timed) drawTime(pic, timeText(p.frames[k] * ns, unit.value" in ui
+    assert '["tr", "upper right"]' in ui and "clockPx, dark, corner.value);" in ui
 
     with zipfile.ZipFile(io.BytesIO(bytes.fromhex(got["zip"]))) as z:
         assert z.testzip() is None and z.namelist() == ["a-1.png", "a-2.png"]

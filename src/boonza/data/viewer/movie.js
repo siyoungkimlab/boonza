@@ -187,3 +187,10 @@ export async function h264(w, h, fps) {
     cancel() { try { encoder.close(); } catch (e) { /* closed already */ } },
   };
 }
+
+// The time of a frame as a movie writes it: `ns` nanoseconds in the unit asked for
+// ("ns" or "us", written with the micro sign), to `digits` decimals.
+export function timeText(ns, unit, digits) {
+  const d = Math.min(Math.max(Math.round(digits) || 0, 0), 6);
+  return unit === "us" ? `${(ns / 1000).toFixed(d)} \u00b5s` : `${ns.toFixed(d)} ns`;
+}
