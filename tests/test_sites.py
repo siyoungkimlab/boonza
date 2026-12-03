@@ -1170,8 +1170,10 @@ def test_a_receptor_of_several_chains_is_put_together_before_it_is_fitted(swimmi
 
         return MemoryTrajectory(xyz, boxes)
 
-    kept = boonza.sites(two, [run(whole)], pocket_protein="protein")
-    found = boonza.sites(two, [run(wrapped)], pocket_protein="protein")
+    # (no pocket is too small here: one of the two is about the least volume reported,
+    # over it or under it by where a platform's RDKit puts the peptide's hydrogens)
+    kept = boonza.sites(two, [run(whole)], pocket_protein="protein", min_volume=0.0)
+    found = boonza.sites(two, [run(wrapped)], pocket_protein="protein", min_volume=0.0)
     assert len(found) == len(kept) == 2
     for a, b in zip(kept, found, strict=True):
         assert np.linalg.norm(a.center - b.center) < 0.2 and abs(a.occupancy - b.occupancy) < 0.01
@@ -1217,7 +1219,7 @@ def test_a_receptor_of_several_chains_is_put_together_before_it_is_fitted(swimmi
         for x in wrapped:
             w.write(x, box=np.diag([40.0, 40.0, 40.0]))
     command = ["sites", str(tmp_path / "two.dms"), "--traj", str(tmp_path / "two.dcd"),
-               "--receptor", "protein", "--glue", "protein",
+               "--receptor", "protein", "--glue", "protein", "--min-volume", "0",
                "-o", str(tmp_path / "o")]  # fmt: skip
     assert main(command) == 0
     doc = json.loads((tmp_path / "o" / "sites.json").read_text())
