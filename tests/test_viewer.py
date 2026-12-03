@@ -4769,6 +4769,8 @@ def test_an_mrc_map_is_read_whatever_its_axes_and_byte_order(tmp_path):
     got = load_map(plain)
     assert got.values.shape == (2, 3, 4) and np.array_equal(got.values, values)
     assert np.allclose(got.delta, np.diag([2, 3, 5])) and np.allclose(got.origin, [1, 2, 3])
+    # a reconstruction starts at the level its highest hundredth is over, in one colour
+    assert got.look == {"colorBy": "one"} and np.isclose(got.level(), np.quantile(values, 0.99))
 
     # a crystallographic map: big-endian, z the fastest axis, placed by its start indices
     turned = tmp_path / "xtal.ccp4"
@@ -4776,6 +4778,7 @@ def test_an_mrc_map_is_read_whatever_its_axes_and_byte_order(tmp_path):
     turned.write_bytes(_mrc(small, ">", axes=(3, 1, 2), cell=(4, 9, 20), first=(1, -2, 4)))
     got = load_map(turned)
     assert np.array_equal(got.values, values) and np.allclose(got.origin, [2, -6, 20])
+    assert got.look is not None and got.look["colorBy"] == "one"
 
     # no cell written: a step of 1 A; and gzipped, as the EMDB hands them out
     zipped = tmp_path / "emd_1.map.gz"
@@ -4937,3 +4940,92 @@ def test_an_mtz_map_is_the_one_gemmi_makes(tmp_path):
     ref = np.array(theirs.transform_f_phi_to_map("FWT", "PHWT", exact_size=mine.shape))
     ref = (ref - ref.mean()) / ref.std()
     assert np.abs(ref - mine).max() < 1e-3
+
+
+def test_a_map_s_level_is_quick_to_move():
+    """The level of a density is dragged, so the surface is found without reading
+    most of the grid: blocks the level does not pass through are skipped (the same
+    surface, to the last triangle), and while the slider is held every second point
+    is read (a coarser surface, still closed and still where it should be).  The
+    colouring by peaks is looked up from one pass over the grid; the histogram under
+    the slider counts every value once."""
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node runs the page's code")
+    here = Path(viewer.__file__).parents[1] / "data" / "viewer"
+    script = f"""
+      import {{ blocks, highest, histogram, isosurface, peaks, peaksFrom, wireframe }}
+        from {json.dumps((here / "volume.js").as_uri())};
+      const n = [41, 37, 45], d = [[0.5, 0, 0], [0.1, 0.5, 0], [0, 0, 0.45]], o = [-10, -9, -10];
+      const at = (i, j, k) => [0, 1, 2].map(x => o[x] + i * d[0][x] + j * d[1][x] + k * d[2][x]);
+      const v = new Float32Array(n[0] * n[1] * n[2]);
+      for (let i = 0; i < n[0]; i++) for (let j = 0; j < n[1]; j++) {{
+        for (let k = 0; k < n[2]; k++) {{
+          const [x, y, z] = at(i, j, k);
+          v[(i * n[1] + j) * n[2] + k] = 6 - Math.hypot(x, y, z);  // a ball about the origin
+        }}
+      }}
+      const known = blocks(v, n);
+      const closed = m => {{
+        const edges = new Map();
+        for (let t = 0; t < m.index.length; t += 3) for (let e = 0; e < 3; e++) {{
+          const a = m.index[t + e], b = m.index[t + (e + 1) % 3];
+          const key = a < b ? a + "," + b : b + "," + a;
+          edges.set(key, (edges.get(key) || 0) + 1);
+        }}
+        return [...edges.values()].every(c => c === 2);
+      }};
+      const off = (m, r) => {{
+        let worst = 0;
+        const P = m.position;
+        for (let p = 0; p < P.length; p += 3)
+          worst = Math.max(worst, Math.abs(Math.hypot(P[p], P[p + 1], P[p + 2]) - r));
+        return worst;
+      }};
+      const out = [];
+      for (const [level, below] of [[2, false], [4, false], [1, true]]) {{
+        const plain = isosurface(v, n, o, d, level, below);
+        const quick = isosurface(v, n, o, d, level, below, {{ known }});
+        const same = plain.index.length === quick.index.length
+          && plain.position.length === quick.position.length;
+        const coarse = isosurface(v, n, o, d, level, below, {{ known, step: 2 }});
+        const r = below ? 7 : 6 - level;
+        const hot = below ? null : peaks(v, n, quick);
+        const looked = below ? null : peaksFrom(highest(v, n), n, quick);
+        out.push({{ same, triangles: quick.index.length / 3, coarse: coarse.index.length / 3,
+          closed: [closed(quick), closed(coarse)], off: [off(quick, r), off(coarse, r)],
+          lines: [wireframe(quick).vertex.length / 2, wireframe(coarse).vertex.length / 2],
+          peaks: hot ? hot.every((x, k) => x === looked[k]) : true }});
+      }}
+      v[5] = NaN;  // not a number: counted in no bin, and its block knows it has a hole
+      const span = 12, h = histogram(v, 16, x => (x + 6) / span);
+      const holes = [...blocks(v, n).holes].filter(Boolean).length;
+      console.log(JSON.stringify({{ out, skipped: known.lo.length, holes,
+        counted: h.reduce((a, b) => a + b, 0), points: v.length }}));
+    """
+    run = [node, "--input-type=module", "-e", script]
+    got = json.loads(
+        subprocess.run(run, capture_output=True, text=True, check=True, encoding="utf-8").stdout
+    )
+    for part in got["out"]:
+        assert part["same"] and part["peaks"], part
+        assert part["closed"] == [True, True], part
+        # a quarter or so of the triangles at twice the step, and still the ball
+        assert 0 < part["coarse"] < 0.4 * part["triangles"], part
+        assert part["off"][0] < 0.08 and part["off"][1] < 0.25, part
+        assert 0 < part["lines"][1] < part["lines"][0], part
+    assert got["skipped"] > 100 and got["holes"] == 1
+    assert got["counted"] == got["points"] - 1  # every number once; what is not one, never
+
+    main = (here / "main.js").read_text("utf-8")
+    ui = (here / "ui.js").read_text("utf-8")
+    assert "const step = m.dragging ? coarseStep(m.counts) : 1;" in main
+    assert "slider.onchange = () => { m.dragging = false; apply(); };" in ui
+    # a map's change leaves the models as the card has them
+    assert "function redrawMaps()" in main and "app.redrawMaps(); say(); picture();" in ui
+    assert "const L = this.layers[k], same = L.source === layers[k];" in (here / "gl.js").read_text(
+        "utf-8"
+    )

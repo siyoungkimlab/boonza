@@ -24,6 +24,9 @@ MRC_SUFFIXES = (".mrc", ".map", ".ccp4")
 #: the page finds the surface over the whole grid each time the level moves
 DRAWN_POINTS = 17_000_000  # a box of 256 a side is drawn whole
 
+#: the part of a reconstruction's points its first level leaves above it
+TOP = 0.01
+
 BOHR = 0.529177210903  # A
 
 #: grid points above which a map is refused: the page holds it whole, as float32
@@ -217,7 +220,19 @@ def load_mrc(path) -> Map:
         first[[x - 1 for x in order_of]] = head[4:7]  # the start index along x, y, z
         origin = first @ delta
     values, origin, delta = _binned(values, origin, delta)
-    return Map(path.name, values, origin, delta, path=str(path.resolve()))
+    # where to draw it first.  A crystal's map (it has a space group) is looked at as a
+    # mesh one standard deviation up.  A reconstruction is mostly the noise around the
+    # particle, which a deviation counts and the particle does not stand out of by a
+    # fixed number of; what does is that the particle is a small part of the box: the
+    # level the highest hundredth of the points are over
+    finite = values[np.isfinite(values)]
+    if int(head[22]) > 1 and finite.size:
+        start = float(finite.mean() + finite.std())
+        look = {"style": "mesh", "colorBy": "one", "color": "#4f9dff"}
+    else:
+        start = float(np.quantile(finite, 1 - TOP)) if finite.size else None
+        look = {"colorBy": "one"}
+    return Map(path.name, values, origin, delta, path=str(path.resolve()), start=start, look=look)
 
 
 def load_cube(path) -> Map:

@@ -421,7 +421,17 @@ site. Any `.dx` map opens the same way,
 from the command line or File | Open, as do MRC and CCP4 maps (`.mrc`, `.map`,
 `.ccp4`, gzipped or not: a cryo-EM reconstruction, a crystallographic map)
 and Gaussian cube files (`.cube`). A map of more than 17 million points is
-averaged in blocks to a coarser grid before it is drawn.
+averaged in blocks to a coarser grid before it is drawn. A reconstruction is
+first drawn in one colour at the level its highest hundredth of points lie
+over, and a crystallographic map as a mesh one σ up; neither is the depositor's
+recommended level, which the file does not carry.
+
+Over the level's slider is the map's histogram, on the slider's own scale (the
+heights are logarithmic): the tall heap is solvent or bulk, and the level
+belongs where it has ended. The line in it is the level, and can be dragged.
+While the level moves, a large map is drawn from every second or fourth point
+so that the surface follows the hand; it is drawn whole when the slider is let
+go.
 
 An MTZ file (`.mtz`) holds reflections, not a map, and the view makes the maps
 from it: `boonza view model.pdb refined.mtz` draws the 2mFo-DFc map as a blue

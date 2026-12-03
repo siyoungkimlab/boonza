@@ -7,6 +7,7 @@
 import { colorAtoms, colorResidues, isColor, named } from "./colors.js";
 import { MOUSE_MODES } from "./mouse.js";
 import { canEncode, crc32, h264, timeText, zipper } from "./movie.js";
+import { histogram } from "./volume.js";
 import { GRIDS } from "./surface.js";
 
 const $ = id => document.getElementById(id);
@@ -5911,7 +5912,34 @@ export function setupUI(app) {
         const span = m.max - m.min || 1, curved = m.min >= 0;
         const toLevel = t => m.min + span * (curved ? t ** 3 : t), toSlider = v => { const t = Math.min(1, Math.max(0, (v - m.min) / span)); return curved ? Math.cbrt(t) : t; };
         const on = el("input", { type: "checkbox", checked: m.shown });
-        const slider = el("input", { type: "range", min: 0, max: 1, step: 0.001, value: toSlider(m.level), style: "flex:1;min-width:150px" });
+        const slider = el("input", { type: "range", min: 0, max: 1, step: 0.001, value: toSlider(m.level), style: "width:100%;margin:0" });
+        // how much of the map is at each value, over the slider and on its scale: the level is
+        // where the tall heap of nothing much (solvent, bulk) has ended.  Dragged like the slider
+        const BINS = 160;
+        const hist = el("canvas", { width: 2 * BINS, height: 72, className: "map-hist",
+                                    title: "how much of the map is at each value (the heights on a log scale); the line is the level — drag it" });
+        const picture = () => {
+          if (!m.values) return;
+          m.hist = m.hist || histogram(m.values, BINS, toSlider);
+          const g = hist.getContext("2d"), W = hist.width, H = hist.height, css = getComputedStyle(document.body);
+          const top = Math.log1p(Math.max(...m.hist)) || 1;
+          g.clearRect(0, 0, W, H);
+          g.fillStyle = css.getPropertyValue("--muted") || "#888";
+          m.hist.forEach((n, k) => { const h = n ? Math.max(1, (H - 2) * Math.log1p(n) / top) : 0; g.fillRect(k * W / BINS, H - h, W / BINS, h); });
+          for (const [v, c] of [[m.level, css.getPropertyValue("--accent") || "#f0a23b"], ...(m.both ? [[-m.level, "#db3833"]] : [])]) {
+            g.fillStyle = c;
+            g.fillRect(Math.round(toSlider(v) * (W - 2)), 0, 2, H);
+          }
+        };
+        const drag = e => {
+          const box = hist.getBoundingClientRect();
+          m.level = toLevel(Math.min(1, Math.max(0, (e.clientX - box.left) / box.width)));
+          slider.value = toSlider(m.level); level.value = fmtLevel(m.level);
+          apply();
+        };
+        hist.onpointerdown = e => { hist.setPointerCapture(e.pointerId); m.dragging = true; drag(e); };
+        hist.onpointermove = e => { if (m.dragging && hist.hasPointerCapture(e.pointerId)) drag(e); };
+        hist.onpointerup = hist.onpointercancel = () => { m.dragging = false; apply(); };
         const level = el("input", { type: "number", value: fmtLevel(m.level), step: "any", style: "width:76px" });
         const style = el("select");
         for (const [v, l] of [["surface", "surface"], ["mesh", "mesh"]]) style.add(new Option(l, v, false, v === m.style));
@@ -5931,13 +5959,15 @@ export function setupUI(app) {
           note.textContent = `${m.counts.join(" × ")} points, values ${fmtLevel(m.min)} to ${fmtLevel(m.max)}`
             + ` · level ${fmtLevel(m.level)}${sigma ? ` (${sigma})` : ""}`
             + (m.shown && m.drawn ? ` · ${m.drawn.triangles} triangles${m.drawn.triangles ? "" : ": nothing reaches this level"}` : "")
+            + (m.shown && m.drawn?.step > 1 ? ` (every ${m.drawn.step} points while the level moves)` : "")
             + (m.colorBy === "density" && m.drawn?.range && m.drawn.triangles
               ? ` · blue ${fmtLevel(m.drawn.range[0])} to red ${fmtLevel(m.drawn.range[1])}, the highest inside what is drawn` : "")
             + (m.colorBy === "sites" ? " · a colour for each site; grey is no site's" : "");
         };
-        const apply = () => { alpha.disabled = m.style === "mesh"; color.disabled = m.colorBy !== "one"; app.rebuild(); say(); };
+        const apply = () => { alpha.disabled = m.style === "mesh"; color.disabled = m.colorBy !== "one"; app.redrawMaps(); say(); picture(); };
         on.onchange = () => { m.shown = on.checked; apply(); };
-        slider.oninput = () => { m.level = toLevel(+slider.value); level.value = fmtLevel(m.level); apply(); };
+        slider.oninput = () => { m.dragging = true; m.level = toLevel(+slider.value); level.value = fmtLevel(m.level); apply(); };
+        slider.onchange = () => { m.dragging = false; apply(); };  // let go: the whole grid
         level.onchange = () => {
           if (!Number.isFinite(+level.value) || level.value === "") { level.value = fmtLevel(m.level); return; }
           m.level = +level.value; slider.value = toSlider(m.level); apply();
@@ -5955,13 +5985,13 @@ export function setupUI(app) {
         });
         close.title = "close this map";
         body.append(row(el("label", { style: "flex:1" }, on, ` ${m.name}`), close),
-                    row(el("span", { className: "what" }, "level"), slider, level),
+                    row(el("span", { className: "what" }, "level"), el("div", { style: "flex:1;min-width:150px" }, hist, slider), level),
                     row(el("span", { className: "what" }, "drawn as"), style, el("span", {}, "opacity"), alpha),
                     row(el("span", { className: "what" }, "colour"), colorBy, color));
         if (m.min < 0 && m.max > 0) body.append(row(el("label", {}, both, " and at minus the level, in red")));
         body.append(note);
         alpha.disabled = m.style === "mesh"; color.disabled = m.colorBy !== "one";
-        say();
+        say(); picture();
       }
     });
   }
