@@ -6,7 +6,7 @@
 
 import { colorAtoms, colorResidues, isColor, named } from "./colors.js";
 import { MOUSE_MODES } from "./mouse.js";
-import { canEncode, crc32, h264, zipper } from "./movie.js";
+import { canEncode, crc32, h264, timeText, zipper } from "./movie.js";
 import { GRIDS } from "./surface.js";
 
 const $ = id => document.getElementById(id);
@@ -647,6 +647,25 @@ export function setupUI(app) {
       const format = select([["mp4", "MP4 (H.264)"], ["zip", "PNG frames (zip)"]], canEncode() ? saved("movie", "mp4") : "zip");
       format.options[0].disabled = !canEncode();
       const length = el("p", { className: "help" });
+      // the time of each picture, written in its corner: only the run knows how far
+      // apart its frames are, so that is a box to fill (filled where the run wrote it down)
+      const model = app.currentModel();
+      const [clock, clockLabel] = check("clock", "time", true);
+      const between = el("input", { type: "number", min: 0, step: "any", placeholder: "not known", style: "width:74px",
+                                    value: model?.frameNs ?? model?.sitesForm?.interval_ns ?? "",
+                                    title: "ns between two frames of the trajectory: left empty, no time is written" });
+      between.oninput = () => { if (model) model.frameNs = between.value; };
+      if (traj && model && between.value === "") {
+        app.getJSON(`api/sites_defaults?m=${model.index}`).then(d => {
+          if (d.interval_ns && between.value === "") between.value = d.interval_ns;
+        }).catch(() => { /* not known: the box stays empty */ });
+      }
+      const unit = select([["ns", "ns"], ["us", "\u00b5s"]], saved("clockUnit", "ns"));
+      unit.onchange = () => keep("clockUnit", unit.value);
+      const clockFont = el("input", { type: "number", min: 4, max: 96, value: saved("clockFont", 16), style: "width:46px" });
+      clockFont.onchange = () => keep("clockFont", clockFont.value);
+      const clockDigits = el("input", { type: "number", min: 0, max: 6, value: saved("clockDigits", 1), style: "width:40px" });
+      clockDigits.onchange = () => keep("clockDigits", clockDigits.value);
       // what the movie is: its pictures (a frame of the trajectory each, when there is
       // one), the angle the view is turned by in each, and their size
       const plan = () => {
@@ -693,6 +712,8 @@ export function setupUI(app) {
           while (state.loading) await new Promise(ok => setTimeout(ok, 10));
           sink = mp ? await h264(p.w, p.h, p.fps) : zipper();
           const digits = String(p.count).length;
+          const ns = +between.value, timed = p.frames && clock.checked && ns > 0;
+          const clockPx = (+clockFont.value || 16) / 8 * 11 * p.h / app.canvas.clientHeight;
           await app.withPictureScenes(async r => {
             for (let k = 0; k < p.count && !job.stop; k++) {
               if (p.frames) {
@@ -705,6 +726,7 @@ export function setupUI(app) {
               const pic = r.picture(cam, p.w, p.h, { outline: outline.checked, ao: ao.checked, background: bg, transparent,
                                                      fog: fog.checked, quality: +quality.value });
               if (labels.checked) drawLabels(pic, px, dark);
+              if (timed) drawTime(pic, timeText(p.frames[k] * ns, unit.value, +clockDigits.value), clockPx, dark);
               if (mp) await sink.add(pic.getContext("2d").getImageData(0, 0, p.w, p.h).data);
               else {
                 const png = await new Promise(ok => pic.toBlob(ok, "image/png"));
@@ -732,6 +754,10 @@ export function setupUI(app) {
       }, "blue");
       body.append(el("h4", {}, "Movie"));
       if (traj) body.append(row(el("span", { className: "what" }, "frames"), first, el("span", {}, "to"), last, el("span", {}, "step"), step));
+      if (traj) {
+        body.append(row(clockLabel, between, el("span", {}, "ns a frame \u00b7 in"), unit));
+        body.append(row(el("span", { className: "what" }, ""), el("span", {}, "size (pt)"), clockFont, el("span", {}, "decimals"), clockDigits));
+      }
       body.append(row(el("span", { className: "what" }, "view"), turn, every, period, seconds, by, swing, degrees));
       body.append(row(el("span", { className: "what" }, "size"), movieSize, fps, el("span", {}, "pictures a second")));
       body.append(row(el("span", { className: "what" }, "file"), format));
@@ -762,6 +788,18 @@ export function setupUI(app) {
       g.strokeText(div.textContent, x, y);
       g.fillText(div.textContent, x, y);
     }
+  }
+
+  // the time of a movie's picture, in its lower left corner, `px` pixels high
+  function drawTime(pic, text, px, dark) {
+    const g = pic.getContext("2d");
+    g.textAlign = "left"; g.textBaseline = "alphabetic"; g.lineJoin = "round";
+    g.font = `${px}px Arial, Helvetica, sans-serif`;
+    g.lineWidth = Math.max(1, px * 0.18);
+    g.strokeStyle = dark ? "#000" : "#fff";
+    g.fillStyle = dark ? "#fff" : "#000";
+    g.strokeText(text, px * 0.7, pic.height - px * 0.7);
+    g.fillText(text, px * 0.7, pic.height - px * 0.7);
   }
 
   // a PNG with its resolution (a pHYs chunk after IHDR), so it places at its size in print
