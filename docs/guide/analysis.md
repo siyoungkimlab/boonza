@@ -418,7 +418,10 @@ through to red where the map gets highest inside what is drawn, so the hot
 spots stand out from the shoulders. One colour of your choosing is the other
 way, and the density of a Binding Sites result can take a colour for each
 site. Any `.dx` map opens the same way,
-from the command line or File | Open; one with both signs (an electrostatic
+from the command line or File | Open, as do MRC and CCP4 maps (`.mrc`, `.map`,
+`.ccp4`, gzipped or not: a cryo-EM reconstruction, a crystallographic map)
+and Gaussian cube files (`.cube`). A map of more than 17 million points is
+averaged in blocks to a coarser grid before it is drawn. One with both signs (an electrostatic
 potential) can be drawn at minus the level too, in red. A saved session
 (File | Save Session) keeps its maps, with their levels.
 

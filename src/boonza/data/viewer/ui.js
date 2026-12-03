@@ -5903,7 +5903,8 @@ export function setupUI(app) {
       const live = state.maps.filter(m => !m.closed);
       if (!live.length) {
         body.append(el("p", { className: "help" }, "No map is open. File | Open takes a .dx file (boonza sites writes "
-          + "density.dx), and so does boonza view on the command line, beside the structure."));
+          + "density.dx), an MRC or CCP4 map (.mrc, .map, .ccp4, gzipped or not) or a Gaussian cube, and so does boonza view "
+          + "on the command line, beside the structure."));
         return;
       }
       for (const m of live) {

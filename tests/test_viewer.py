@@ -4734,3 +4734,81 @@ def test_a_representation_is_dragged_to_its_place_in_the_list():
     assert 'e.dataTransfer.setData("boonza/rep", String(rep.id));' in ui
     assert 'moveRep(m, e.dataTransfer.getData("boonza/rep"), rep, below(e));' in ui
     assert "rest.splice(rest.indexOf(target) + (after ? 1 : 0), 0, moved);" in ui
+
+
+def _mrc(values, order="<", axes=(1, 2, 3), cell=(0, 0, 0), origin=(0, 0, 0), first=(0, 0, 0)):
+    """An MRC2014 file of ``values[x, y, z]``, kept with its columns, rows and sections
+    along the cell axes ``axes``."""
+    held = [axes[2], axes[1], axes[0]]  # the file's (sections, rows, columns)
+    data = np.asarray(values).transpose([a - 1 for a in held])
+    head = np.zeros(256, f"{order}i4")
+    head[:3] = data.shape[::-1]
+    head[3] = {"int8": 0, "int16": 1, "float32": 2}[data.dtype.name]
+    head[4:7] = [first[a - 1] for a in axes]
+    head[7:10] = values.shape
+    head[16:19] = axes
+    reals = head.view(f"{order}f4")
+    reals[10:13], reals[13:16], reals[49:52] = cell, (90, 90, 90), origin
+    raw = bytearray(head.tobytes())
+    raw[208:212] = b"MAP "
+    raw[212:216] = b"\x11\x11\0\0" if order == ">" else b"\x44\x44\0\0"
+    return bytes(raw) + data.astype(data.dtype.newbyteorder(order)).tobytes()
+
+
+def test_an_mrc_map_is_read_whatever_its_axes_and_byte_order(tmp_path):
+    """MRC/CCP4 maps (cryo-EM, crystallography) open as a density: the grid comes out
+    along x, y, z whatever order the file keeps it in, in either byte order, placed by
+    the origin where there is one and by the start indices where there is not."""
+    import gzip
+
+    from boonza.viewer.maps import _binned, is_map, load_map
+
+    values = np.arange(2 * 3 * 4, dtype=np.float32).reshape(2, 3, 4)
+    plain = tmp_path / "em.mrc"
+    plain.write_bytes(_mrc(values, cell=(4, 9, 20), origin=(1, 2, 3)))
+    got = load_map(plain)
+    assert got.values.shape == (2, 3, 4) and np.array_equal(got.values, values)
+    assert np.allclose(got.delta, np.diag([2, 3, 5])) and np.allclose(got.origin, [1, 2, 3])
+
+    # a crystallographic map: big-endian, z the fastest axis, placed by its start indices
+    turned = tmp_path / "xtal.ccp4"
+    small = values.astype(np.int16)
+    turned.write_bytes(_mrc(small, ">", axes=(3, 1, 2), cell=(4, 9, 20), first=(1, -2, 4)))
+    got = load_map(turned)
+    assert np.array_equal(got.values, values) and np.allclose(got.origin, [2, -6, 20])
+
+    # no cell written: a step of 1 A; and gzipped, as the EMDB hands them out
+    zipped = tmp_path / "emd_1.map.gz"
+    zipped.write_bytes(gzip.compress(_mrc(values)))
+    assert is_map(zipped) and not is_map(tmp_path / "a.pdb.gz")
+    got = load_map(zipped)
+    assert np.array_equal(got.values, values) and np.allclose(got.delta, np.eye(3))
+
+    with pytest.raises(ValueError, match="not an MRC map"):
+        (tmp_path / "bad.mrc").write_bytes(b"\0" * 2000)
+        load_map(tmp_path / "bad.mrc")
+
+    # a grid too large to draw is averaged in blocks: the same map, at a coarser step
+    big = np.arange(4 * 4 * 6, dtype=np.float32).reshape(4, 4, 6)
+    v, origin, delta = _binned(big, np.zeros(3), np.eye(3), limit=20)
+    assert v.shape == (2, 2, 3) and np.isclose(v[0, 0, 0], big[:2, :2, :2].mean())
+    assert np.allclose(origin, [0.5, 0.5, 0.5]) and np.allclose(delta, 2 * np.eye(3))
+
+
+def test_a_gaussian_cube_is_read_as_a_density(tmp_path):
+    """A cube file is a density too: lengths in bohr, the atoms skipped, and of several
+    orbitals the first."""
+    from boonza.viewer.maps import BOHR, load_map
+
+    values = np.arange(2 * 2 * 3, dtype=float).reshape(2, 2, 3)
+    text = ["a cube", "written by hand", "1 1.0 2.0 3.0", "2 0.5 0 0", "2 0 0.5 0", "3 0 0 0.5",
+            "8 0.0 0.0 0.0 0.0", " ".join(f"{x:.5e}" for x in values.ravel())]  # fmt: skip
+    (tmp_path / "rho.cube").write_text("\n".join(text) + "\n")
+    got = load_map(tmp_path / "rho.cube")
+    assert np.allclose(got.values, values) and np.allclose(got.origin, BOHR * np.array([1, 2, 3]))
+    assert np.allclose(got.delta, 0.5 * BOHR * np.eye(3))
+
+    both = np.stack([values, -values], axis=-1)
+    text[2], text[7:] = "-1 1.0 2.0 3.0", ["2 5 6", " ".join(f"{x:.5e}" for x in both.ravel())]
+    (tmp_path / "mo.cub").write_text("\n".join(text) + "\n")
+    assert np.allclose(load_map(tmp_path / "mo.cub").values, values)
