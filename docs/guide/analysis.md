@@ -356,6 +356,23 @@ the run the file came from when its folder says — so each can be edited rather
 than guessed. That is one trajectory, so one run: for what several runs agree
 on, pool them here.
 
+Sites come most occupied first (`rank="occupied"`, `--rank occupied`): the
+share of the frames something is there. `pocket` orders them by the pocket
+instead (its room times how enclosed it is), `agreement` by how many copies
+chose them, `burial` by enclosure alone. Dwell is what the run measured, and
+it can mislead: a sticky patch of surface holds something all run without
+being anywhere a ligand fits.
+
+Each frame is read with the receptor put together first. A trajectory keeps
+every molecule in the box, so a receptor of several chains is written with
+its chains in different periodic images, and superposing that on its alpha
+carbons fits a scattered protein onto a whole one. The molecules the align
+atoms are in are made whole and moved to the images that bring them jointly
+closest before the fit (`glue=`, `--gluesel` to name others); `--no-pbc`
+reads the frames as written, which is right only for a run without a box.
+What a pocket is measured against is everything but the ligand, water and
+ions (`pocket_protein=`, `--receptorsel`).
+
 From the command line, either one system with several trajectories, or a
 work directory per run:
 

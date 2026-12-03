@@ -1074,10 +1074,16 @@ def _sites(args) -> int:
     runs = _over_ns(runs, args)
     from .probemap import SOLVENT_NAMES
 
-    pocket_protein = f"not ({args.ligandsel}) and not resname {' '.join(SOLVENT_NAMES)}"
+    # the receptor is what is left without the ligand and the solvent -- by what they
+    # are as well as by the coarse-grained names: an all-atom water called SOL or TIP3
+    # is in no list of names, and a pocket measured against the water around the
+    # protein is measured against the wrong thing
+    pocket_protein = args.receptorsel or (
+        f"not ({args.ligandsel}) and not (water or ions) "
+        f"and not resname {' '.join(SOLVENT_NAMES)}")  # fmt: skip
     found = boonza.sites(system, runs, reference, ligand=args.ligandsel, align=args.alignsel,
                          spacing=args.spacing, enrichment=args.enrichment,
-                         periodic=not args.no_pbc,
+                         periodic=not args.no_pbc, glue=args.gluesel,
                          pocket_protein=pocket_protein, rank=args.rank,
                          radius=args.radius, shell=args.shell,
                          **({} if args.buried is None else {"buried": args.buried}),
@@ -1108,7 +1114,7 @@ def _sites(args) -> int:
               flush=True)  # fmt: skip
         maps = boonza.feature_maps(system, runs, reference, ligand=args.ligandsel,
                                    align=args.alignsel, spacing=args.spacing,
-                                   periodic=not args.no_pbc,
+                                   periodic=not args.no_pbc, glue=args.gluesel,
                                    backbone=args.feature_backbone)  # fmt: skip
         spots = boonza.hotspots(maps, enrichment=2.0 * args.enrichment)
         from boonza.pharmacophore import DSCORE
@@ -2639,6 +2645,15 @@ def _parser() -> argparse.ArgumentParser:
     q.add_argument("--reference", help="structure the runs are superposed on (default: the first)")
     q.add_argument("--ligandsel", default=DEFAULT_LIGAND, help="ligand atoms, every copy")
     q.add_argument("--alignsel", default=DEFAULT_ALIGN, help="atoms the runs align on")
+    q.add_argument("--gluesel", default=None, metavar="SEL",
+                   help="atoms whose molecules are made whole and kept together across "
+                        "the box in every frame, before it is aligned (default: those of "
+                        "--alignsel).  A receptor of several chains is written with its "
+                        "chains in different periodic images, and a fit on those is a fit "
+                        "on nothing.  Not done with --no-pbc")  # fmt: skip
+    q.add_argument("--receptorsel", default=None, metavar="SEL",
+                   help="what a pocket is measured against (default: everything but the "
+                        "ligand, water and ions)")  # fmt: skip
     q.add_argument("--spacing", type=float, default=1.0, help="grid spacing (A)")
     q.add_argument("--enrichment", type=float, default=20.0,
                    help="how many times more visited than bulk a site must be")  # fmt: skip
@@ -2648,12 +2663,13 @@ def _parser() -> argparse.ArgumentParser:
                         "(default), every bead as a sphere of half the sigma of its own "
                         "nonbonded term, so the map is the room it took up; rmin, the same "
                         "with half of 2^(1/6) sigma")  # fmt: skip
-    q.add_argument("--rank", choices=("pocket", "occupied", "agreement", "burial"),
-                   default="pocket",
-                   help="order the sites by their pocket (how much room, how enclosed; the "
-                        "default), by dwell, by how many copies chose them, or by enclosure "
-                        "alone.  Dwell is the tempting one and the wrong one: a sticky patch "
-                        "holds something all run without being anywhere a ligand fits")  # fmt: skip
+    q.add_argument("--rank", choices=("occupied", "pocket", "agreement", "burial"),
+                   default="occupied",
+                   help="order the sites by dwell (the share of the frames something is "
+                        "there; the default), by their pocket (how much room, how enclosed), "
+                        "by how many copies chose them, or by enclosure alone.  Dwell can "
+                        "mislead -- a sticky patch holds something all run without being "
+                        "anywhere a ligand fits -- which 'pocket' is there to ask")  # fmt: skip
     q.add_argument("--feature-backbone", action="store_true",
                    help="with --features on a Martini run, also type the BB beads (an amide: "
                         "donor and acceptor), which every probe carries")  # fmt: skip

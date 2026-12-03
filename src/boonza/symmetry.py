@@ -441,14 +441,16 @@ def ligand_rmsd(mobile, reference, ligand: str = DEFAULT_LIGAND, reference_ligan
                       rots[0], trans[0], mids[first_map], mids, rids)  # fmt: skip
 
 
-def _boxed_blocks(system, positions, atoms):
-    """Blocks of (positions of ``atoms`` (nframes, n, 3), boxes (nframes, 3, 3)); frames?"""
+def _boxed_blocks(system, positions, atoms, size: int = 512):
+    """Blocks of (positions of ``atoms`` (nframes, n, 3), boxes (nframes, 3, 3)); frames?
+
+    A trajectory comes ``size`` frames at a time, each block held whole in memory."""
     cell = np.asarray(system.cell, np.float64)
     if positions is None:
         return [(system.positions[atoms][None], cell[None])], False
     if hasattr(positions, "chunks") and not hasattr(positions, "positions"):  # a Trajectory
         blocks = ((np.asarray(b.positions, np.float64), np.asarray(b.boxes, np.float64))
-                  for b in positions.chunks(512, atoms=atoms))  # fmt: skip
+                  for b in positions.chunks(size, atoms=atoms))  # fmt: skip
         return blocks, True
     xyz = np.asarray(getattr(positions, "positions", positions), dtype=np.float64)
     boxes = getattr(positions, "boxes", None)

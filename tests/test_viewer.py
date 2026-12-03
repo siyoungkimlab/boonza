@@ -4625,7 +4625,10 @@ def test_binding_sites_are_found_on_the_trajectory_that_is_open(served, tmp_path
     # all-atom water called SOL is in no list of names
     assert "and not (water or ions)" in d["receptor"]
     assert (d["enrichment"], d["spacing"], d["radius"], d["rank"], d["shell"]) == (
-        20.0, 1.0, "sigma", "pocket", "center")  # fmt: skip
+        20.0, 1.0, "sigma", "occupied", "center")  # fmt: skip
+    # what is kept together across the box: the molecules of the fit, unless the view
+    # glues something already
+    assert d["glue"] == d["align"] == out["glue"]
     assert (d["buried"], d["min_volume"], d["hysteresis"]) == (0.4, 20.0, 2.0)
     assert d["interval_ns"] is None and d["nframes"] == 150
     # given a ligand, the receptor is whatever it is not
@@ -4646,14 +4649,17 @@ def test_binding_sites_are_found_on_the_trajectory_that_is_open(served, tmp_path
     session.path = None
     # a receptor of one's own, a window of the frames and the command's other settings
     status, part = post("api/sites", {"m": 0, "receptor": "protein", "first": 30, "last": 130,
-                                      "stride": 2, "rank": "occupied", "min_volume": 10,
+                                      "stride": 2, "rank": "pocket", "min_volume": 10,
                                       "interval_ns": 0.1})  # fmt: skip
     assert status == 200 and part["frames"] == 50 and part["receptor"] == "protein"
     assert (part["first"], part["last"], part["interval_ns"]) == (30, 130, 0.2)
     assert part["added"] == [2] and all(30 <= x["frame"] < 130 for x in part["sites"])
-    assert part["settings"]["rank"] == "occupied" and part["settings"]["min_volume"] == 10
-    occupied = [x["occupancy"] for x in part["sites"]]
-    assert occupied == sorted(occupied, reverse=True) and len(occupied) == 2
+    assert part["settings"]["rank"] == "pocket" and part["settings"]["min_volume"] == 10
+    # by its pocket when asked; by how long it is held when not, which is the default
+    room = [x["volume"] * x["burial"] for x in part["sites"]]
+    assert room == sorted(room, reverse=True) and len(room) == 2
+    occupied = [x["occupancy"] for x in out["sites"]]
+    assert occupied == sorted(occupied, reverse=True)
     # found again (every other frame): a third result, the others still there
     status, again = post("api/sites", {"m": 0, "stride": 2})
     assert again["frames"] == 75 and again["added"] == [3] and again["map"] == 2
@@ -4688,3 +4694,10 @@ def test_binding_sites_are_found_on_the_trajectory_that_is_open(served, tmp_path
     # a result's density is drawn while the result is shown
     assert "if (m.of !== null && !(state.models[m.of]?.shown" in main
     assert "if (m.sites || panels.sites) sitesPanel();" in ui  # a click on it: its table
+    # found, the table can be put in the order of any of its numbers, the sites keeping
+    # the numbers they were found with; and the numbers in the view can be turned off
+    for order in ("occupied", "pocket", "agreement", "burial", "volume", "arrivals", "stay", "dG"):
+        assert f"    {order}: [" in ui[ui.index("const SITES_ORDERS = {") :][:900], order
+    assert "th.onclick = () => sortBy(column[h]);" in ui
+    assert '{ label: "Binding Site Numbers", run: () => { toggleSiteNumbers();' in ui
+    assert "if (state.siteNumbers) for (const [k, s] of (m.sites?.sites || []).entries())" in main

@@ -1113,7 +1113,7 @@ class Session:
         piece ends filled with hydrogen."""
         from rdkit import Chem
 
-        from ..chem import to_rdkit
+        from ..chem import remove_hs, to_rdkit
 
         s = self.system
         if self.radii is not None:
@@ -1161,7 +1161,7 @@ class Session:
                 continue
             try:
                 mol = to_rdkit(s, ids, sanitize=True, implicit_hydrogens=True)
-                text = Chem.MolToSmiles(Chem.RemoveHs(mol))
+                text = Chem.MolToSmiles(remove_hs(mol))
                 note = ""
             except Exception as e:  # a valence RDKit rejects (a metal, a half-built atom)
                 mol = to_rdkit(s, ids, sanitize=False, implicit_hydrogens=False)
@@ -1961,7 +1961,9 @@ class Session:
         # they are as well as by the coarse-grained names: an all-atom water called
         # SOL or TIP3 is in no list of names, and a pocket measured against the
         # water around the protein is measured against the wrong thing
-        return {"ligand": ligand, "align": align,
+        # what is kept together across the box: what the view glues already, else the
+        # molecules of the fit
+        return {"ligand": ligand, "align": align, "glue": self.glued or align,
                 "receptor": f"not ({ligand}) and not (water or ions) "
                             f"and not {solvent}"}  # fmt: skip
 
@@ -1992,15 +1994,16 @@ class Session:
                         wrote = {}
         interval = wrote.get("production_report_interval_ns")
         return {**self.sites_selections(ligand), "enrichment": 20.0, "spacing": 1.0,
-                "radius": "sigma", "rank": "pocket", "shell": "center", "buried": BURIED,
+                "radius": "sigma", "rank": "occupied", "shell": "center", "buried": BURIED,
                 "min_volume": MIN_VOLUME, "hysteresis": 2.0, "periodic": True,
                 "interval_ns": float(interval) if interval else None,
                 "temperature": float(wrote.get("temperature", TEMPERATURE)),
                 "from_run": bool(interval), "nframes": self.nframes}  # fmt: skip
 
     def binding_sites(self, ligand: str | None = None, align: str | None = None,
-                      receptor: str | None = None, enrichment: float = 20.0,
-                      spacing: float = 1.0, radius: str = "sigma", rank: str = "pocket",
+                      receptor: str | None = None, glue: str | None = None,
+                      enrichment: float = 20.0,
+                      spacing: float = 1.0, radius: str = "sigma", rank: str = "occupied",
                       shell: str = "center", buried: float | None = None,
                       min_volume: float | None = None, first: int = 0,
                       last: int | None = None, stride: int = 1,
@@ -2019,9 +2022,10 @@ class Session:
         do: a receptor of several chains sits in several periodic images there, and
         a fit on those measures every site against a protein that is not one.
 
-        ``ligand``, ``align`` and ``receptor`` are selections, each chosen for the
-        system when not given (:meth:`sites_selections`); ``receptor`` is what a
-        pocket is measured against, and a site with no pocket in it is not reported.
+        ``ligand``, ``align``, ``glue`` and ``receptor`` are selections, each chosen
+        for the system when not given (:meth:`sites_selections`); ``glue`` is what is
+        kept together across the box, ``receptor`` what a pocket is measured against,
+        and a site with no pocket in it is not reported.
         ``enrichment``, ``spacing``, ``radius``, ``rank``, ``shell``, ``buried`` and
         ``min_volume`` are :func:`boonza.sites`' own, with its defaults.
 
@@ -2044,8 +2048,10 @@ class Session:
         chosen = self.sites_selections(ligand)
         ligand = chosen["ligand"]
         align, pocket = align or chosen["align"], receptor or chosen["receptor"]
+        glued = glue or self.glued or align
         for what, sel, least in (("the ligand", ligand, 1), ("the atoms to align on", align, 3),
-                                 ("the receptor", pocket, 4)):  # fmt: skip
+                                 ("the receptor", pocket, 4),
+                                 ("the atoms to keep together", glued, 1)):  # fmt: skip
             if len(s.select(sel)) < least:
                 raise ValueError(f"{what}: {sel!r} selects {len(s.select(sel))} atoms here")
         stride = max(int(stride), 1)
@@ -2063,12 +2069,13 @@ class Session:
             # drawn fit to measure: whole, superposed on the atoms asked for, and the
             # molecules those atoms are in kept together across the box -- a receptor
             # of several chains is otherwise in several periodic images
-            glued = self.glued or align
             refit = self.fit != align or self.glued != glued or not self.whole
             if refit:
                 self.set_glue(True, self.center, align, glued)
             reference = s.clone()
-            reference.positions = np.asarray(self.frame(0)[0], dtype=np.float64)
+            drawn = self.frame(0)
+            reference.positions = np.asarray(drawn[0], dtype=np.float64)
+            reference.cell = np.asarray(drawn[1], dtype=np.float64)  # turned with the fit
             run = _AsDrawn(self, frames)
             found = sites(s, [run], reference, ligand=ligand, align=align,
                           spacing=float(spacing), enrichment=float(enrichment),
@@ -2112,7 +2119,7 @@ class Session:
                   "copies": int(len(np.unique(found.where[:, 1]))),
                   "bulk": float((found.labels < 0).mean()) if len(found.labels) else 1.0,
                   "drift": [float(np.median(drift)), float(drift.max())] if len(drift) else None,
-                  "ligand": ligand, "align": align, "receptor": pocket,
+                  "ligand": ligand, "align": align, "receptor": pocket, "glue": glued,
                   "enrichment": float(enrichment), "interval_ns": between,
                   "refit": refit,
                   # everything it was run with, to tell one result from another

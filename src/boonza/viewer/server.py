@@ -469,7 +469,7 @@ class _Handler(BaseHTTPRequestHandler):
                 )
             )
         elif url.path == "/api/sites":
-            text = ("ligand", "align", "receptor", "radius", "rank", "shell")
+            text = ("ligand", "align", "glue", "receptor", "radius", "rank", "shell")
             number = ("enrichment", "spacing", "buried", "min_volume", "interval_ns",
                       "temperature", "hysteresis")  # fmt: skip
             settings = {k: str(body[k]) for k in text if body.get(k)}

@@ -41,6 +41,17 @@ def _pdb_name(name: str) -> str:
     return name if len(name) >= 4 else (" " + name).ljust(4)
 
 
+def remove_hs(mol, **kwargs):
+    """``Chem.RemoveHs`` without what it says on the way: RDKit warns ("not removing
+    hydrogen atom without neighbors") of every hydrogen it leaves, and a selection or
+    a half-built molecule has those as a matter of course.  The molecule returned is
+    the same; the log is given back as it was found."""
+    from rdkit import Chem, rdBase
+
+    with rdBase.BlockLogs():
+        return Chem.RemoveHs(mol, **kwargs)
+
+
 def to_rdkit(system, atoms=None, sanitize: bool = True, implicit_hydrogens: bool = True,
              conformer: bool = True, stereo: bool = True, residue_info: bool = True):  # fmt: skip
     """RDKit molecule of ``atoms`` (indices, AtomSel, selection string; default all).

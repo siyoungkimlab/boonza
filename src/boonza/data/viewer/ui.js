@@ -361,6 +361,11 @@ export function setupUI(app) {
     "-",
     { label: "Off", run: () => labels("off") },
   ];
+  function toggleSiteNumbers(on = !state.siteNumbers) {
+    state.siteNumbers = on;
+    localStorage.setItem("boonza.sitenumbers", on ? "1" : "0");
+    app.rebuild();
+  }
   function togglePocketNumbers() {
     state.pocketNumbers = !state.pocketNumbers;
     app.message(`pocket numbers ${state.pocketNumbers ? "shown" : "hidden"}`);
@@ -410,6 +415,8 @@ export function setupUI(app) {
     "-",
     { label: "Contacts", run: toggleContacts, checked: () => state.contacts },
     { label: "Pocket Numbers", run: togglePocketNumbers, checked: () => state.pocketNumbers },
+    { label: "Binding Site Numbers", run: () => { toggleSiteNumbers(); if (panels.sites) sitesPanel(); }, checked: () => state.siteNumbers,
+      off: () => !app.live().some(m => m.sites) },
     { label: "Unit Cell", run: toggleCell, checked: () => !!state.cell },
     { label: "Secondary Structure of Each Frame", run: () => { state.ssEachFrame = !state.ssEachFrame; app.setFrame(state.frame); },
       checked: () => !!state.ssEachFrame },
@@ -1257,11 +1264,25 @@ export function setupUI(app) {
   // numbers, and the frame interval and temperature of the run the file came from when
   // its folder says -- so what is run is what is read, and changing one is editing it.
   const SITES_CHOICES = {
-    rank: [["pocket", "the pocket: room and enclosure"], ["occupied", "how long it is held"],
+    rank: [["occupied", "how long it is held"], ["pocket", "the pocket: room and enclosure"],
            ["agreement", "how many copies chose it"], ["burial", "enclosure alone"]],
     radius: [["sigma", "spheres of half sigma"], ["rmin", "spheres of half rmin"], ["beads", "each atom or bead a point"],
              ["point", "the molecule one point"]],
     shell: [["center", "2 Å from a centre"], ["surface", "clear of the surfaces"], ["none", "no near edge"]],
+  };
+  // what a result's table can be put in order of, once it is found: [label, the number
+  // a site is ranked by, larger first unless `up`].  The first four are boonza sites' own
+  // rankings; the sites keep the numbers they were found with, whatever the order
+  const SITES_ORDERS = {
+    found: ["as found", null],
+    occupied: ["occupied", s => s.occupancy],
+    pocket: ["pocket (room × burial)", s => s.volume * s.burial],
+    agreement: ["copies", s => s.copies],
+    burial: ["burial", s => s.burial],
+    volume: ["pocket volume", s => s.volume],
+    arrivals: ["arrivals", s => s.arrivals],
+    stay: ["residence time", s => s.residence_ns],
+    dG: ["ΔG (most negative first)", s => s.dG, true],
   };
   async function sitesPanel() {
     // the model the analysis reads, and the result looked at: a result is a model of
@@ -1274,7 +1295,8 @@ export function setupUI(app) {
     if (usable && !m.sitesForm) {
       try {
         const d = await app.getJSON(`api/sites_defaults?m=${m.index}`);
-        m.sitesForm = { ...d, first: 1, last: d.nframes, stride: 1, interval_ns: d.interval_ns ?? "", auto: { align: d.align, receptor: d.receptor } };
+        m.sitesForm = { ...d, first: 1, last: d.nframes, stride: 1, interval_ns: d.interval_ns ?? "",
+                        auto: { align: d.align, glue: d.glue, receptor: d.receptor } };
       } catch (e) { app.message(e.message, true); return; }
     }
     panel("sites", "Binding Sites", body => {
@@ -1295,12 +1317,14 @@ export function setupUI(app) {
       const wide = { style: "flex:1;min-width:250px" }, short = { type: "number", step: "any", style: "width:64px" };
       const ligand = field("ligand", { ...wide, title: "the ligand's atoms, every copy of it" });
       const align = field("align", { ...wide, title: "the atoms each frame is superposed on" });
+      const glue = field("glue", { ...wide, title: "atoms whose molecules are made whole and kept together across the box in every frame: "
+        + "a receptor of several chains is otherwise in several periodic images" });
       const receptor = field("receptor", { ...wide, title: "what a pocket is measured against: a site with no pocket in it is not reported" });
-      // the other two follow the ligand while they are still as they were worked out
+      // the others follow the ligand while they are still as they were worked out
       ligand.onchange = async () => {
         try {
           const d = await app.getJSON(`api/sites_defaults?m=${m.index}&ligand=${encodeURIComponent(ligand.value.trim())}`);
-          for (const [key, box] of [["align", align], ["receptor", receptor]]) {
+          for (const [key, box] of [["align", align], ["glue", glue], ["receptor", receptor]]) {
             if (form[key] === form.auto[key]) { form[key] = box.value = d[key]; }
             form.auto[key] = d[key];
           }
@@ -1320,7 +1344,8 @@ export function setupUI(app) {
           const stride = Math.max(1, Math.round(+form.stride) || 1);
           const read = Math.ceil(Math.max(0, last - first + 1) / stride), began = performance.now();
           const out = await app.busy(`finding where the ligand goes over ${read} frames`, () => app.post("api/sites", {
-            m: m.index, ligand: String(form.ligand).trim(), align: String(form.align).trim(), receptor: String(form.receptor).trim(),
+            m: m.index, ligand: String(form.ligand).trim(), align: String(form.align).trim(), glue: String(form.glue).trim(),
+            receptor: String(form.receptor).trim(),
             enrichment: form.enrichment, spacing: form.spacing, radius: form.radius, rank: form.rank, shell: form.shell,
             buried: form.buried, min_volume: form.min_volume, first: first - 1, last, stride,
             interval_ns: +form.interval_ns || null, temperature: form.temperature, hysteresis: form.hysteresis,
@@ -1341,7 +1366,7 @@ export function setupUI(app) {
         } catch (e) { app.message(e.message, true); }
       }, "blue");
       const what = text => el("span", { className: "what" }, text), also = text => el("span", { className: "what", style: "width:auto;margin-left:8px" }, text);
-      body.append(row(what("ligand"), ligand), row(what("align on"), align), row(what("receptor"), receptor),
+      body.append(row(what("ligand"), ligand), row(what("align on"), align), row(what("glue"), glue), row(what("receptor"), receptor),
                   row(what("frames"), field("first", { ...short, min: 1, step: 1 }), el("span", {}, "to"), field("last", { ...short, min: 1, step: 1 }),
                       el("span", {}, "every"), field("stride", { ...short, min: 1, step: 1, style: "width:50px" })),
                   row(what("time step"), field("interval_ns", { ...short, min: 0, placeholder: "none", title: "ns between the trajectory's frames" }),
@@ -1374,9 +1399,29 @@ export function setupUI(app) {
         ["pocket Å³", "the room of the pocket it sits in"], ["burial", "how enclosed that pocket is: 1 shut in, 0 open water"],
         ["copies", "ligand copies that visited"], ["arrivals", "separate visits: leaving and coming back counts twice"],
         ...(rates ? [["stay ns", "residence time, from completed departures"], ["ΔG", "kcal/mol, from the rates on and off"]] : [])];
+      // the order of the table: boonza sites' rankings and the other columns, chosen here
+      // or by a click on a heading (again: the other way round)
+      const order = result.sitesOrder || (result.sitesOrder = { by: "found", flip: false });
+      const [, measure, up] = SITES_ORDERS[order.by] || SITES_ORDERS.found;
+      const listed = got.sites.map((s, k) => [s, k]);
+      if (measure) {
+        const value = s => { const v = measure(s); return v === null || v === undefined || Number.isNaN(v) ? null : v; };
+        listed.sort(([a, i], [b, j]) => {
+          const x = value(a), y = value(b);
+          if (x === null || y === null) return x === y ? i - j : x === null ? 1 : -1;  // what was not measured: last
+          return ((up ? x - y : y - x) || i - j) * (order.flip ? -1 : 1);
+        });
+      } else if (order.flip) listed.reverse();
+      const sortBy = by => { order.flip = order.by === by ? !order.flip : false; order.by = by; sitesPanel(); };
+      const column = { site: "found", occupied: "occupied", "pocket Å³": "volume", burial: "burial", copies: "agreement", arrivals: "arrivals",
+                       "stay ns": "stay", "ΔG": "dG" };  // fmt: skip
       const table = el("table", { className: "sites-table" });
-      table.append(el("tr", {}, ...heads.map(([h, title]) => el("th", { title }, h))));
-      got.sites.forEach((s, k) => {
+      table.append(el("tr", {}, ...heads.map(([h, title]) => {
+        const th = el("th", { title: `${title} — click to order the table by it` }, h + (order.by === column[h] ? (order.flip ? " ▲" : " ▼") : ""));
+        th.onclick = () => sortBy(column[h]);
+        return th;
+      })));
+      listed.forEach(([s, k]) => {
         const cells = [k, `${(100 * s.occupancy).toFixed(1)}%`, s.volume ? num(s.volume, 0) : "–", s.volume ? num(s.burial, 2) : "–",
           s.copies, s.arrivals, ...(rates ? [num(s.residence_ns, 1), s.dG == null ? "–" : `${s.dG > 0 ? "+" : ""}${num(s.dG, 2)}`] : [])];
         const tr = el("tr", { title: (s.rates || (rates && s.dG == null ? "no rate: no departure or no arrival was completed in this trajectory. " : ""))
@@ -1388,6 +1433,14 @@ export function setupUI(app) {
         };
         table.append(tr);
       });
+      const ranking = el("select", { title: "the order of the table; the sites keep the numbers they were found with" });
+      for (const [key, [label]] of Object.entries(SITES_ORDERS)) {
+        if ((key === "stay" || key === "dG") && !rates) continue;
+        ranking.add(new Option(label, key, false, key === order.by));
+      }
+      ranking.onchange = () => { order.by = ranking.value; order.flip = false; sitesPanel(); };
+      const numbers = el("input", { type: "checkbox", checked: state.siteNumbers });
+      numbers.onchange = () => toggleSiteNumbers(numbers.checked);
       const notes = [`${got.frames} of ${got.of} frames read, ${got.copies} ligand cop${got.copies === 1 ? "y" : "ies"}; `
         + `${(100 * got.bulk).toFixed(0)}% of their time in bulk.`];
       if (got.drift && got.drift[1] >= 2) notes.push(`The protein moved up to ${got.drift[1].toFixed(1)} Å from the first frame once superposed: `
@@ -1395,10 +1448,13 @@ export function setupUI(app) {
       notes.push("One trajectory is one run: nothing here says whether another run would agree. boonza sites pools runs.");
       if (got.refit) notes.push(`The frames are now drawn as they were measured (molecules whole, the receptor kept together, superposed on ${got.align}), so a site stays where it is drawn.`);
       const ran = got.settings || {};
-      const how = `Found with: ligand ${got.ligand} · align ${got.align} · receptor ${got.receptor} · enrichment ${got.enrichment} · `
+      const how = `Found with: ligand ${got.ligand} · align ${got.align} · glue ${got.glue} · receptor ${got.receptor} · enrichment ${got.enrichment} · `
         + `frames ${got.first + 1} to ${got.last} every ${got.stride} · ranked by ${ran.rank} · ${ran.radius} occupancy · `
         + `${ran.shell} edge · grid ${ran.spacing} Å` + (got.interval_ns ? ` · ${got.interval_ns} ns between the frames read` : "");
-      body.append(el("h4", {}, result.name), table, el("p", { className: "help" }, notes.join(" ")),
+      body.append(el("h4", {}, result.name),
+                  row(el("span", { className: "what" }, "order by"), ranking,
+                      el("label", { style: "margin-left:10px" }, numbers, " site numbers in the view")),
+                  table, el("p", { className: "help" }, notes.join(" ")),
                   el("p", { className: "help" }, how),
                   row(button("Density level…", () => mapsPanel())));
     });

@@ -1,6 +1,7 @@
 """Binding sites pooled over runs and copies, and how they feed the pose level."""
 
 import csv
+import json
 from pathlib import Path
 
 import numpy as np
@@ -555,19 +556,23 @@ def test_two_clusters_in_one_pocket_are_one_site(buried):
     assert held[0].occupancy > 0.75  # and it holds the frames of both spots
 
 
-def test_sites_are_ranked_by_their_pocket_not_by_dwell(buried):
-    """Dwell is the tempting ranking and the wrong one: a sticky patch of surface
-    holds something for most of a run without being anywhere a ligand fits.  On the
-    one protein where the answer is known, ranking by the pocket put the crystal
-    ligand's site first where dwell put it second of two and twelfth of 25."""
+def test_sites_are_ranked_by_dwell_unless_asked_by_their_pocket(buried):
+    """Sites come most occupied first: dwell is what the run measured.  It can mislead
+    -- a sticky patch of surface holds something for most of a run without being
+    anywhere a ligand fits, and on the one protein where the answer is known the
+    pocket put the crystal ligand's site first where dwell put it second of two and
+    twelfth of 25 -- so the pocket is there to rank by when asked."""
     from boonza.sites import _RANKS
 
     assert set(_RANKS) == {"pocket", "occupied", "agreement", "burial"}
     s, frames = buried
     found = boonza.sites(s, [frames], pocket_protein="protein")
-    assert found.sites  # the default is the pocket, and it is a real ordering
-    keys = [_RANKS["pocket"](site) for site in found]
+    assert found.sites  # the default is dwell, and it is a real ordering
+    keys = [_RANKS["occupied"](site) for site in found]
     assert keys == sorted(keys)
+    asked = boonza.sites(s, [frames], pocket_protein="protein", rank="pocket")
+    keys = [_RANKS["pocket"](site) for site in asked]
+    assert keys == sorted(keys) and len(asked) == len(found)
     # the key is room times enclosure, so a bigger, more enclosed pocket comes first
     a, b = _RANKS["pocket"], _RANKS["occupied"]
     one, two = found[0], found[0]
@@ -1124,3 +1129,76 @@ def test_the_output_records_what_it_was_asked_for(tmp_path):
     assert asked["shell"] == "center"
     assert asked["temperature"] == 298.0
     assert asked["boonza"] == boonza.__version__
+
+
+def test_a_receptor_of_several_chains_is_put_together_before_it_is_fitted(swimming, tmp_path):
+    """A trajectory keeps each molecule in the box, so a receptor of two chains is written
+    with one of them a box away in some frames.  Fitted as written, the protein is not
+    one protein and every ligand position carried through the fit lands where it never
+    was; read with its molecules together, the run says what it said before it was
+    wrapped.  --no-pbc reads it as written."""
+    from boonza.cli import main
+    from boonza.sites import Together
+
+    s, runs = swimming
+    two = boonza.peptide("AAAAAAAAAA")
+    two.positions = two.positions - two.positions.mean(0)
+    other = boonza.peptide("GGGGGG")
+    other.positions = other.positions - other.positions.mean(0) + np.array([0.0, -9.0, 0.0])
+    npep, nother = two.natoms, other.natoms
+    two.append(other)
+    lig = s.clone(np.arange(npep, s.natoms))  # the three benzenes of the fixture
+    two.append(lig)
+    two.cell = np.diag([40.0, 40.0, 40.0])
+    # the fixture's frames, with the second chain riding along rigidly
+    whole = []
+    for x in runs[0]:
+        rot, shift = boonza.align.kabsch(s.positions[:npep], x[:npep])
+        frame = np.concatenate([x[:npep], other.positions @ rot.T + shift, x[npep:]])
+        whole.append(frame)
+    whole = np.array(whole)
+    two.positions = whole[0]
+    wrapped = whole.copy()
+    wrapped[::2, npep : npep + nother] += np.array(
+        [40.0, 0.0, 0.0]
+    )  # a box away, every other frame
+    boxes = np.broadcast_to(np.diag([40.0, 40.0, 40.0]), (len(whole), 3, 3))
+
+    def run(xyz):
+        from boonza.viewer import MemoryTrajectory
+
+        return MemoryTrajectory(xyz, boxes)
+
+    kept = boonza.sites(two, [run(whole)], pocket_protein="protein")
+    found = boonza.sites(two, [run(wrapped)], pocket_protein="protein")
+    assert len(found) == len(kept) == 2
+    for a, b in zip(kept, found, strict=True):
+        assert np.linalg.norm(a.center - b.center) < 0.2 and abs(a.occupancy - b.occupancy) < 0.01
+    assert found.drift.max() < 0.5
+    # as written, the fit is on a protein in two places
+    raw = boonza.sites(two, [run(wrapped)], pocket_protein="protein", periodic=False)
+    assert raw.drift.max() > 5.0
+    # the molecules of the atoms named, and nothing else, are what is read and moved
+    joined = Together(two, two.select("protein and name CA").ids)
+    assert len(joined.atoms) == npep + nother
+    back = joined(wrapped[0][joined.atoms], np.diag([40.0, 40.0, 40.0]))
+    assert np.allclose(
+        back - back.mean(0), whole[0][joined.atoms] - whole[0][joined.atoms].mean(0), atol=1e-6
+    )
+
+    # the command line: the receptor leaves out water by what it is, and the two
+    # selections can be given
+    cli = (Path(boonza.__file__).parent / "cli.py").read_text(encoding="utf-8")
+    assert 'f"not ({args.ligandsel}) and not (water or ions) "' in cli
+    args = boonza.cli._parser().parse_args(["sites", "x.dms", "--traj", "t.dcd"])
+    assert (args.rank, args.gluesel, args.receptorsel) == ("occupied", None, None)
+    boonza.save(two, tmp_path / "two.dms")
+    with boonza.open_writer(tmp_path / "two.dcd", two.natoms) as w:
+        for x in wrapped:
+            w.write(x, box=np.diag([40.0, 40.0, 40.0]))
+    command = ["sites", str(tmp_path / "two.dms"), "--traj", str(tmp_path / "two.dcd"),
+               "--receptorsel", "protein", "--gluesel", "protein",
+               "-o", str(tmp_path / "o")]  # fmt: skip
+    assert main(command) == 0
+    doc = json.loads((tmp_path / "o" / "sites.json").read_text())
+    assert len(doc["sites"]) == 2 and doc["settings"]["rank"] == "occupied"

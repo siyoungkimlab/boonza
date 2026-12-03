@@ -50,6 +50,7 @@ const state = {
   masks: [true, true, true, true],  // pickable: receptor, ligand, solvent, ribbons
   hydrogens: "polar",               // shown: all, polar, none
   contacts: false, meters: [], labelMode: "name", pocketNumbers: true, busy: 0,
+  siteNumbers: localStorage.getItem("boonza.sitenumbers") !== "0",  // "site 3" at each binding site found
   views: [],                         // kept views: { name, camera } (flyToView)
   colorBy: "modelchain",             // how models are told apart (colorBy below)
   selColor: localStorage.getItem("boonza.selColor") || "default",  // the selection's highlight
@@ -969,7 +970,7 @@ function makeLabels() {
   for (const m of shownModels()) {
     if (m.label && state.pocketNumbers) addLabel(bounds(m, m.labelIds?.length ? m.labelIds : range(m.topo.natoms))[0], m.label, "pocket");
     // the binding sites found over its trajectory (Analyze | Binding Sites), numbered as listed
-    for (const [k, s] of (m.sites?.sites || []).entries()) addLabel(s.center, `site ${k}`, "pocket");
+    if (state.siteNumbers) for (const [k, s] of (m.sites?.sites || []).entries()) addLabel(s.center, `site ${k}`, "pocket");
     const lab = m.state.labels;
     for (let a = 0; a < lab.length && count < 600; a++) {
       if (lab[a] && m.drawn[a]) { addLabel(xyz(m, a), labelText(m, a)); count++; }

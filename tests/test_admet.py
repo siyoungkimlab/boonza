@@ -826,3 +826,18 @@ def test_a_permanent_charge_is_held_at_the_ion_pair_plateau():
     choline = props("C[N+](C)(C)CCO")
     assert choline["logD"] == pytest.approx(choline["cLogP"] - admet.ION_PAIR_DROP_BASE, abs=0.01)
     assert any("permanently charged" in c for c in choline["caveats"])
+
+
+def test_stripping_hydrogens_says_nothing(capfd):
+    """RDKit warns of every hydrogen it does not remove ("not removing hydrogen atom
+    without neighbors"), and a selection in the view has those as a matter of course:
+    the SMILES of what is selected was printing it to the terminal at every click."""
+    from boonza.chem import remove_hs
+
+    mol = Chem.AddHs(Chem.MolFromSmiles("[H][H].CCO"))
+    assert Chem.MolToSmiles(remove_hs(mol)) == "CCO.[H][H]"
+    assert "hydrogen" not in capfd.readouterr().err
+    # quiet by blocking the log for the call, which gives it back as it was found
+    import inspect
+
+    assert "with rdBase.BlockLogs():" in inspect.getsource(remove_hs)

@@ -1183,12 +1183,10 @@ def from_paths(paths, merge: bool = False, fit: str = "", scaffold=None, cg_fram
 def _rdkit_mol(system):
     """A system as an RDKit molecule, or None where RDKit will not have it (a
     half-built design, a metal its valence rules reject)."""
-    from rdkit import Chem
-
-    from ..chem import to_rdkit
+    from ..chem import remove_hs, to_rdkit
 
     try:  # hydrogens implicit, as the descriptors count them (a C-OH is not rotatable)
-        return Chem.RemoveHs(to_rdkit(system, sanitize=True, implicit_hydrogens=True))
+        return remove_hs(to_rdkit(system, sanitize=True, implicit_hydrogens=True))
     except Exception:
         return None
 
