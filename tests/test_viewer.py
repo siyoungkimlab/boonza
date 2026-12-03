@@ -4508,7 +4508,8 @@ def test_a_density_map_is_drawn_over_the_models(served, tmp_path):
     # a ball of radius 5 on a grid of unequal steps: the surface at each level is the
     # sphere it should be, closed, with normals pointing out of it
     script = f"""
-      import {{ isosurface, wireframe }} from {json.dumps((here / "volume.js").as_uri())};
+      import {{ heat, isosurface, peaks, wireframe }}
+        from {json.dumps((here / "volume.js").as_uri())};
       const n = [33, 41, 25], d = [[0.5, 0, 0], [0, 0.4, 0], [0, 0, 0.65]], o = [-8, -8, -7.8];
       const v = new Float32Array(n[0] * n[1] * n[2]);
       for (let i = 0; i < n[0]; i++) for (let j = 0; j < n[1]; j++) for (let k = 0; k < n[2]; k++)
@@ -4531,11 +4532,16 @@ def test_a_density_map_is_drawn_over_the_models(served, tmp_path):
           edges.set(key, (edges.get(key) || 0) + 1);
         }}
         const open = [...edges.values()].filter(c => c !== 2).length;
-        const lines = wireframe(m).length / 6;
+        const lines = wireframe(m).position.length / 6;
         out.push({{ worst, inward, open, triangles: m.index.length / 3, lines }});
       }}
       const none = isosurface(v, n, o, d, 99);
-      console.log(JSON.stringify({{ out, none: none.index.length }}));
+      // coloured by density: how high the map gets just inside the surface, which on the
+      // ball is more the smaller the surface drawn (nearer its centre, where it is 5)
+      const top = level => Math.max(...peaks(v, n, isosurface(v, n, o, d, level), 3));
+      const wire = wireframe(isosurface(v, n, o, d, 2));
+      console.log(JSON.stringify({{ out, none: none.index.length, tops: [top(0), top(2), top(4)],
+        ends: wire.vertex.length === wire.position.length / 3, heat: [heat(0), heat(1)] }}));
     """
     run = [node, "--input-type=module", "-e", script]
     got = json.loads(
@@ -4546,6 +4552,17 @@ def test_a_density_map_is_drawn_over_the_models(served, tmp_path):
         # the mesh is the surface cut by the grid's planes: far fewer lines than edges
         assert 0 < part["lines"] < part["triangles"]
     assert got["none"] == 0  # a level nothing reaches draws nothing
+    a, b, c = got["tops"]
+    assert 0 < a < b <= c <= 5.0 and c > 4.5 and a < 4.0
+    assert got["ends"]  # a line's two ends know their vertices, to be coloured as the surface
+    cold, hot = got["heat"]
+    assert cold[2] > cold[0] and hot[0] > hot[2]  # blue to red
+    # the default colouring, with one colour and (for a Binding Sites result) a colour a
+    # site as the other two
+    assert 'colorBy: "density",' in main
+    for choice in ('["density", "by density (hot spots)"]', '["one", "one colour"]',
+                   '["sites", "by binding site"]'):  # fmt: skip
+        assert choice in ui, choice
 
 
 def test_binding_sites_are_found_on_the_trajectory_that_is_open(served, tmp_path):

@@ -413,7 +413,11 @@ boonza view solvated.dms sites/density.dx
 
 The level starts three standard deviations over the map's mean and follows a
 slider (Window | Density Maps), where the surface can also be turned into a
-mesh, recoloured or made more see-through. Any `.dx` map opens the same way,
+mesh or made more see-through. It is coloured by density: blue at the level,
+through to red where the map gets highest inside what is drawn, so the hot
+spots stand out from the shoulders. One colour of your choosing is the other
+way, and the density of a Binding Sites result can take a colour for each
+site. Any `.dx` map opens the same way,
 from the command line or File | Open; one with both signs (an electrostatic
 potential) can be drawn at minus the level too, in red. A saved session
 (File | Save Session) keeps its maps, with their levels.

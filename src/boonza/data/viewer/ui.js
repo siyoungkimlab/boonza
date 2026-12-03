@@ -5836,6 +5836,12 @@ export function setupUI(app) {
         const style = el("select");
         for (const [v, l] of [["surface", "surface"], ["mesh", "mesh"]]) style.add(new Option(l, v, false, v === m.style));
         const color = el("input", { type: "color", value: m.color });
+        const colorBy = el("select", { title: "by density: from the level (blue) to the highest the map gets inside what is drawn (red) — "
+          + "where a ligand was most" });
+        const ofResult = m.of !== null && state.models[m.of]?.sites;  // a Binding Sites result's density
+        for (const [v, l] of [["density", "by density (hot spots)"], ["one", "one colour"], ...(ofResult ? [["sites", "by binding site"]] : [])]) {
+          colorBy.add(new Option(l, v, false, v === m.colorBy));
+        }
         const alpha = el("input", { type: "range", min: 0.1, max: 1, step: 0.05, value: m.alpha, style: "width:90px" });
         const both = el("input", { type: "checkbox", checked: m.both });
         const note = el("p", { className: "help" });
@@ -5843,9 +5849,12 @@ export function setupUI(app) {
           const sigma = m.sigma ? `${((m.level - m.mean) / m.sigma).toFixed(1)} σ over the mean` : "";
           note.textContent = `${m.counts.join(" × ")} points, values ${fmtLevel(m.min)} to ${fmtLevel(m.max)}`
             + ` · level ${fmtLevel(m.level)}${sigma ? ` (${sigma})` : ""}`
-            + (m.shown && m.drawn ? ` · ${m.drawn.triangles} triangles${m.drawn.triangles ? "" : ": nothing reaches this level"}` : "");
+            + (m.shown && m.drawn ? ` · ${m.drawn.triangles} triangles${m.drawn.triangles ? "" : ": nothing reaches this level"}` : "")
+            + (m.colorBy === "density" && m.drawn?.range && m.drawn.triangles
+              ? ` · blue ${fmtLevel(m.drawn.range[0])} to red ${fmtLevel(m.drawn.range[1])}, the highest inside what is drawn` : "")
+            + (m.colorBy === "sites" ? " · a colour for each site; grey is no site's" : "");
         };
-        const apply = () => { alpha.disabled = m.style === "mesh"; app.rebuild(); say(); };
+        const apply = () => { alpha.disabled = m.style === "mesh"; color.disabled = m.colorBy !== "one"; app.rebuild(); say(); };
         on.onchange = () => { m.shown = on.checked; apply(); };
         slider.oninput = () => { m.level = toLevel(+slider.value); level.value = fmtLevel(m.level); apply(); };
         level.onchange = () => {
@@ -5854,6 +5863,7 @@ export function setupUI(app) {
         };
         style.onchange = () => { m.style = style.value; apply(); };
         color.oninput = () => { m.color = color.value; apply(); };
+        colorBy.onchange = () => { m.colorBy = colorBy.value; apply(); };
         alpha.oninput = () => { m.alpha = +alpha.value; apply(); };
         both.onchange = () => { m.both = both.checked; apply(); };
         const close = button("✕", async () => {
@@ -5865,10 +5875,11 @@ export function setupUI(app) {
         close.title = "close this map";
         body.append(row(el("label", { style: "flex:1" }, on, ` ${m.name}`), close),
                     row(el("span", { className: "what" }, "level"), slider, level),
-                    row(el("span", { className: "what" }, "drawn as"), style, color, el("span", {}, "opacity"), alpha));
+                    row(el("span", { className: "what" }, "drawn as"), style, el("span", {}, "opacity"), alpha),
+                    row(el("span", { className: "what" }, "colour"), colorBy, color));
         if (m.min < 0 && m.max > 0) body.append(row(el("label", {}, both, " and at minus the level, in red")));
         body.append(note);
-        alpha.disabled = m.style === "mesh";
+        alpha.disabled = m.style === "mesh"; color.disabled = m.colorBy !== "one";
         say();
       }
     });

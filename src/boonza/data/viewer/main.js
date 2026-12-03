@@ -14,7 +14,7 @@ import { Renderer } from "./gl.js";
 import { setupMouse } from "./mouse.js";
 import { surface } from "./surface.js";
 import { setupUI } from "./ui.js";
-import { corners, isosurface, wireframe } from "./volume.js";
+import { corners, heat, isosurface, peaks, wireframe } from "./volume.js";
 
 const $ = id => document.getElementById(id);
 const canvas = $("view");
@@ -737,11 +737,19 @@ function membraneGuides(models, g) {
 
 const MAP_COLORS = ["#4f9dff", "#f0a23b", "#57c26f", "#d86bd0", "#e5e04a"];
 const MAP_NEGATIVE = [0.86, 0.22, 0.2];  // the surface at minus the level, where a map has both signs
+// a colour a binding site, for a density coloured by sites: told apart, not ordered
+const SITE_PALETTE = ["#f0a23b", "#4f9dff", "#57c26f", "#d86bd0", "#e5e04a", "#3fd0c9", "#f26d6d", "#9b8cff", "#b5d94a",
+                      "#ff9ec4", "#c9a37a", "#8fd3ff"].map(named);  // fmt: skip
+const SITE_REACH = 10;  // A: density farther than this from every site is no site's (grey)
 
 function newMap(info, index) {
   return { index, name: info.name, closed: !!info.closed, of: info.of ?? null, counts: info.counts, origin: info.origin, delta: info.delta,
            min: info.min, max: info.max, mean: info.mean, sigma: info.sigma, level: info.level,
            shown: true, style: "surface", color: MAP_COLORS[index % MAP_COLORS.length], alpha: 0.55, both: false,
+           // "density" (the default): by how high the map gets inside the surface, cold to
+           // hot -- where a ligand was most; "one": its colour; "sites": a colour for each
+           // binding site of the result it belongs to
+           colorBy: "density",
            values: null, drawn: null };  // fmt: skip
 }
 
@@ -771,19 +779,52 @@ function mapLayers() {
     if (m.drawn?.key !== key) {
       const parts = [isosurface(m.values, m.counts, m.origin, m.delta, m.level)];
       if (m.both) parts.push(isosurface(m.values, m.counts, m.origin, m.delta, m.level, true));
-      m.drawn = { key, parts, wires: [], triangles: parts.reduce((n, p) => n + p.index.length / 3, 0) };
+      m.drawn = { key, parts, wires: [], peaks: [], triangles: parts.reduce((n, p) => n + p.index.length / 3, 0) };
     }
+    // by density: from the level (cold) to the highest the map gets inside what is
+    // drawn (hot), on a log scale where the map is a density -- its peaks are orders
+    // of magnitude over its shoulders, and a straight scale would paint all but one cold
+    let top = 0;
+    if (m.colorBy === "density") {
+      m.drawn.parts.forEach((mesh, k) => { m.drawn.peaks[k] = m.drawn.peaks[k] || peaks(m.values, m.counts, mesh, 3, k === 1); });
+      for (const p of m.drawn.peaks) for (const x of p) if (x > top) top = x;
+      m.drawn.range = [Math.abs(m.level), top];
+    }
+    // by sites: each vertex is the nearest site's, of the result this density belongs to
+    const sites = m.colorBy === "sites" ? state.models[m.of]?.sites?.sites : null;
+    if (sites && !m.drawn.owner) {
+      m.drawn.owner = m.drawn.parts.map(mesh => {
+        const P = mesh.position, own = new Int32Array(P.length / 3).fill(-1);
+        for (let v = 0; v < own.length; v++) {
+          let best = SITE_REACH * SITE_REACH;
+          for (let s = 0; s < sites.length; s++) {
+            const c = sites[s].center, d = (P[3 * v] - c[0]) ** 2 + (P[3 * v + 1] - c[1]) ** 2 + (P[3 * v + 2] - c[2]) ** 2;
+            if (d < best) { best = d; own[v] = s; }
+          }
+        }
+        return own;
+      });
+    }
+    const lo = Math.abs(m.level), logs = lo > 0 && top > lo;
+    const warmth = x => top > lo ? (logs ? Math.log(Math.max(x, lo) / lo) / Math.log(top / lo) : (x - lo) / (top - lo)) : 1;
     m.drawn.parts.forEach((mesh, k) => {
       const rgb = k ? MAP_NEGATIVE : named(m.color) || [0.31, 0.62, 1];
-      const paint = n => { const c = new Float32Array(n); for (let v = 0; v < n; v += 3) c.set(rgb, v); return c; };
+      const hot = m.colorBy === "density" ? m.drawn.peaks[k] : null, own = sites ? m.drawn.owner[k] : null;
+      const of = v => hot ? heat(warmth(hot[v])) : own ? (own[v] < 0 ? [0.55, 0.55, 0.58] : SITE_PALETTE[own[v] % SITE_PALETTE.length]) : rgb;
+      // a colour a vertex, or for a mesh a colour for the vertex each line's end is
+      const paint = which => {
+        const n = which ? which.length : mesh.position.length / 3, c = new Float32Array(3 * n);
+        for (let v = 0; v < n; v++) c.set(of(which ? which[v] : v), 3 * v);
+        return c;
+      };
       if (m.style === "mesh") {
-        const lines = m.drawn.wires[k] || (m.drawn.wires[k] = wireframe(mesh));
+        const wire = m.drawn.wires[k] || (m.drawn.wires[k] = wireframe(mesh));
         const layer = emptyLayer(1, 0, false);
-        layer.lines = { position: lines, color: paint(lines.length) };
+        layer.lines = { position: wire.position, color: paint(wire.vertex) };
         out.push(layer);
       } else {
         const layer = emptyLayer(Math.min(m.alpha, 0.999), 1, false);  // its own layer, even at full strength
-        layer.mesh = { position: mesh.position, normal: mesh.normal, color: paint(mesh.position.length), index: mesh.index };
+        layer.mesh = { position: mesh.position, normal: mesh.normal, color: paint(null), index: mesh.index };
         out.push(layer);
       }
     });
@@ -1496,7 +1537,7 @@ function pageState() {
     meters: state.meters.map(x => ({ m: x.model.index, atoms: x.atoms })), models,
     // each open map's level and look, by its index (the grids are in the session file)
     maps: Object.fromEntries(state.maps.filter(m => !m.closed).map(m =>
-      [m.index, { level: m.level, shown: m.shown, style: m.style, color: m.color, alpha: m.alpha, both: m.both }])),
+      [m.index, { level: m.level, shown: m.shown, style: m.style, color: m.color, alpha: m.alpha, both: m.both, colorBy: m.colorBy }])),
   };
 }
 
