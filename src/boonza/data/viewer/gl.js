@@ -338,7 +338,13 @@ export class Renderer {
     const layers = scene.layers || [{ alpha: 1, ...scene }];
     while (this.layers.length < layers.length) this.layers.push(this.layer());
     this.drawn = layers.map(({ alpha, shine = 1, noclip = false, spheres, cylinders, mesh, lines }, k) => {
-      const L = this.layers[k];
+      const L = this.layers[k], same = L.source === layers[k];
+      L.source = layers[k];
+      const counts = { spheres: spheres.radius.length, cylinders: cylinders.radius.length,
+                       mesh: mesh.index.length, lines: lines.position.length / 3 };
+      // the very layer this place already holds (a scene made again around it: only
+      // the density maps moved) is on the card as it is
+      if (same) return { layer: L, alpha, shine, noclip, counts };
       this.upload(L.sphereBuf, [spheres.center, spheres.radius, spheres.color]);
       this.upload(L.cylinderBuf, [cylinders.a, cylinders.b, cylinders.radius, cylinders.color]);
       this.upload(L.meshBuf, [mesh.position, mesh.normal, mesh.color]);
@@ -347,9 +353,9 @@ export class Renderer {
       gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.index, gl.DYNAMIC_DRAW);
       gl.bindVertexArray(null);
       this.upload(L.lineBuf, [lines.position, lines.color]);
-      return { layer: L, alpha, shine, noclip, counts: { spheres: spheres.radius.length, cylinders: cylinders.radius.length,
-                                          mesh: mesh.index.length, lines: lines.position.length / 3 } };
+      return { layer: L, alpha, shine, noclip, counts };
     });
+    for (let k = layers.length; k < this.layers.length; k++) this.layers[k].source = null;
   }
 
   get glass() { return this.drawn.some(d => d.alpha < 1); }

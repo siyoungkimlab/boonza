@@ -14,7 +14,7 @@ import { Renderer } from "./gl.js";
 import { setupMouse } from "./mouse.js";
 import { surface } from "./surface.js";
 import { setupUI } from "./ui.js";
-import { corners, heat, isosurface, peaks, wireframe } from "./volume.js";
+import { blocks, corners, heat, highest, isosurface, peaksFrom, wireframe } from "./volume.js";
 
 const $ = id => document.getElementById(id);
 const canvas = $("view");
@@ -771,24 +771,45 @@ async function addMaps(list) {
   return added;
 }
 
+// the step a map is cut at while its level is being dragged: such that about two
+// million points are read, which is quick enough to follow the slider
+function coarseStep(counts) {
+  const n = counts[0] * counts[1] * counts[2];
+  let step = 1;
+  while (n / step ** 3 > 2.5e6 && step < 8) step *= 2;
+  return step;
+}
+
 function mapLayers() {
   const out = [];
   for (const m of state.maps) {
     if (!m.shown || m.closed || !m.values) continue;
     // a result's density is shown and hidden with the result (its box in the models' list)
     if (m.of !== null && !(state.models[m.of]?.shown && !state.models[m.of].closed)) continue;
-    const key = `${m.level}|${m.both}`;
+    // while the level's slider is held, a large map is cut on every second or fourth
+    // point: the surface follows the hand, and is made whole when it is let go
+    const step = m.dragging ? coarseStep(m.counts) : 1;
+    const key = `${m.level}|${m.both}|${step}`;
     if (m.drawn?.key !== key) {
-      const parts = [isosurface(m.values, m.counts, m.origin, m.delta, m.level)];
-      if (m.both) parts.push(isosurface(m.values, m.counts, m.origin, m.delta, m.level, true));
-      m.drawn = { key, parts, wires: [], peaks: [], triangles: parts.reduce((n, p) => n + p.index.length / 3, 0) };
+      const t0 = performance.now();
+      m.known = m.known || blocks(m.values, m.counts);
+      const parts = [isosurface(m.values, m.counts, m.origin, m.delta, m.level, false, { step, known: m.known })];
+      if (m.both) parts.push(isosurface(m.values, m.counts, m.origin, m.delta, m.level, true, { step, known: m.known }));
+      m.drawn = { key, step, parts, wires: [], peaks: [], triangles: parts.reduce((n, p) => n + p.index.length / 3, 0),
+                  ms: performance.now() - t0 };
     }
     // by density: from the level (cold) to the highest the map gets inside what is
     // drawn (hot), on a log scale where the map is a density -- its peaks are orders
     // of magnitude over its shoulders, and a straight scale would paint all but one cold
     let top = 0;
     if (m.colorBy === "density") {
-      m.drawn.parts.forEach((mesh, k) => { m.drawn.peaks[k] = m.drawn.peaks[k] || peaks(m.values, m.counts, mesh, 3, k === 1); });
+      // the highest value near each point of the grid: worked out once for the map, then looked up
+      m.high = m.high || [];
+      m.drawn.parts.forEach((mesh, k) => {
+        if (m.drawn.peaks[k]) return;
+        m.high[k] = m.high[k] || highest(m.values, m.counts, 3, k === 1);
+        m.drawn.peaks[k] = peaksFrom(m.high[k], m.counts, mesh);
+      });
       for (const p of m.drawn.peaks) for (const x of p) if (x > top) top = x;
       m.drawn.range = [Math.abs(m.level), top];
     }
@@ -816,6 +837,10 @@ function mapLayers() {
       // a colour a vertex, or for a mesh a colour for the vertex each line's end is
       const paint = which => {
         const n = which ? which.length : mesh.position.length / 3, c = new Float32Array(3 * n);
+        if (!hot && !own) {  // one colour: nothing to ask of each vertex
+          for (let v = 0; v < 3 * n; v += 3) { c[v] = rgb[0]; c[v + 1] = rgb[1]; c[v + 2] = rgb[2]; }
+          return c;
+        }
         for (let v = 0; v < n; v++) c.set(of(which ? which[v] : v), 3 * v);
         return c;
       };
@@ -945,13 +970,30 @@ function rebuild() {
   }
   // the membrane guides go in as their own see-through layers, after the opaque ones
   if (state.membrane) scene.layers.push(...membraneGuides(models, state.membrane));
+  state.sceneRest = scene.layers.slice();  // all but the maps: kept for redrawMaps
+  withMaps(scene);
+  renderer.setScene(scene);
+  makeLabels();
+  draw();
+}
+
+// the density maps' layers into a scene of everything else
+function withMaps(scene) {
   const maps = mapLayers();
   if (maps.length) {  // lines are solid: before whatever is see-through, as the renderer expects
     scene.layers.push(...maps);
     scene.layers = [...scene.layers.filter(l => l.alpha >= 1), ...scene.layers.filter(l => l.alpha < 1)];
   }
+}
+
+// The scene again when only a density map changed (its level, its look): the models
+// are neither built again nor sent to the card again, which is most of what a
+// rebuild costs and what a level being dragged cannot wait for.
+function redrawMaps() {
+  if (!state.sceneRest) { rebuild(); return; }
+  const scene = { layers: state.sceneRest.slice() };
+  withMaps(scene);
   renderer.setScene(scene);
-  makeLabels();
   draw();
 }
 
@@ -1628,7 +1670,7 @@ const app = {
   rebuild, redraw, draw, flyTo, flyToView, cameraView, stopFlight, centerView, resetView, viewAll, bounds, measure, xyz,
   pick, inRect, unproject, nearerAtom, beginMove, rotateSelected, translateSelected, turnDihedral, endMove,
   setFrame, play, nframes, frameOf, updatePlayer, refreshContacts, refreshHbonds, TOKEN,
-  range, STYLE, pageState, restorePage, PYTHON, withPictureScene, withPictureScenes, addMaps,
+  range, STYLE, pageState, restorePage, PYTHON, withPictureScene, withPictureScenes, addMaps, redrawMaps,
   REP_STYLES, MATERIALS, makeRep, colorRep, repIds, isRibbon, repStyle, repsChanged, aggregate, repAlpha,
   onSelection: () => {}, onModels: () => {}, onEmpty: () => {}, onReps: () => {}, onFrame: () => {}, onMaps: () => {},  // ui.js fills these in
 };
