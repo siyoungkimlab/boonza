@@ -4699,6 +4699,30 @@ export function setupUI(app) {
                  el("span", { className: "what" }, rep.label || rep.sel), x);
       row.onclick = () => { m.currentRep = rep.id; repsPanel(); };
       row.ondblclick = () => { rep.on = !rep.on; app.repsChanged(m); };
+      // a row dragged up or down the list takes that place in the order
+      row.draggable = true;
+      row.ondragstart = e => {
+        e.dataTransfer.setData("boonza/rep", String(rep.id));
+        e.dataTransfer.effectAllowed = "move";
+        row.classList.add("dragged");
+      };
+      row.ondragend = () => row.classList.remove("dragged");
+      const below = e => { const box = row.getBoundingClientRect(); return e.clientY > box.top + box.height / 2; };
+      const clear = () => row.classList.remove("drop-above", "drop-below");
+      row.ondragover = e => {
+        if (![...e.dataTransfer.types].includes("boonza/rep")) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
+        clear();
+        row.classList.add(below(e) ? "drop-below" : "drop-above");
+      };
+      row.ondragleave = clear;
+      row.ondrop = e => {
+        if (![...e.dataTransfer.types].includes("boonza/rep")) return;
+        e.preventDefault();
+        clear();
+        moveRep(m, e.dataTransfer.getData("boonza/rep"), rep, below(e));
+      };
       list.append(row);
     }
     if (!m.reps.length) list.append(el("p", { className: "mgroup" }, "nothing drawn: + New, or a preset"));
@@ -4934,6 +4958,16 @@ export function setupUI(app) {
   function setRepMaterial(m, rep, name) {
     rep.material = name;
     rep.opacity = null;  // the material's own
+    app.repsChanged(m);
+  }
+  // the representation with id `id` moved to just before (or after) `target` in the list
+  function moveRep(m, id, target, after) {
+    const moved = m.reps.find(r => String(r.id) === String(id));
+    if (!moved || moved === target) return;
+    const rest = m.reps.filter(r => r !== moved);
+    rest.splice(rest.indexOf(target) + (after ? 1 : 0), 0, moved);
+    if (rest.every((r, k) => r === m.reps[k])) return;
+    m.reps = rest;
     app.repsChanged(m);
   }
   function deleteRep(m, rep) {

@@ -4718,3 +4718,12 @@ def test_binding_sites_are_found_on_the_trajectory_that_is_open(served, tmp_path
     assert "th.onclick = () => sortBy(column[h]);" in ui
     assert '{ label: "Binding Site Numbers", run: () => { toggleSiteNumbers();' in ui
     assert "if (state.siteNumbers) for (const [k, s] of (m.sites?.sites || []).entries())" in main
+
+
+def test_a_representation_is_dragged_to_its_place_in_the_list():
+    """The rows of the Representations list are dragged up and down to order them: a
+    row dropped on the upper half of another goes before it, on the lower half after."""
+    ui = (Path(viewer.__file__).parents[1] / "data" / "viewer" / "ui.js").read_text("utf-8")
+    assert 'e.dataTransfer.setData("boonza/rep", String(rep.id));' in ui
+    assert 'moveRep(m, e.dataTransfer.getData("boonza/rep"), rep, below(e));' in ui
+    assert "rest.splice(rest.indexOf(target) + (after ? 1 : 0), 0, moved);" in ui

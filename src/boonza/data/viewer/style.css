@@ -113,6 +113,10 @@ label.mgroup input { margin: 0; }
 .rep { display: grid; grid-template-columns: 18px 86px 14px minmax(0, 1fr) 16px; gap: 6px; align-items: center;
   padding: 4px 6px; border-radius: 6px; margin: 1px 0; border: 1px solid transparent; cursor: pointer; }
 .rep:hover { background: var(--hover); }
+.rep[draggable="true"] { cursor: grab; }
+.rep.dragged { opacity: 0.45; }
+.rep.drop-above { box-shadow: 0 -2px 0 var(--accent); }
+.rep.drop-below { box-shadow: 0 2px 0 var(--accent); }
 .rep.current { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
 .rep.off .style, .rep.off .what { color: var(--muted); text-decoration: line-through; }
 .rep .eye { width: 16px; height: 16px; padding: 0; border-radius: 50%; border: 1.5px solid var(--muted); background: none; }
