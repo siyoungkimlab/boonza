@@ -4812,3 +4812,128 @@ def test_a_gaussian_cube_is_read_as_a_density(tmp_path):
     text[2], text[7:] = "-1 1.0 2.0 3.0", ["2 5 6", " ".join(f"{x:.5e}" for x in both.ravel())]
     (tmp_path / "mo.cub").write_text("\n".join(text) + "\n")
     assert np.allclose(load_map(tmp_path / "mo.cub").values, values)
+
+
+def _mtz(path, cell, operators, rows, labels):
+    """An MTZ file written by hand: ``rows`` of h, k, l and the columns ``labels``."""
+    data = np.asarray(rows, "<f4")
+    records = ["VERS MTZ:V1.1", f"NCOL {data.shape[1]} {len(data)} 0",
+               "CELL " + " ".join(f"{x:.4f}" for x in cell)]  # fmt: skip
+    records += [f"SYMM {op}" for op in operators]
+    records += [f"COLUMN {label} {kind} 0 0 1" for label, kind in labels]
+    head = np.zeros(20, "<i4")
+    head[1] = 21 + data.size  # where the header starts, in words from 1
+    raw = bytearray(head.tobytes())
+    raw[:4], raw[8:12] = b"MTZ ", b"\x44\x41\0\0"
+    text = "".join(r.ljust(80) for r in [*records, "END"])
+    Path(path).write_bytes(bytes(raw) + data.tobytes() + text.encode())
+
+
+def test_an_mtz_becomes_the_density_its_reflections_stand_for(tmp_path):
+    """An MTZ holds the reflections of one asymmetric unit; the map is their Fourier
+    sum over every reflection the symmetry makes of them.  A density built in real
+    space with that symmetry, reduced to its unique reflections and written out,
+    comes back as itself -- and as its two maps, cut around a structure."""
+    from boonza.viewer.maps import load_maps
+    from boonza.viewer.mtz import _operator, density, read_mtz
+
+    rot, shift = _operator("-X+1/2, Y-Z, 1/4+Z")
+    assert np.array_equal(rot, [[-1, 0, 0], [0, 1, -1], [0, 0, 1]])
+    assert np.allclose(shift, [0.5, 0, 0.25])
+
+    # P 21 21 21: a few blobs and their symmetry mates on a grid over the cell
+    cell = [12.0, 15.0, 18.0, 90, 90, 90]
+    names = ["X,Y,Z", "-X+1/2,-Y,Z+1/2", "X+1/2,-Y+1/2,-Z", "-X,Y+1/2,-Z+1/2"]
+    centres = np.random.default_rng(0).random((4, 3))
+
+    def built(n):
+        grid = np.stack(np.meshgrid(*[np.arange(m) / m for m in n], indexing="ij"), axis=-1)
+        rho = np.zeros(n)
+        for centre in centres:
+            for r, t in map(_operator, names):
+                d = (grid - (r @ centre + t) + 0.5) % 1 - 0.5
+                rho += np.exp(-((d * cell[:3]) ** 2).sum(-1) / (2 * 0.8**2))
+        return rho
+
+    rho = built((24, 30, 36))
+    # its structure factors, F(h) = sum rho(x) exp(+2 pi i h.x), to 2.5 A; only those
+    # of one asymmetric unit (h, k, l >= 0) are kept, as a file keeps them
+    f = np.fft.ifftn(rho) * rho.size
+    hkl = np.array([(h, k, j) for h in range(5) for k in range(7) for j in range(8)
+                    if (h, k, j) != (0, 0, 0)
+                    and (h / 12) ** 2 + (k / 15) ** 2 + (j / 18) ** 2 <= 1 / 2.5**2])  # fmt: skip
+    fs = f[tuple(hkl.T)]
+    rows = np.column_stack([hkl, np.abs(fs), np.degrees(np.angle(fs)), 0.1 * np.abs(fs),
+                            np.degrees(np.angle(fs))])  # fmt: skip
+    rows[3, 3:5] = np.nan  # a reflection not measured: left out, not read as zero
+    labels = [("H", "H"), ("K", "H"), ("L", "H"), ("FWT", "F"), ("PHWT", "P"),
+              ("DELFWT", "F"), ("PHDELWT", "P")]  # fmt: skip
+    _mtz(tmp_path / "refined.mtz", cell, names, rows, labels)
+
+    mtz = read_mtz(tmp_path / "refined.mtz")
+    assert len(mtz["operators"]) == 4 and np.allclose(mtz["cell"], cell)
+    got, vectors = density(mtz["cell"], mtz["operators"], mtz["data"][:, :3],
+                           mtz["data"][:, 3], mtz["data"][:, 4])  # fmt: skip
+    assert np.allclose(vectors, np.diag(cell[:3]))
+    # the same density, to the resolution kept
+    same = built(got.shape)
+    assert np.corrcoef(got.ravel(), same.ravel())[0, 1] > 0.97
+    # without the symmetry (the file's reflections alone) it is not that density
+    alone, _ = density(mtz["cell"], mtz["operators"][:1], mtz["data"][:, :3],
+                       mtz["data"][:, 3], mtz["data"][:, 4])  # fmt: skip
+    assert np.corrcoef(alone.ravel(), same.ravel())[0, 1] < 0.8
+
+    # two maps, in sigma, over the box asked for and 5 A past it -- beyond the cell's
+    # edge too, where the map repeats
+    atoms = np.array([[-3.0, 2, 2], [8.0, 9, 9], [2.0, 5, 5]])
+    maps = load_maps(tmp_path / "refined.mtz", atoms)
+    assert [m.name for m in maps] == ["refined.mtz 2mFo-DFc", "refined.mtz mFo-DFc"]
+    full, diff = maps
+    assert full.unit == "σ" and full.level() == 1.0 and full.look["style"] == "mesh"
+    assert diff.level() == 3.0 and diff.look["both"] and not full.look["both"]
+    assert (full.origin <= [-8, -3, -3]).all()
+    assert (full.origin + (np.array(full.values.shape) - 1) @ full.delta >= [13, 14, 14]).all()
+    at = np.rint((np.array([2.0, 5, 5]) - full.origin) @ np.linalg.inv(full.delta)).astype(int)
+    cellwise = np.rint(
+        np.array([2.0, 5, 5]) @ np.linalg.inv(vectors / np.array(got.shape)[:, None])
+    )
+    assert np.isclose(full.values[tuple(at)], got[tuple(cellwise.astype(int))], atol=1e-5)
+    assert full.info()["unit"] == "σ" and full.info()["look"]["colorBy"] == "one"
+    # and nothing farther than that from an atom: the neighbours in the crystal are left out
+    far = np.rint((np.array([8.0, 2, 2]) - full.origin) @ np.linalg.inv(full.delta)).astype(int)
+    assert full.values[tuple(far)] == 0 and (full.values != 0).mean() < 0.5
+
+    # measured amplitudes without phases make no map: said, with the columns found
+    _mtz(tmp_path / "data.mtz", cell, names, rows[:, :4], [*labels[:3], ("FP", "F")])
+    with pytest.raises(ValueError, match="no map coefficients among its columns"):
+        load_maps(tmp_path / "data.mtz")
+
+
+def test_an_mtz_map_is_the_one_gemmi_makes(tmp_path):
+    """Checked against gemmi where it is installed: the same map, point for point."""
+    gemmi = pytest.importorskip("gemmi")
+    from boonza.viewer.mtz import density, read_mtz
+
+    rng = np.random.default_rng(1)
+    cell = [20.0, 24.0, 31.0, 90, 105, 90]
+    hkl = np.array([(h, k, j) for h in range(-4, 5) for k in range(6) for j in range(7)
+                    if (h, k, j) != (0, 0, 0) and not (j == 0 and h < 0)
+                    and not (h == 0 and j == 0 and k % 2)])  # fmt: skip
+    amplitude, phase = rng.random(len(hkl)) * 50, rng.random(len(hkl)) * 360
+    centric = hkl[:, 1] == 0  # h0l in P 21: its phase is 0 or 180
+    phase[centric] = np.where(phase[centric] < 180, 0.0, 180.0)
+    labels = [("H", "H"), ("K", "H"), ("L", "H"), ("FWT", "F"), ("PHWT", "P")]
+    _mtz(tmp_path / "p21.mtz", cell, ["X,Y,Z", "-X,Y+1/2,-Z"],
+         np.column_stack([hkl, amplitude, phase]), labels)  # fmt: skip
+    mtz = read_mtz(tmp_path / "p21.mtz")
+    mine, _ = density(mtz["cell"], mtz["operators"], mtz["data"][:, :3],
+                      mtz["data"][:, 3], mtz["data"][:, 4])  # fmt: skip
+    theirs = gemmi.Mtz()
+    theirs.spacegroup, theirs.cell = gemmi.SpaceGroup("P 1 21 1"), gemmi.UnitCell(*cell)
+    theirs.add_dataset("x")
+    for label, kind in labels:
+        theirs.add_column(label, kind)
+    theirs.set_data(np.column_stack([hkl, amplitude, phase]).astype(np.float32))
+    ref = np.array(theirs.transform_f_phi_to_map("FWT", "PHWT", exact_size=mine.shape))
+    ref = (ref - ref.mean()) / ref.std()
+    assert np.abs(ref - mine).max() < 1e-3

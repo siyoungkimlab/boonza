@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 
 #: the files read as a map rather than a structure
-MAP_SUFFIXES = (".dx", ".mrc", ".map", ".ccp4", ".cube", ".cub")
+MAP_SUFFIXES = (".dx", ".mrc", ".map", ".ccp4", ".cube", ".cub", ".mtz")
 
 #: what an MRC/CCP4 file is called
 MRC_SUFFIXES = (".mrc", ".map", ".ccp4")
@@ -63,6 +63,8 @@ class Map:
     closed: bool = False
     start: float | None = None  # the level to draw it at first, where its maker knows one
     of: int | None = None  # the model it belongs to (a Binding Sites result): shown with it
+    unit: str = ""  # what its values are in, where that is known ("σ": an MTZ's maps)
+    look: dict | None = None  # how the page draws it first (style, colour), where that is known
 
     def level(self) -> float:
         """A level worth starting at: three standard deviations over the mean, which
@@ -81,6 +83,7 @@ class Map:
         v = self.values[np.isfinite(self.values)]
         lo, hi = (float(v.min()), float(v.max())) if v.size else (0.0, 0.0)
         return {"name": self.name, "path": self.path, "closed": self.closed, "of": self.of,
+                "unit": self.unit, "look": self.look,
                 "counts": list(self.values.shape), "origin": self.origin.tolist(),
                 "delta": self.delta.tolist(), "min": lo, "max": hi,
                 "mean": float(v.mean()) if v.size else 0.0,
@@ -262,4 +265,38 @@ def load_map(path) -> Map:
         return load_mrc(path)
     if kind in (".cube", ".cub"):
         return load_cube(path)
+    if kind == ".mtz":
+        return load_maps(path)[0]
     raise ValueError(f"{path.name}: not a map the view reads ({', '.join(MAP_SUFFIXES)})")
+
+
+def load_maps(path, around=None) -> list[Map]:
+    """The maps of a file: one, but for an MTZ, which makes its own from reflections
+    (the 2mFo-DFc and the difference map) and keeps them around the points ``around``
+    -- the atoms looked at -- since a crystal's map has no edge."""
+    if _suffix(path) == ".mtz":
+        from .mtz import load_mtz
+
+        return load_mtz(path, around)
+    return [load_map(path)]
+
+
+def extent(positions):
+    """Some positions as what an MTZ's maps are kept around: those that are numbers,
+    or None where there are none."""
+    xyz = np.asarray(positions, float).reshape(-1, 3)
+    xyz = xyz[np.isfinite(xyz).all(axis=1)]
+    return xyz if len(xyz) else None
+
+
+def extent_of_files(paths):
+    """:func:`extent` of the first of ``paths`` that is a structure, else None."""
+    import boonza
+
+    for p in paths:
+        if Path(p).is_file() and not is_map(p):
+            try:
+                return extent(boonza.load(str(p)).positions)
+            except Exception:  # not a structure boonza.load reads alone: no box
+                continue
+    return None

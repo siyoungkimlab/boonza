@@ -749,7 +749,9 @@ function newMap(info, index) {
            // "density" (the default): by how high the map gets inside the surface, cold to
            // hot -- where a ligand was most; "one": its colour; "sites": a colour for each
            // binding site of the result it belongs to
-           colorBy: "density",
+           colorBy: "density", unit: info.unit || "",
+           // a map that knows how it is looked at (an MTZ's: a mesh of one colour) says so
+           ...(info.look || {}),
            values: null, drawn: null };  // fmt: skip
 }
 
