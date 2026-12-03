@@ -211,7 +211,7 @@ SIRAH) and PME rather than a reaction field.
 ```bash
 boonza probes --workdir boonza_swim/sim_*/md -o probes.csv   # what each probe touches
 boonza sites --workdir boonza_swim/sim_*/md                  # where probes gather, if they settle
-boonza poses run/solvated.dms --traj run/trajectory.dcd --ligandsel "resname EK"
+boonza poses run/solvated.dms --traj run/trajectory.dcd --ligand "resname EK"
 ```
 
 `boonza probes` is the one written for this. For every residue and every

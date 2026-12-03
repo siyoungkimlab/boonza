@@ -27,8 +27,8 @@ ligand is treated exactly as the protein is.  The nonpolar term is Amber's
 MM/PBSA convention: surface tension times the solvent-accessible area buried,
 0.0072 kcal/mol/A^2 (``surften``), on a Shrake-Rupley surface.
 
-    boonza gbsa md/runs/*/ -o gbsa --ligandsel "chain L"    # one row per run
-    boonza gbsa pose.mae --ligandsel "resname LIG"          # one structure
+    boonza gbsa md/runs/*/ -o gbsa --ligand "chain L"    # one row per run
+    boonza gbsa pose.mae --ligand "resname LIG"          # one structure
 
 The frames are production as it was written, the ligand imaged next to the
 protein, so what is scored is the pose the dynamics relaxed into and not the

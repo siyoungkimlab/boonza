@@ -100,7 +100,7 @@ and a VMD session over them, largest mode first:
   loaded, switched off.
 
 The ligand is the one `boonza triage` was given (it keeps it in
-`triage.json`), or `--ligandsel` in boonza's own syntax. boonza picks the
+`triage.json`), or `--ligand` in boonza's own syntax. boonza picks the
 atoms and both sessions name them by index, so PyMOL and VMD show the same
 atoms whatever either one's selection language can parse.
 

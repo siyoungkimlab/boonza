@@ -13,8 +13,8 @@ boonza describe system.dms "resname LIG and name C1" [--terms all] [--pairs]
 boonza dssp protein.pdb [--simplified]        # one line of codes per chain
 boonza phipsi protein.pdb                     # phi/psi/omega table
 boonza kinase abl.pdb egfr.mae [--chain A] [--json]   # kinase state: DFGin/out/inter, cluster, C-helix
-boonza rmsd docked.pdb crystal.pdb [--ligandsel SEL] [--mobsel SEL] [--refsel SEL] [--align order|sequence|none]
-boonza rmsd system.pdb crystal.pdb --traj md.xtc [--ligandsel SEL]   # one ligand RMSD per frame
+boonza rmsd docked.pdb crystal.pdb [--ligand SEL] [--mobsel SEL] [--refsel SEL] [--align order|sequence|none]
+boonza rmsd system.pdb crystal.pdb --traj md.xtc [--ligand SEL]   # one ligand RMSD per frame
 boonza drmsd system.pdb --traj md.xtc [--reference crystal.pdb] [--cutoff 5]   # pocket-ligand dRMSD
 boonza build --smiles SMILES -o out.sdf [--conformers 10]   # a 3D molecule from SMILES
 boonza summarize complex.pdb [--focus SEL] [--json]   # a text summary for people and AI
@@ -39,10 +39,10 @@ boonza swim protein.pdb --model martini3   # coarse-grained, with dipeptide prob
 boonza swim protein.pdb --model sirah      # the same probes, mapped onto SIRAH beads
 boonza backmap run/sirah/cg.dms aa.mae -c run/trajectory.dcd -r protein.mae   # a coarse-grained frame back to atoms (SIRAH)
 boonza probes --workdir boonza_swim/sim_*/md [-o probes.csv]   # what each probe touches, per residue
-boonza triage md/runs/*/ -o triage --ligandsel "chain L"   # which pose each run took, and how many took it
+boonza triage md/runs/*/ -o triage --ligand "chain L"   # which pose each run took, and how many took it
 boonza modes triage -o review                 # group the runs into binding modes, one session over them
-boonza gbsa md/runs/*/ -o gbsa --ligandsel "chain L" [--model GBn2] [--salt 0.15] [--stride 5]   # MM/GBSA per run
-boonza gbsa pose.mae --ligandsel "resname LIG"   # one structure, as it is
+boonza gbsa md/runs/*/ -o gbsa --ligand "chain L" [--model GBn2] [--salt 0.15] [--stride 5]   # MM/GBSA per run
+boonza gbsa pose.mae --ligand "resname LIG"   # one structure, as it is
 boonza diff viparr.dms openmm.dms --canonical --no-positions   # compare two force fields
 ```
 

@@ -22,10 +22,10 @@ atoms in every pose, so the same systematic errors too — they are left out as
 a rule.
 
 ```bash
-boonza gbsa md/runs/*/ -o gbsa --ligandsel "chain L"     # one row per run, every frame
-boonza gbsa md/runs/*/ -o gbsa --ligandsel "chain L" --stride 5 --salt 0.15
-boonza gbsa pose.mae --ligandsel "resname LIG"           # one structure, as it is
-boonza gbsa complex.dms --traj md.dcd --ligandsel "resname LIG"
+boonza gbsa md/runs/*/ -o gbsa --ligand "chain L"     # one row per run, every frame
+boonza gbsa md/runs/*/ -o gbsa --ligand "chain L" --stride 5 --salt 0.15
+boonza gbsa pose.mae --ligand "resname LIG"           # one structure, as it is
+boonza gbsa complex.dms --traj md.dcd --ligand "resname LIG"
 ```
 
 **What the number is good for is ranking poses of one ligand against one
@@ -49,7 +49,7 @@ A structure file is scored as one frame.
 
 The solvent is dropped and everything else kept, as `boonza solute` does;
 `--keep` says what counts as solute instead, to keep a structural ion. The
-ligand is `--ligandsel` and the receptor is the rest, or `--receptorsel`. A
+ligand is `--ligand` and the receptor is the rest, or `--receptor`. A
 ligand bonded to the receptor is refused: a covalent complex cannot be split
 into the two, and its bonded terms would not cancel.
 

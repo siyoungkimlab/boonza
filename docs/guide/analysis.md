@@ -249,7 +249,7 @@ what order their atoms come in. Neither makes them a different complex, so
 `--structures` takes them as they are:
 
 ```
-boonza poses --structures models/*.mae --ligandsel "chain L" --min-population 0 -o poses/
+boonza poses --structures models/*.mae --ligand "chain L" --min-population 0 -o poses/
 ```
 
 The heavy atoms of every file are paired with the first file's by chain,
@@ -368,10 +368,10 @@ every molecule in the box, so a receptor of several chains is written with
 its chains in different periodic images, and superposing that on its alpha
 carbons fits a scattered protein onto a whole one. The molecules the align
 atoms are in are made whole and moved to the images that bring them jointly
-closest before the fit (`glue=`, `--gluesel` to name others); `--no-pbc`
+closest before the fit (`glue=`, `--glue` to name others); `--no-pbc`
 reads the frames as written, which is right only for a run without a box.
 What a pocket is measured against is everything but the ligand, water and
-ions (`pocket_protein=`, `--receptorsel`).
+ions (`pocket_protein=`, `--receptor`).
 
 From the command line, either one system with several trajectories, or a
 work directory per run:

@@ -167,7 +167,7 @@ d.drmsd, d.plain_drmsd, d.pocket, d.reference_distances
 ```
 
 ```bash
-boonza drmsd system.pdb --traj md.xtc --ligandsel "resname LIG" [--reference crystal.pdb]
+boonza drmsd system.pdb --traj md.xtc --ligand "resname LIG" [--reference crystal.pdb]
 ```
 
 With a separate reference, protein atoms are paired in selection order
@@ -196,7 +196,7 @@ with symmetry. The results match that enumeration and RDKit's `CalcRMS` and
 From the command line:
 
 ```bash
-boonza rmsd docked.pdb crystal.pdb --ligandsel "resname LIG" [--align sequence]
-boonza rmsd system.pdb crystal.pdb --traj md.xtc --ligandsel "resname LIG"   # per frame
+boonza rmsd docked.pdb crystal.pdb --ligand "resname LIG" [--align sequence]
+boonza rmsd system.pdb crystal.pdb --traj md.xtc --ligand "resname LIG"   # per frame
 ```
 

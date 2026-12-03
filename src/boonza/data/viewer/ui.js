@@ -1316,7 +1316,7 @@ export function setupUI(app) {
       };
       const wide = { style: "flex:1;min-width:250px" }, short = { type: "number", step: "any", style: "width:64px" };
       const ligand = field("ligand", { ...wide, title: "the ligand's atoms, every copy of it" });
-      const align = field("align", { ...wide, title: "the atoms each frame is superposed on" });
+      const align = field("align", { ...wide, title: "the atoms each frame is superposed on (boonza sites --fit)" });
       const glue = field("glue", { ...wide, title: "atoms whose molecules are made whole and kept together across the box in every frame: "
         + "a receptor of several chains is otherwise in several periodic images" });
       const receptor = field("receptor", { ...wide, title: "what a pocket is measured against: a site with no pocket in it is not reported" });
@@ -1366,7 +1366,7 @@ export function setupUI(app) {
         } catch (e) { app.message(e.message, true); }
       }, "blue");
       const what = text => el("span", { className: "what" }, text), also = text => el("span", { className: "what", style: "width:auto;margin-left:8px" }, text);
-      body.append(row(what("ligand"), ligand), row(what("align on"), align), row(what("glue"), glue), row(what("receptor"), receptor),
+      body.append(row(what("ligand"), ligand), row(what("fit"), align), row(what("glue"), glue), row(what("receptor"), receptor),
                   row(what("frames"), field("first", { ...short, min: 1, step: 1 }), el("span", {}, "to"), field("last", { ...short, min: 1, step: 1 }),
                       el("span", {}, "every"), field("stride", { ...short, min: 1, step: 1, style: "width:50px" })),
                   row(what("time step"), field("interval_ns", { ...short, min: 0, placeholder: "none", title: "ns between the trajectory's frames" }),
@@ -1446,9 +1446,9 @@ export function setupUI(app) {
       if (got.drift && got.drift[1] >= 2) notes.push(`The protein moved up to ${got.drift[1].toFixed(1)} Å from the first frame once superposed: `
         + "its pockets are measured against a shape it no longer has.");
       notes.push("One trajectory is one run: nothing here says whether another run would agree. boonza sites pools runs.");
-      if (got.refit) notes.push(`The frames are now drawn as they were measured (molecules whole, the receptor kept together, superposed on ${got.align}), so a site stays where it is drawn.`);
+      if (got.refit) notes.push(`The frames are now drawn as they were measured (molecules whole, the receptor kept together, fitted on ${got.align}), so a site stays where it is drawn.`);
       const ran = got.settings || {};
-      const how = `Found with: ligand ${got.ligand} · align ${got.align} · glue ${got.glue} · receptor ${got.receptor} · enrichment ${got.enrichment} · `
+      const how = `Found with: ligand ${got.ligand} · fit ${got.align} · glue ${got.glue} · receptor ${got.receptor} · enrichment ${got.enrichment} · `
         + `frames ${got.first + 1} to ${got.last} every ${got.stride} · ranked by ${ran.rank} · ${ran.radius} occupancy · `
         + `${ran.shell} edge · grid ${ran.spacing} Å` + (got.interval_ns ? ` · ${got.interval_ns} ns between the frames read` : "");
       body.append(el("h4", {}, result.name),

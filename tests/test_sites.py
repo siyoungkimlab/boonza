@@ -1192,12 +1192,31 @@ def test_a_receptor_of_several_chains_is_put_together_before_it_is_fitted(swimmi
     assert 'f"not ({args.ligandsel}) and not (water or ions) "' in cli
     args = boonza.cli._parser().parse_args(["sites", "x.dms", "--traj", "t.dcd"])
     assert (args.rank, args.gluesel, args.receptorsel) == ("occupied", None, None)
+    # the selections are named as boonza view names them (--ligand, --fit, --glue), with
+    # --receptor beside them; what the command took before is still taken
+    named = boonza.cli._parser().parse_args(
+        ["sites", "x.dms", "--traj", "t.dcd", "--ligand", "chain L", "--fit", "name CA",
+         "--glue", "protein", "--receptor", "protein"])  # fmt: skip
+    assert (named.ligandsel, named.alignsel, named.gluesel, named.receptorsel) == (
+        "chain L", "name CA", "protein", "protein")  # fmt: skip
+    before = boonza.cli._parser().parse_args(
+        ["sites", "x.dms", "--traj", "t.dcd", "--ligandsel", "chain L", "--alignsel", "name CA",
+         "--receptorsel", "protein"])  # fmt: skip
+    assert (before.ligandsel, before.alignsel, before.receptorsel) == (
+        "chain L",
+        "name CA",
+        "protein",
+    )
+    for command in ("poses", "drmsd", "triage", "gbsa"):
+        both = [boonza.cli._parser().parse_args([command, "x", flag, "chain L"]).ligandsel
+                for flag in ("--ligand", "--ligandsel")]  # fmt: skip
+        assert both == ["chain L", "chain L"], command
     boonza.save(two, tmp_path / "two.dms")
     with boonza.open_writer(tmp_path / "two.dcd", two.natoms) as w:
         for x in wrapped:
             w.write(x, box=np.diag([40.0, 40.0, 40.0]))
     command = ["sites", str(tmp_path / "two.dms"), "--traj", str(tmp_path / "two.dcd"),
-               "--receptorsel", "protein", "--gluesel", "protein",
+               "--receptor", "protein", "--glue", "protein",
                "-o", str(tmp_path / "o")]  # fmt: skip
     assert main(command) == 0
     doc = json.loads((tmp_path / "o" / "sites.json").read_text())
