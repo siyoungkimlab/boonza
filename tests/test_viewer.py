@@ -4389,6 +4389,53 @@ def test_a_peptide_like_ligand_has_a_ribbon(tmp_path):
     assert "for (const t of m.topo.strandAtoms[r] || []) reach[t] = 1;" in main
 
 
+def test_a_trajectory_is_smoothed():
+    """The player's "smooth" draws each atom at its average over that many frames on
+    either side (VMD's smoothing window), fewer at the ends.  It is the page's doing, so
+    the server's frames -- what is selected and analysed -- stay as they are; and an atom
+    a frame wrapped across the box is averaged where the middle frame has it."""
+    import shutil
+    import subprocess
+
+    here = Path(boonza.__file__).parent / "data/viewer"
+    main = (here / "main.js").read_text(encoding="utf-8")
+    ui = (here / "ui.js").read_text(encoding="utf-8")
+    assert 'id="smooth"' in (here / "index.html").read_text(encoding="utf-8")
+    drawn = main[main.index("async function drawnFrame(") :][:500]
+    assert "Math.max(0, i - w)" in drawn and "Math.min(nframes - 1, i + w)" in drawn
+    assert "if (last === first) return getFrame(model, i);" in drawn  # off: the frame itself
+    assert "const f = await drawnFrame(m, k);" in main  # every frame shown goes through it
+    assert "smooth: smoothing()," in main and '$("smooth").value = page.smooth || 0;' in main
+    assert '$("smooth").onchange = () => app.setFrame(state.frame);' in ui
+    assert 'case "smooth":' in ui
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node runs the averaging")
+    rng = np.random.default_rng(3)
+    box = np.array([[20.0, 0, 0], [4, 18, 0], [-3, 5, 16]])
+    xyz = rng.uniform(2, 12, (7, 3)) + rng.normal(0, 0.5, (5, 7, 3))  # jiggling in place
+    wrapped = xyz.copy()
+    wrapped[1, 2] += box[0] - box[2]  # one atom, in another image in two of the frames
+    wrapped[4, 2] -= box[1]
+    frames = [{"pos": f.ravel().tolist(), "box": box.tolist()} for f in wrapped]
+    script = f"""
+      import {{ smoothed }} from {json.dumps((here / "geometry.js").as_uri())};
+      const frames = {json.dumps(frames)}
+        .map(f => ({{ pos: new Float32Array(f.pos), box: f.box }}));
+      const open = frames.map(f => ({{ pos: f.pos, box: [[0, 0, 0], [0, 0, 0], [0, 0, 0]] }}));
+      const got = [smoothed(frames, 2), smoothed(frames.slice(0, 3), 0), smoothed(open, 2)];
+      console.log(JSON.stringify(got.map(f => [...f.pos])));
+    """
+    run = [node, "--input-type=module", "-e", script]
+    out = subprocess.run(run, capture_output=True, text=True, check=True, encoding="utf-8").stdout
+    whole, end, no_box = (np.array(x).reshape(7, 3) for x in json.loads(out))
+    np.testing.assert_allclose(whole, xyz.mean(axis=0), atol=1e-4)
+    np.testing.assert_allclose(end, xyz[:3].mean(axis=0), atol=1e-4)  # frame 1: fewer before it
+    # without a box nothing can be brought back: the plain average
+    np.testing.assert_allclose(no_box, wrapped.mean(axis=0), atol=1e-4)
+
+
 def test_a_movie_of_the_view(served):
     """Render | Movie saves the picture of each frame (and of the view turning) as an
     MP4, written by the page itself: the browser encodes H.264, movie.js puts it in the

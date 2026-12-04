@@ -264,7 +264,7 @@ body.dark .label.meter { color: #ffd34d; }
 #player button { background: var(--accent); color: var(--accent-text); border: none; border-radius: 50%; width: 24px; height: 24px; }
 #slider { flex: 1; accent-color: var(--accent); }
 #frame-label { font: 11px Menlo, monospace; min-width: 110px; }
-#stride { width: 46px; background: var(--field); border: 1px solid var(--line); border-radius: 5px; }
+#stride, #smooth { width: 46px; background: var(--field); border: 1px solid var(--line); border-radius: 5px; }
 
 /* --- status bar -------------------------------------------------------------------- */
 #footer { grid-area: footer; display: flex; justify-content: space-between; align-items: stretch;

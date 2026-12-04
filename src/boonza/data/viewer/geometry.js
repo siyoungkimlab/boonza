@@ -410,3 +410,40 @@ function cartoon(topo, pos, inRep, ss, color, m, SHAPE) {
     }
   }
 }
+
+// --- a trajectory, smoothed -------------------------------------------------------------
+//
+// The frame `frames[at]` with each atom at its average over all of `frames` (those around
+// it in the trajectory): the fast jiggling goes and the slow motion is left to watch.
+// Only a picture -- an average of positions is no structure (a methyl turning shrinks
+// onto its axis).  An atom a frame put in another periodic image is brought back beside
+// where the middle frame has it before it is averaged, so what crosses the box is not
+// drawn half way across it.
+export function smoothed(frames, at) {
+  const mid = frames[at], ref = mid.pos, sum = new Float64Array(ref.length);
+  for (const f of frames) {
+    if (f === mid) continue;
+    const p = f.pos, [a, b, c] = f.box;
+    const vol = a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
+    if (!vol) {
+      for (let k = 0; k < ref.length; k++) sum[k] += p[k] - ref[k];
+      continue;
+    }
+    // the box's inverse: a displacement d is s = d · inv in box lengths
+    const i00 = (b[1] * c[2] - b[2] * c[1]) / vol, i01 = (a[2] * c[1] - a[1] * c[2]) / vol, i02 = (a[1] * b[2] - a[2] * b[1]) / vol;
+    const i10 = (b[2] * c[0] - b[0] * c[2]) / vol, i11 = (a[0] * c[2] - a[2] * c[0]) / vol, i12 = (a[2] * b[0] - a[0] * b[2]) / vol;
+    const i20 = (b[0] * c[1] - b[1] * c[0]) / vol, i21 = (a[1] * c[0] - a[0] * c[1]) / vol, i22 = (a[0] * b[1] - a[1] * b[0]) / vol;
+    for (let k = 0; k < ref.length; k += 3) {
+      let x = p[k] - ref[k], y = p[k + 1] - ref[k + 1], z = p[k + 2] - ref[k + 2];
+      const u = Math.round(x * i00 + y * i10 + z * i20), v = Math.round(x * i01 + y * i11 + z * i21),
+            w = Math.round(x * i02 + y * i12 + z * i22);
+      if (u || v || w) {
+        x -= u * a[0] + v * b[0] + w * c[0]; y -= u * a[1] + v * b[1] + w * c[1]; z -= u * a[2] + v * b[2] + w * c[2];
+      }
+      sum[k] += x; sum[k + 1] += y; sum[k + 2] += z;
+    }
+  }
+  const pos = new Float32Array(ref.length);
+  for (let k = 0; k < ref.length; k++) pos[k] = ref[k] + sum[k] / frames.length;
+  return { pos, box: mid.box };
+}
