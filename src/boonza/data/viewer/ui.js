@@ -3280,7 +3280,7 @@ export function setupUI(app) {
           + `drawing: rep SEL [${STYLE_WORDS}] [COLOR] adds a representation · show SEL [STYLE] · hide SEL · `
           + "style STYLE [SEL] (those atoms in that style only) · color SCHEME [SEL] · label name|element|residue|charge|off [SEL] · "
           + "material opaque|glossy|matte|transparent|ghost · opacity 0.5 (the current representation's) · "
-          + "surface [hydrophobic|electrostatic|COLOR] [coarse|standard|fine] · center [SEL] · fit · focus · reset\n"
+          + "surface [hydrophobic|electrostatic|COLOR] [coarse|standard|fine] · center [SEL] · fit · focus · reset · smooth N (a trajectory, averaged over N frames on either side)\n"
           + "editing: select SEL · minimize · dynamics [PS] · ligandff gaff|openff-2.2.1|openff-2.3.0 [auto|am1bcc|nagl] · undo · redo · open PATH|PDB-ID · save PATH\n"
           + "models: model 2|1,3|NAME|all shows those alone · end a command with in 2 (or in 1,3, in NAME) to act on those models only");
         return;
@@ -3367,6 +3367,13 @@ export function setupUI(app) {
       case "save": await savePath(arg); return;
       case "focus": await focusLigand(); return;
       case "fit": app.viewAll(); return;
+      case "smooth": {  // smooth N: the trajectory's smoothing window; smooth 0 or off: none
+        const n = arg === "off" ? 0 : parseInt(arg);
+        if (!(n >= 0)) { app.message("smooth N: each atom drawn at its average over N frames on either side (0 or off: as it is)", true); return; }
+        $("smooth").value = Math.min(n, +$("smooth").max);
+        await app.setFrame(state.frame);
+        return;
+      }
       case "surface": {  // surface [hydrophobic|electrostatic|COLOR] [coarse|standard|fine]
         const grids = { coarse: 1.0, standard: 0.5, fine: 0.3 };
         for (const w of rest) if (w in grids) surfaceGrid(grids[w]);
@@ -3507,6 +3514,7 @@ export function setupUI(app) {
 
   $("slider").oninput = () => app.setFrame(parseInt($("slider").value));
   $("play").onclick = () => app.play();
+  $("smooth").onchange = () => app.setFrame(state.frame);
   window.addEventListener("resize", app.draw);
 
   // --- files to and from this computer -----------------------------------------------------------

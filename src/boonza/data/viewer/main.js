@@ -9,7 +9,7 @@
 
 import { Camera } from "./camera.js";
 import { colorAtoms, colorResidues, named, RIBBON_SCHEMES } from "./colors.js";
-import { buildScene, setDetail, setHighlight, STYLES } from "./geometry.js";
+import { buildScene, setDetail, setHighlight, smoothed, STYLES } from "./geometry.js";
 import { Renderer } from "./gl.js";
 import { setupMouse } from "./mouse.js";
 import { surface } from "./surface.js";
@@ -109,10 +109,24 @@ async function getFrame(model, i) {
     f = { pos: new Float32Array(await r.arrayBuffer()), box: JSON.parse(r.headers.get("X-Box")) };
   }
   const loaded = state.models.filter(m => m.topo).reduce((n, m) => n + m.topo.natoms, 0);
-  const keep = Math.max(2, Math.floor(CACHE_BYTES / (Math.max(loaded, 1) * 12)));
+  // never fewer than a smoothing window and the frame after it, or every step reads it all again
+  const keep = Math.max(2 * smoothing() + 2, Math.floor(CACHE_BYTES / (Math.max(loaded, 1) * 12)));
   if (model.frames.size >= keep) model.frames.delete(model.frames.keys().next().value);
   model.frames.set(i, f);
   return f;
+}
+
+// The frame as it is drawn: itself, or with a smoothing window (the player's "smooth",
+// as VMD's) each atom's average over that many frames on either side -- fewer at the
+// ends of the trajectory.  Only the drawing: the server reads the frames as they are,
+// so selections, contacts and every analysis are of the frame, not of the average.
+const SMOOTH_MOST = 50;
+function smoothing() { return Math.min(SMOOTH_MOST, Math.max(0, parseInt($("smooth").value) || 0)); }
+async function drawnFrame(model, i, nframes = model.topo.nframes) {
+  const w = smoothing(), first = Math.max(0, i - w), last = Math.min(nframes - 1, i + w);
+  if (last === first) return getFrame(model, i);
+  const frames = await Promise.all(range(last - first + 1).map(k => getFrame(model, first + k)));
+  return smoothed(frames, i - first);
 }
 
 // a long call (minimize, a profile): the Cancel button lights while it runs
@@ -362,7 +376,7 @@ async function load(model) {
       topo.atoms.residue.forEach((r, a) => topo.residueAtoms[r].push(a));
       topo.flags = hydrogenFlags(topo);
       topo.bondsOf = bondIndex(topo);
-      const f = await getFrame(model, Math.min(state.frame, topo.nframes - 1));
+      const f = await drawnFrame(model, Math.min(state.frame, topo.nframes - 1), topo.nframes);
       model.pos = f.pos; model.box = f.box; model.ss = topo.ss;
       model.topo = topo;
       const old = model.keep;  // the state before a reload, to carry over by atom name
@@ -1495,7 +1509,7 @@ async function setFrame(i) {
   try {
     await Promise.all(shownModels().map(async m => {
       const k = Math.min(i, m.topo.nframes - 1);
-      const f = await getFrame(m, k);
+      const f = await drawnFrame(m, k);
       if (state.ssEachFrame) m.ss = (await getJSON(`api/ss?m=${m.index}&i=${k}`)).ss;
       m.pos = f.pos; m.box = f.box;
     }));
@@ -1575,7 +1589,7 @@ function pageState() {
   return {
     camera: { rot: camera.rot, center: camera.center, distance: camera.distance, radius: camera.radius,
               ortho: camera.ortho, zclip: camera.zclip, pivot: camera.pivot },
-    theme: document.body.className, current: state.current, frame: state.frame,
+    theme: document.body.className, current: state.current, frame: state.frame, smooth: smoothing(),
     hydrogens: state.hydrogens, contacts: state.contacts, labelMode: state.labelMode, masks: state.masks,
     fog: renderer.fog, cell: !!state.cell, membrane: state.membrane, views: state.views,
     meters: state.meters.map(x => ({ m: x.model.index, atoms: x.atoms })), models,
@@ -1656,6 +1670,7 @@ async function restorePage(page) {
   if (c) Object.assign(camera, { rot: c.rot, center: c.center, distance: c.distance, radius: c.radius,
                                  ortho: c.ortho, zclip: c.zclip, pivot: c.pivot });
   if (page.current !== undefined && state.models[where(page.current)]) state.current = where(page.current);
+  $("smooth").value = page.smooth || 0;
   await show(live().filter(m => m.shown));
   if (page.frame) await setFrame(page.frame);
 }
