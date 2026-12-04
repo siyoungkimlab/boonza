@@ -4328,6 +4328,67 @@ def test_the_command_line_does_not_cover_the_atom_information():
         assert "var(--cli-h, 0px)" in line, rule
 
 
+def test_a_peptide_like_ligand_has_a_ribbon(tmp_path):
+    """A pseudopeptide or a peptide mimic that is one ligand residue, its atoms named
+    anyhow, is traced all the same: its backbone is found from the bonds (a nitrogen,
+    one to four atoms, a carbonyl; units joined carbonyl to nitrogen), sent to the page
+    beside the residues' trace, and drawn by a cartoon of its own."""
+    from rdkit import Chem
+    from rdkit.Chem import AllChem
+
+    from boonza.analyze import backbone_strands
+
+    def system(smiles):
+        mol = Chem.AddHs(Chem.MolFromSmiles(smiles))
+        AllChem.EmbedMolecule(mol, randomSeed=7)
+        Chem.MolToMolFile(mol, str(tmp_path / "ligand.sdf"))
+        return boonza.load(tmp_path / "ligand.sdf"), mol
+
+    def traced(smiles):
+        s, mol = system(smiles)
+        return [[t for t, _ in run] for run in backbone_strands(s)], s, mol
+
+    # Ala-Asp-Gln-Lys: the alpha carbons in order, the side chains' carbonyls leading nowhere
+    runs, s, mol = traced("C[C@H](N)C(=O)N[C@@H](CC(=O)O)C(=O)N[C@@H](CCC(N)=O)C(=O)"
+                          "N[C@@H](CCCCN)C(=O)O")  # fmt: skip
+    alpha = {m[1] for m in mol.GetSubstructMatches(Chem.MolFromSmarts("[NX3][CX4]C(=O)"))}
+    assert len(runs) == 1 and len(runs[0]) == 4 and set(runs[0]) == alpha
+    guides = [g for _, g in backbone_strands(s)[0]]
+    assert all(s.atoms["anum"][g] == 8 for g in guides)
+    # a beta-alanine and a proline in the chain, and a peptoid, are one run each
+    assert [
+        len(r) for r in traced("C[C@H](N)C(=O)NCCC(=O)N[C@@H](C)C(=O)N1CCC[C@H]1C(=O)O")[0]
+    ] == [4]
+    assert [len(r) for r in traced("CC(=O)N(C)CC(=O)N(CC)CC(=O)N(Cc1ccccc1)CC(=O)N")[0]] == [3]
+    # a ring of units closes on its first
+    ring = traced("C[C@H]1NC(=O)[C@H](C)NC(=O)[C@H](C)NC(=O)[C@H](C)NC(=O)[C@H](C)NC1=O")[0]
+    assert len(ring) == 1 and len(ring[0]) == 6 and ring[0][0] == ring[0][-1]
+    # two amino acids, or an amide on a drug, are no backbone
+    assert traced("C[C@H](N)C(=O)N[C@@H](C)C(=O)O")[0] == []
+    assert traced("CC(C)Cc1ccc(cc1)C(C)C(=O)NCC(=O)O")[0] == []
+
+    s, _ = system("CC(=O)N[C@@H](Cc1ccccc1)C(=O)NCCC(=O)N[C@@H](CC(C)C)C(=O)N(C)CC(=O)N")
+    topo = viewer.Session(s).topology()
+    assert all(t < 0 for t in topo["residues"]["trace"])  # one residue, nothing named
+    (run,) = topo["strands"]
+    assert len(run) == 4
+    ribbon = [r for r in topo["reps"] if r["style"] == "cartoon"]
+    assert [r["label"] for r in ribbon] == ["backbone"]
+    assert set(s.select(ribbon[0]["sel"]).ids) == {t for t, _ in run}
+    # a protein's residues are traced as they were, and nothing is found over them
+    protein = viewer.Session(settled_peptide("GGGGGG")).topology()
+    assert protein["strands"] == [] and any(t >= 0 for t in protein["residues"]["trace"])
+
+    here = Path(boonza.__file__).parent / "data/viewer"
+    geometry = (here / "geometry.js").read_text(encoding="utf-8")
+    main = (here / "main.js").read_text(encoding="utf-8")
+    assert "function ribbonRuns(topo, pos, inRep, ss)" in geometry
+    assert "for (const seg of ribbonRuns(topo, pos, inRep, ss))" in geometry
+    assert "R.trace[A.residue[a]] >= 0 || topo.strandAtoms[A.residue[a]]" in main
+    # the atoms beside the ribbon meet it: no half bond into the air
+    assert "for (const t of m.topo.strandAtoms[r] || []) reach[t] = 1;" in main
+
+
 def test_a_movie_of_the_view(served):
     """Render | Movie saves the picture of each frame (and of the view turning) as an
     MP4, written by the page itself: the browser encodes H.264, movie.js puts it in the

@@ -176,7 +176,7 @@ export function setupUI(app) {
         if (!mine.length) continue;
         if (mine.length === app.repIds(rep).length) { rep.color = spec; rep.tinted = false; app.colorRep(m, rep); continue; }
         if (app.isRibbon(rep)) {
-          const res = [...new Set(mine.map(a => m.topo.atoms.residue[a]))].filter(r => m.topo.residues.trace[r] >= 0);
+          const res = [...new Set(mine.map(a => m.topo.atoms.residue[a]))].filter(r => m.topo.residues.trace[r] >= 0 || m.topo.strandAtoms[r]);
           colorResidues(named(spec) ? spec : spec.startsWith("element/") ? spec.split("/")[1] : spec, res, m.topo, m.ss, rep.rgb);
           rep.custom = true;
         } else {

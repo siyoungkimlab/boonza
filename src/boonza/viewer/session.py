@@ -269,6 +269,20 @@ def default_reps(system, cg: bool, ligand: str | None = None, carbon: str = "gre
              f"and not ({lig})", "sticks", "element", "binding site"),
             (f"same residue as ({lig})", "sticks", f"element/{carbon}", "ligand"),
         ]  # fmt: skip
+        # a peptide-like ligand's backbone, found from its bonds where no residue is
+        # traced (a pseudopeptide that is one residue): a thin ribbon through it
+        if system.nbonds:
+            from ..analyze import backbone_strands
+
+            polymer = np.zeros(system.natoms, bool)
+            polymer[system.select("(protein and name CA) or (nucleic and name P)").ids] = True
+            traced = np.zeros(system.nresidues, bool)
+            res = np.asarray(system.atoms["residue"])
+            traced[res[polymer]] = True
+            runs = backbone_strands(system, ~traced[res])
+            if runs:
+                ids = sorted({t for run in runs for t, _ in run})
+                reps.append(("index " + " ".join(map(str, ids)), "cartoon", carbon, "backbone"))
         ions = crystal_ions(system, run=not water)
         if ions:
             reps.append((f"({ions}) and not ({lig})", "spheres", "element", "ions"))
@@ -653,6 +667,14 @@ class Session:
                 if which is trace:
                     kind[atom_res[ids]] = k
 
+        # a peptide-like backbone where no residue is traced -- a pseudopeptide or a
+        # mimic that is one ligand residue, atoms named anyhow: found from the bonds
+        strands = []
+        if not self.cg and self.radii is None and s.nbonds:
+            from ..analyze import backbone_strands
+
+            strands = backbone_strands(s, (trace < 0)[atom_res])
+
         if self.radii is not None:
             radius = self.radii
         else:
@@ -750,6 +772,8 @@ class Session:
                 "guide": guide.tolist(),
                 "kind": kind.tolist(),
             },
+            # backbones the residues do not trace, each [[trace atom, guide atom], ...]
+            "strands": [[[int(t), int(g)] for t, g in run] for run in strands],
             "chains": {
                 "name": [str(x) for x in C.column("name")],
                 "segid": [str(x) for x in C.column("segid")],
