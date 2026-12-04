@@ -177,6 +177,120 @@ def chain_residues(system, bridge: bool = False) -> np.ndarray:
     return np.flatnonzero(chain)
 
 
+def backbone_strands(system, atoms=None, least: int = 3) -> list[list[tuple[int, int]]]:
+    """The peptide-like backbones among ``atoms`` (ids or a mask; default all), read
+    from the bonds alone -- no residue or atom name is looked at, so a pseudopeptide or
+    a peptide mimic drawn as one ligand residue has one too.
+
+    A unit is a nitrogen, one to four atoms after it (carbons that are no carbonyl, or
+    nitrogens) and a carbonyl carbon: N-C-C(=O) of an amino acid, with room for a beta
+    or gamma one and for an aza unit.  Units are joined where one's carbonyl carbon is
+    bonded to the next one's nitrogen, and the longest runs taken, each atom in one run
+    only (an Asp or Gln side chain ends in a carbonyl too, and leads nowhere).
+
+    Returns the runs of at least ``least`` units, N to C, each a list of ``(trace,
+    guide)``: the middle atom of the unit's N...C path (an amino acid's CA) and its
+    carbonyl oxygen.  A ring of units (a cyclic peptide) ends on its first unit again.
+    """
+    anum = np.asarray(system._atoms.column("anum"), np.int64)
+    n = len(anum)
+    mask = np.ones(n, bool)
+    if atoms is not None:
+        atoms = np.asarray(atoms)
+        mask = atoms.astype(bool) if atoms.dtype == bool else np.isin(np.arange(n), atoms)
+    bi = np.asarray(system._bonds.column("i"), np.int64)
+    bj = np.asarray(system._bonds.column("j"), np.int64)
+    order = np.asarray(system._bonds.column("order"), np.int64)
+    keep = mask[bi] & mask[bj] & (anum[bi] > 1) & (anum[bj] > 1)
+    degree = np.bincount(np.concatenate([bi, bj]), minlength=n)  # hydrogens counted
+    if not keep.any() or not (mask & (anum == 7)).any():
+        return []
+    ordered = bool((order[keep] > 1).any())  # a file without bond orders: by the bonds' count
+    nbrs: dict[int, list[int]] = {}
+    double: set[tuple[int, int]] = set()
+    for i, j, o in zip(bi[keep].tolist(), bj[keep].tolist(), order[keep].tolist(), strict=True):
+        nbrs.setdefault(i, []).append(j)
+        nbrs.setdefault(j, []).append(i)
+        if o == 2:
+            double.update(((i, j), (j, i)))
+
+    def carbonyl(c: int) -> int:
+        """The oxygen (or sulfur) of carbonyl carbon ``c``, else -1."""
+        if anum[c] != 6 or degree[c] > 3:  # (a carbon with a hydroxyl and its hydrogens has four)
+            return -1
+        for o in nbrs[c]:
+            if anum[o] in (8, 16) and len(nbrs[o]) == 1 and (not ordered or (c, o) in double):
+                return o
+        return -1
+
+    oxygen = {c: o for c in nbrs if (o := carbonyl(c)) >= 0}
+    # the units of each nitrogen: (carbonyl carbon, the path from N to it)
+    units: dict[int, list[tuple[int, list[int]]]] = {}
+    for start in sorted(a for a in nbrs if anum[a] == 7):
+        paths, found = {start: [start]}, []
+        shell = [start]
+        for _ in range(4):
+            nxt = []
+            for a in shell:
+                for b in nbrs[a]:
+                    if b in paths:
+                        continue
+                    if b in oxygen:
+                        if a != start:  # an amide's own carbonyl is no unit of its nitrogen
+                            paths[b] = [*paths[a], b]
+                            found.append((b, paths[b]))
+                    elif anum[b] in (6, 7):
+                        paths[b] = [*paths[a], b]
+                        nxt.append(b)
+            shell = nxt
+        if found:
+            units[start] = found
+    if not units:
+        return []
+    after = {c: [x for x in nbrs[c] if anum[x] == 7 and x in units] for c in oxygen}
+
+    def longest(start: int, used: set[int]) -> list[tuple[int, list[int]]]:
+        """The longest run of units from nitrogen ``start`` through atoms not ``used``,
+        the shorter unit where two run as far."""
+        best: list = []
+        stack = [(start, [], frozenset())]
+        while stack:
+            at, run, seen = stack.pop()
+            grew = False
+            for c, path in units.get(at, ()):
+                if seen & set(path) or used & set(path):
+                    continue
+                grew = True
+                here = [*run, (c, path)]
+                ahead = [x for x in after[c] if x not in path]
+                if not ahead:
+                    ahead = [-1]
+                for x in ahead:
+                    if x == start and len(here) >= least:  # a ring of units: closed
+                        here = [*here, here[0]]
+                        x = -1
+                    stack.append((x, here, seen | set(path)))
+            if not grew:
+                key = (len(run), -sum(len(p) for _, p in run))
+                if run and key > (len(best), -sum(len(p) for _, p in best)):
+                    best = run
+        return best
+
+    # a run starts at a nitrogen no carbonyl leads to, or (a ring) anywhere
+    led = {x for c in after for x in after[c]}
+    out, used = [], set()
+    for starts in (sorted(set(units) - led), sorted(units)):
+        while True:
+            runs = [longest(a, used) for a in starts if a not in used]
+            run = max(runs, key=len, default=[])
+            if len(run) < least:
+                break
+            out.append([(path[len(path) // 2], oxygen[c]) for c, path in run])
+            used.update(a for _, path in run for a in path)
+    out.sort(key=lambda run: run[0][0])
+    return out
+
+
 def end_caps(system) -> dict[int, tuple[int, str]]:
     """The capping groups at chain ends: cap residue -> (the residue it caps,
     ``"N"`` or ``"C"``, the end of that residue it caps).

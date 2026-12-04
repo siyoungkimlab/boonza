@@ -148,6 +148,9 @@ function addModel({ topo, pos, ss, state, dashes }, s, c, l, m) {
   const R = topo.residues;
   const traced = new Uint8Array(n);
   for (let r = 0; r < R.trace.length; r++) if (R.trace[r] >= 0 && state.ribbon[r]) traced[R.trace[r]] = 1;
+  // and of a backbone found inside a residue that has no trace (topo.strands)
+  const strands = topo.strands || [];
+  for (const run of strands) for (const [t] of run) if (state.ribbon[A.residue[t]]) traced[t] = 1;
   // atoms: joints of sticks, balls, spheres; lone atoms of lines as small crosses
   for (let a = 0; a < n; a++) {
     if (!show[a]) {
@@ -182,6 +185,11 @@ function addModel({ topo, pos, ss, state, dashes }, s, c, l, m) {
     if (t < 0 || !traced[t]) continue;
     any = true;
     for (let d = 0; d < 3; d++) color[3 * t + d] = sel[t] ? HIGHLIGHT[d] : state.ribbonRGB[3 * r + d];
+  }
+  for (const run of strands) for (const [t] of run) {
+    if (!traced[t]) continue;
+    any = true;
+    for (let d = 0; d < 3; d++) color[3 * t + d] = sel[t] ? HIGHLIGHT[d] : state.ribbonRGB[3 * A.residue[t] + d];
   }
   if (any) {
     const shape = topo.cg ? CG_SHAPE : state.ribbonStyle === "tube" ? TUBE : SHAPE;
@@ -306,27 +314,43 @@ function segments(topo, pos, inRep) {
   return out;
 }
 
+// what a ribbon runs through, as points { t: the traced atom, g: the atom that orients
+// it (-1: none), code: H, E, C or N, the cross-section }: the residues' segments, and
+// the backbones found inside residues without a trace (topo.strands), drawn as coil
+function ribbonRuns(topo, pos, inRep, ss) {
+  const R = topo.residues;
+  const out = segments(topo, pos, inRep).map(seg => seg.map(r => (
+    { t: R.trace[r], g: R.guide[r], code: R.kind[r] === 2 ? "N" : (ss[r] === "H" || ss[r] === "E" ? ss[r] : "C") })));
+  for (const run of topo.strands || []) {
+    let seg = [];
+    for (const [t, g] of [...run, [-1, -1]]) {
+      if (t >= 0 && inRep[t]) { seg.push({ t, g, code: "C" }); continue; }
+      if (seg.length > 1) out.push(seg);
+      seg = [];
+    }
+  }
+  return out;
+}
+
 // any unit vector perpendicular to t
 function perpendicular(t) {
   return norm(cross(t, Math.abs(t[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]));
 }
 
 function cartoon(topo, pos, inRep, ss, color, m, SHAPE) {
-  const R = topo.residues;
   const P = a => [pos[3 * a], pos[3 * a + 1], pos[3 * a + 2]];
-  for (const seg of segments(topo, pos, inRep)) {
+  for (const seg of ribbonRuns(topo, pos, inRep, ss)) {
     const n = seg.length;
-    const code = seg.map(r => R.kind[r] === 2 ? "N" : (ss[r] === "H" || ss[r] === "E" ? ss[r] : "C"));
-    let pts = seg.map(r => P(R.trace[r]));
+    const code = seg.map(p => p.code);
+    let pts = seg.map(p => P(p.t));
     // strands: average out the CA zig-zag so sheets are flat
     pts = pts.map((p, k) => code[k] === "E" && k > 0 && k < n - 1 && code[k - 1] === "E" && code[k + 1] === "E"
       ? p.map((x, d) => (pts[k - 1][d] + 2 * x + pts[k + 1][d]) / 4) : p);
     // guides: trace -> guide atom (carbonyl O); a trace without one (beads) is
     // oriented by its curvature: the binormal runs along a helix's axis and lies in
     // a sheet's plane, as the O would
-    const raw = seg.map((r, k) => {
-      const g = R.guide[r];
-      if (g >= 0) return sub(P(g), P(R.trace[r]));
+    const raw = seg.map(({ t: at, g }, k) => {
+      if (g >= 0) return sub(P(g), P(at));
       if (k === 0 || k === n - 1) return null;
       const t = sub(pts[k + 1], pts[k - 1]);
       const c = sub(sub(pts[k], pts[k - 1]), sub(pts[k + 1], pts[k]));
@@ -341,7 +365,7 @@ function cartoon(topo, pos, inRep, ss, color, m, SHAPE) {
       if (k && dot(v, guides[k - 1]) < 0) v = v.map(x => -x);
       guides.push(norm(v));
     }
-    const cols = seg.map(r => [color[3 * R.trace[r]], color[3 * R.trace[r] + 1], color[3 * R.trace[r] + 2]]);
+    const cols = seg.map(({ t }) => [color[3 * t], color[3 * t + 1], color[3 * t + 2]]);
     const at = k => pts[Math.min(Math.max(k, 0), n - 1)];
 
     // samples along a Catmull-Rom spline through the trace

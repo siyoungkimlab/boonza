@@ -214,10 +214,13 @@ function makeRep(model, { ids = null, mask = null, sel = null, label = null, sty
 const repIds = rep => { const out = []; for (let a = 0; a < rep.mask.length; a++) if (rep.mask[a]) out.push(a); return out; };
 const isRibbon = rep => RIBBON.has(rep.style);
 
-// the residues a ribbon representation draws: those of its atoms with a trace
+// the residues a ribbon representation draws: those of its atoms with a trace, or with
+// a backbone found in them (topo.strands: a peptide-like ligand's, traced by its atoms)
 function repResidues(model, rep) {
-  const R = model.topo.residues, A = model.topo.atoms, on = new Uint8Array(R.name.length);
-  for (let a = 0; a < rep.mask.length; a++) if (rep.mask[a] && R.trace[A.residue[a]] >= 0) on[A.residue[a]] = 1;
+  const topo = model.topo, R = topo.residues, A = topo.atoms, on = new Uint8Array(R.name.length);
+  for (let a = 0; a < rep.mask.length; a++) {
+    if (rep.mask[a] && (R.trace[A.residue[a]] >= 0 || topo.strandAtoms[A.residue[a]])) on[A.residue[a]] = 1;
+  }
   const out = [];
   for (let r = 0; r < on.length; r++) if (on[r]) out.push(r);
   return out;
@@ -230,7 +233,7 @@ function ribbonColors(model, spec, residues, out) {
   if (RIBBON_SCHEMES.includes(spec) || named(spec)) { colorResidues(spec, residues, topo, model.ss, out); return; }
   const [scheme, carbon] = spec.split("/");
   if (scheme === "element") { colorResidues(carbon && named(carbon) ? carbon : "white", residues, topo, model.ss, out); return; }
-  const trace = residues.map(r => topo.residues.trace[r]);
+  const trace = residues.map(r => topo.residues.trace[r] >= 0 ? topo.residues.trace[r] : topo.strandAtoms[r][0]);
   const tmp = new Float32Array(topo.natoms * 3);
   colorAtoms(spec, trace, topo, model.ss, tmp);
   residues.forEach((r, k) => { for (let d = 0; d < 3; d++) out[3 * r + d] = tmp[3 * trace[k] + d]; });
@@ -376,6 +379,12 @@ async function load(model) {
       topo.atoms.residue.forEach((r, a) => topo.residueAtoms[r].push(a));
       topo.flags = hydrogenFlags(topo);
       topo.bondsOf = bondIndex(topo);
+      // per residue, the atoms a backbone found inside it is traced through (else nothing)
+      topo.strandAtoms = {};
+      for (const run of topo.strands || []) for (const [t] of run) {
+        const mine = topo.strandAtoms[topo.atoms.residue[t]] ||= [];
+        if (!mine.includes(t)) mine.push(t);
+      }
       const f = await drawnFrame(model, Math.min(state.frame, topo.nframes - 1), topo.nframes);
       model.pos = f.pos; model.box = f.box; model.ss = topo.ss;
       model.topo = topo;
@@ -916,7 +925,13 @@ function modelItems(m) {
     // a ribbon draws one atom of a residue, the one it is traced through: half a bond to
     // any other (a backbone's CA to the CB left out, a C to the next N) ends in mid-air,
     // a cylinder out of nowhere.  A side chain over the ribbon still meets it, at its CA
-    if (isRibbon(rep)) { for (const r of repResidues(m, rep)) if (R.trace[r] >= 0) reach[R.trace[r]] = 1; continue; }
+    if (isRibbon(rep)) {
+      for (const r of repResidues(m, rep)) {
+        if (R.trace[r] >= 0) reach[R.trace[r]] = 1;
+        for (const t of m.topo.strandAtoms[r] || []) reach[t] = 1;
+      }
+      continue;
+    }
     for (let a = 0; a < n; a++) if (rep.mask[a] && visibleAtom(m, a)) reach[a] = 1;
   }
   for (const rep of m.reps) {
@@ -930,9 +945,12 @@ function modelItems(m) {
     }
     if (isRibbon(rep)) {
       const ribbon = new Uint8Array(nres), sel = new Uint8Array(n);
-      for (const r of repResidues(m, rep)) { ribbon[r] = 1; const t = R.trace[r]; traced[t] = 1; sel[t] = selected[t]; }
+      for (const r of repResidues(m, rep)) {
+        ribbon[r] = 1;
+        for (const t of R.trace[r] >= 0 ? [R.trace[r]] : m.topo.strandAtoms[r]) { traced[t] = 1; sel[t] = selected[t]; }
+      }
       // (a ribbon is one piece, clipped unless every residue of it is left out)
-      const whole = free && ribbon.every((x, r) => !x || nc[R.trace[r]]);
+      const whole = free && ribbon.every((x, r) => !x || (R.trace[r] >= 0 ? nc[R.trace[r]] : m.topo.strandAtoms[r].every(t => nc[t])));
       items.push({ ...base, ...look(rep), noclip: whole, state: { show: none, style: none, rgb: null, sel, ribbon, ribbonRGB: rep.rgb, ribbonStyle: rep.style } });
       continue;
     }
@@ -1206,6 +1224,7 @@ function drawnXYZ(only = null) {
   for (const m of shownModels()) {
     const n = m.topo.natoms, every = Math.max(1, Math.floor(n / 5000));
     const ribbonAtoms = new Set(m.topo.residues.trace.filter((t, r) => t >= 0 && m.state.ribbon[r]));
+    for (const [r, ts] of Object.entries(m.topo.strandAtoms)) if (m.state.ribbon[r]) for (const t of ts) ribbonAtoms.add(t);
     for (let a = 0; a < n; a += only ? 1 : every) {
       if (only ? !only.has(`${m.index}:${a}`) : !(m.drawn?.[a] || ribbonAtoms.has(a))) continue;
       out.push(...xyz(m, a));
