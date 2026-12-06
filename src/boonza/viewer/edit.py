@@ -2026,10 +2026,17 @@ def fuse(s, shared, smiles: str) -> np.ndarray:
         _best_turn(s, o, shared[0], new.tolist())
     # the orders, for the rings together (two Kekule rings fused need not agree)
     frag_ids = s.fragment_atoms(int(s.fragids[shared[0]]))
+    done = False
     if len(frag_ids) <= 300:
-        from ..chem import assign_bond_orders
+        from ..chem import BondOrderSearchError, assign_bond_orders
 
-        assign_bond_orders(s, shared)
+        try:  # a second or so at most: a peptide's arrangements are never all tried
+            assign_bond_orders(s, shared, max_iterations=20_000)
+            done = True
+        except BondOrderSearchError:
+            pass
+    if not done:
+        _kekulize_rings(s, shared)
     s.atoms["view_new"] = np.zeros(s.natoms, np.int64)
     mark = np.asarray(s.atoms["view_new"]).copy()
     mark[new] = np.arange(1, len(new) + 1)
@@ -2039,6 +2046,74 @@ def fuse(s, shared, smiles: str) -> np.ndarray:
     new = np.array([int(np.flatnonzero(mark == k)[0]) for k in range(1, len(new) + 1)], np.int64)
     s.atoms.del_prop("view_new")
     return new
+
+
+def _kekulize_rings(s, shared) -> None:
+    """The double bonds of the rings at ``shared`` arranged again, where the ring just
+    fused on left an atom with more bonds than it has (its Kekule structure and the
+    one of the ring it met disagree).  For a molecule too large to find every bond
+    order of again: only the unsaturated rings joined to the new one are touched."""
+    from rdkit import Chem
+
+    from ..chem import to_rdkit
+
+    ids = np.asarray(s.fragment_atoms(int(s.fragids[shared[0]])))
+    local = {int(a): k for k, a in enumerate(ids.tolist())}
+    mol = to_rdkit(s, ids, sanitize=False, implicit_hydrogens=False, stereo=False,
+                   residue_info=False)  # fmt: skip
+
+    def fits(atom):
+        try:
+            atom.UpdatePropertyCache(strict=True)
+        except Exception:
+            return False
+        return True
+
+    from rdkit import rdBase
+
+    with rdBase.BlockLogs():  # an atom that does not fit is what is asked, not news
+        if all(fits(mol.GetAtomWithIdx(local[a])) for a in shared):
+            return
+
+    # a ring can be arranged again when each of its atoms has a double bond or a lone pair
+    def free(a):
+        return a.GetAtomicNum() in (7, 8, 16) or any(
+            b.GetBondTypeAsDouble() > 1 for b in a.GetBonds()
+        )
+
+    rings = [set(r) for r in Chem.GetSymmSSSR(mol)
+             if all(free(mol.GetAtomWithIdx(k)) for k in r)]  # fmt: skip
+    system = set()
+    for r in rings:  # the rings at the shared atoms, then those joined to them by an edge
+        if any(local[a] in r for a in shared):
+            system |= r
+    grown = True
+    while grown:
+        grown = False
+        for r in rings:
+            if not r <= system and len(r & system) >= 2:
+                system |= r
+                grown = True
+    rings = [r for r in rings if r <= system]
+    for b in mol.GetBonds():
+        i, j = b.GetBeginAtomIdx(), b.GetEndAtomIdx()
+        if any(i in r and j in r for r in rings):
+            b.SetBondType(Chem.BondType.AROMATIC)
+            b.SetIsAromatic(True)
+            b.GetBeginAtom().SetIsAromatic(True)
+            b.GetEndAtom().SetIsAromatic(True)
+    try:
+        mol.UpdatePropertyCache(strict=False)
+        Chem.Kekulize(mol, clearAromaticFlags=True)
+    except Exception:
+        raise ValueError(
+            "no arrangement of double bonds fits the ring fused on there: "
+            "build it on another bond, or set the bond orders by hand first"
+        ) from None
+    for b in mol.GetBonds():
+        bond = s.find_bond(int(ids[b.GetBeginAtomIdx()]), int(ids[b.GetEndAtomIdx()]))
+        if bond is not None:
+            bond.order = int(round(b.GetBondTypeAsDouble()))
 
 
 def _shift(a: int, gone) -> int:

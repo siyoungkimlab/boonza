@@ -280,13 +280,23 @@ def _fewest_charges(mol):
     return best
 
 
-def assign_bond_orders(system, atoms=None, charge: int | None = None) -> None:
+class BondOrderSearchError(ValueError):
+    """The search for bond orders was given up: too many arrangements to try."""
+
+
+def assign_bond_orders(system, atoms=None, charge: int | None = None,
+                       max_iterations: int = 100_000) -> None:  # fmt: skip
     """Perceive bond orders and formal charges from connectivity and geometry, in place.
 
     Uses RDKit's DetermineBondOrders (xyz2mol) on each molecule touching
     ``atoms``; hydrogens must be present.  The total charge of each molecule
     is its current formal charge sum unless ``charge`` is given (only for a
     single molecule).  Best suited to ligands and other small molecules.
+
+    The search tries arrangements of double bonds one after another, and on a
+    large molecule with many unsaturated atoms (a peptide) there are more than
+    can ever be tried: after ``max_iterations`` of them it is given up with a
+    :class:`BondOrderSearchError`, the system as it was (0: never given up).
     """
     _chem()
     from rdkit.Chem import rdDetermineBonds
@@ -300,7 +310,16 @@ def assign_bond_orders(system, atoms=None, charge: int | None = None) -> None:
         mol = to_rdkit(system, fatoms, sanitize=False, implicit_hydrogens=False, stereo=False,
                        residue_info=False)  # fmt: skip
         total = int(system.atoms["formal_charge"][fatoms].sum()) if charge is None else charge
-        rdDetermineBonds.DetermineBondOrders(mol, charge=total, embedChiral=False)
+        try:
+            rdDetermineBonds.DetermineBondOrders(mol, charge=total, embedChiral=False,
+                                                 maxIterations=max_iterations)  # fmt: skip
+        except RuntimeError as e:
+            if "Max Iterations" not in str(e):
+                raise
+            raise BondOrderSearchError(
+                f"bond orders not found for a molecule of {len(fatoms)} atoms: too many "
+                "arrangements of double bonds to try (it is too large for this search)"
+            ) from None
         mol = _fewest_charges(mol)
         from rdkit import Chem
 
