@@ -65,6 +65,7 @@ The page (``data/viewer``, plain WebGL2, no libraries) only draws.  It asks:
     POST /api/dihedral_scan   {"m": M, "atoms": [...], "step": 10, "side": ...} ->
                               energy profiles
     POST /api/minimize        {"m": M, "mode": both|all|ligand|pocket|protein, "pocket": A,
+                              "rest": frozen|springs (what the mode does not free),
                               "path": bool, "rem":
                               bool (soft nonbonded interactions first)} -> the
                               energies, and with path how it went step by step; or
@@ -449,6 +450,7 @@ class _Handler(BaseHTTPRequestHandler):
                     tethered=body.get("tethered"),
                     solvent=body.get("solvent", "rf"),
                     pocket=float(body.get("pocket", 5.0)),
+                    rest=body.get("rest", "frozen"),
                 )
             )
         elif url.path == "/api/dynamics":
@@ -463,6 +465,7 @@ class _Handler(BaseHTTPRequestHandler):
                     tethered=body.get("tethered"),
                     solvent=body.get("solvent", "rf"),
                     pocket=float(body.get("pocket", 5.0)),
+                    rest=body.get("rest", "frozen"),
                     picoseconds=float(body.get("picoseconds", 10.0)),
                     temperature=float(body.get("temperature", 300.0)),
                     minimize_first=bool(body.get("minimize_first", True)),

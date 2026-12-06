@@ -866,9 +866,17 @@ def test_set_as_ligand_takes_the_selection_not_the_whole_molecule():
     pick = ui[ui.index("function ligandPick(c) {") :]
     pick = pick[: pick.index("\n  }\n")]
     # with a selection in this model, nothing is re-selected; without one, the molecule
-    assert "app.selection().find(" in pick
+    assert "ligandItem(c.m)" in pick
     assert "pick: () => app.select(c.m, c.molecule)" in pick  # only on the no-selection path
     assert pick.count("app.select(") == 1
+    # the selection's item is one function, which selects nothing; the sequence, the
+    # selection's row and a model's row offer the same item as the view does
+    shared = ui[ui.index("function ligandItem(m) {") :]
+    shared = shared[: shared.index("\n  }\n")]
+    assert "app.selection().find(" in shared and "app.select(" not in shared
+    assert "run: chooseLigand" in shared
+    assert ui.count("...ligandItems(m),") == 2  # the sequence's menu, a model's row
+    assert "ligandItems(sel[0][0])" in ui  # the selection's row
     # the server side takes whatever atoms it is given, a protein residue included
     g = DATA / "gmx_amber"
     s = boonza.load(g / "topol.top", coordinates=g / "conf.gro")
@@ -2899,9 +2907,10 @@ def _with_a_ligand_residue():
 
 @pytest.mark.parametrize("mode", ["both", "all", "ligand", "pocket", "protein"])
 def test_each_minimize_mode_moves_what_it_says(mode):
-    """Measured: what a mode frees moves further than what it holds.  Held atoms are on
-    springs, not frozen, so they give a little on a structure this strained; 1.5 times
-    is far under what is seen (at least 2.1 times, and 7 for the ligand alone)."""
+    """Measured: what a mode frees moves further than what it holds.  On springs the
+    held atoms give a little on a structure this strained; 1.5 times is far under what
+    is seen (at least 2.1 times, and 7 for the ligand alone).  (Frozen, the default,
+    they do not move at all: the test after this one.)"""
     session = _with_a_ligand_residue()
     start = session.system.positions.copy()
     heavy = np.asarray(session.system.atoms["anum"]) > 1
@@ -2909,7 +2918,7 @@ def test_each_minimize_mode_moves_what_it_says(mode):
     group = {"ligand": session.select("resid 6"),
              "site": session.select(site_sel)}  # fmt: skip
     outer = np.setdiff1d(np.flatnonzero(heavy), np.union1d(group["ligand"], group["site"]))
-    out = session.minimize(mode=mode)
+    out = session.minimize(mode=mode, rest="springs")
     moved = np.linalg.norm(session.system.positions - start, axis=1)
 
     def rms(ids):
@@ -2930,12 +2939,43 @@ def test_each_minimize_mode_moves_what_it_says(mode):
         assert min(site, rest) > 1.5 * lig
 
 
+@pytest.mark.parametrize("what", ["minimize", "dynamics"])
+@pytest.mark.parametrize("mode", ["both", "ligand", "pocket"])
+def test_what_a_mode_does_not_free_is_frozen(what, mode):
+    """The rest of the protein is where it was to the last digit, hydrogens included:
+    on springs it was not (heavy atoms up to 1 A off after minimizing 2HYY around its
+    ligand, 2.4 A after 10 ps), which is not what "pocket + ligand" says."""
+    session = _with_a_ligand_residue()
+    start = session.system.positions.copy()
+    free = {"both": "same residue as (within 5 of resid 6)", "ligand": "resid 6",
+            "pocket": "(same residue as (within 5 of resid 6)) and not resid 6"}[mode]  # fmt: skip
+    free = session.select(free)
+    rest = np.setdiff1d(np.arange(session.system.natoms), free)
+    kw = {"picoseconds": 0.2, "seed": 3} if what == "dynamics" else {}
+    out = getattr(session, what)(mode=mode, **kw)
+    moved = np.linalg.norm(session.system.positions - start, axis=1)
+    assert len(rest) and (np.asarray(session.system.atoms["anum"])[rest] == 1).any()
+    assert moved[rest].max() == 0.0
+    assert moved[free].max() > 0.01
+    assert out["fixed_atoms"] == len(rest) and out["held_atoms"] == 0
+    assert out["mobile_atoms"] == len(free)
+    with pytest.raises(ValueError, match="frozen or springs"):
+        getattr(session, what)(mode=mode, rest="loose")
+
+
 def test_the_pocket_distance_decides_what_minimize_frees():
     session = _with_a_ligand_residue()
     heavy = np.flatnonzero(np.asarray(session.system.atoms["anum"]) > 1)
-    held = {d: len(session._what_moves("both", None, None, None, d)[1]) for d in (2.0, 5.0, 12.0)}
+    held = {d: len(session._what_moves("both", None, None, None, d, "springs")[1])
+            for d in (2.0, 5.0, 12.0)}  # fmt: skip
     assert held[2.0] > held[5.0] > held[12.0] and held[2.0] < len(heavy)
-    assert not len(session._what_moves("all", None, None, None)[1])
+    assert not len(session._what_moves("all", None, None, None, rest="springs")[1])
+    # frozen, the default: every atom of the rest, hydrogens too, and none on springs
+    frozen = {d: session._what_moves("both", None, None, None, d) for d in (2.0, 5.0, 12.0)}
+    assert all(not len(f[1]) for f in frozen.values())
+    assert len(frozen[2.0][3]) > len(frozen[5.0][3]) > len(frozen[12.0][3])
+    assert len(frozen[5.0][3]) > held[5.0]
+    assert not len(session._what_moves("all", None, None, None)[3])
     with pytest.raises(ValueError, match="both, all, ligand, pocket or protein"):
         session._what_moves("everything", None, None, None)
 
@@ -5183,3 +5223,18 @@ def test_a_map_s_level_is_quick_to_move():
     assert "const L = this.layers[k], same = L.source === layers[k];" in (here / "gl.js").read_text(
         "utf-8"
     )
+
+
+def test_the_sequence_shows_a_ligand_and_copies_only_the_chain():
+    """A ligand is a * at the end of its chain's line (checked in a browser on 2HYY:
+    STI 600 after Q498 on line A), there to be clicked and right-clicked as a residue
+    is; the letters copied are the chain's alone."""
+    ui = (Path(boonza.__file__).parent / "data/viewer/ui.js").read_text(encoding="utf-8")
+    assert 'el("span", { className: "aa lig" }, "*")' in ui
+    assert "m.topo.atoms.class[m.topo.residueAtoms[r][0]] === 1" in ui  # not solvent, not the chain
+    assert "polymers.find(k => named(k) === named(R.chain[r]))" in ui  # on its chain's line
+    assert "rs.filter(r => !seqLigand(m, r) && (!on || on.has(r)))" in ui  # not in the text
+    assert "off: () => !m.topo.editable || !chainOnly" in ui  # a ligand is not mutated
+    # and what is not freed is frozen unless the panel says springs
+    assert 'localStorage.getItem("boonza.minRest") === "springs" ? "springs" : "frozen"' in ui
+    assert ui.count("rest: restNow(),") == 2  # Minimize and Dynamics

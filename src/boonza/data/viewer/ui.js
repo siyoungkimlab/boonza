@@ -1166,8 +1166,32 @@ export function setupUI(app) {
                      ["protein", "Protein", "the protein free, the ligand held"]];
   // what a mode's message says of what was held (nothing, when everything is free)
   const heldHow = (out, restraint) => (out.mobile === "all" ? "everything free"
-    : `${MIN_MODES.find(([k]) => k === out.mobile)?.[2] ?? out.mobile}, the rest's heavy atoms held `
-      + `(${restraint} kcal/mol/Å², moved at most ${out.held_max} Å)`);
+    : `${MIN_MODES.find(([k]) => k === out.mobile)?.[2] ?? out.mobile}, `
+      + (out.held_atoms ? `the rest's heavy atoms held (${restraint} kcal/mol/Å², moved at most ${out.held_max} Å)`
+        : `the rest frozen (${out.fixed_atoms} atoms, none moved)`));
+  // what becomes of the atoms a mode does not free: frozen where they are (hydrogens
+  // too), or their heavy atoms on springs.  One choice, for Minimize and Dynamics both.
+  const REST = [["frozen", "Frozen", "the rest does not move at all, hydrogens included"],
+                ["springs", "Springs", "the rest's heavy atoms are held by springs of the strength below and its "
+                  + "hydrogens are free: a crystal structure's strain can relax, and the rest moves a little "
+                  + "(up to about 1 Å minimizing, more in dynamics)"]];
+  const restNow = () => (localStorage.getItem("boonza.minRest") === "springs" ? "springs" : "frozen");
+  // the row that chooses it; ``spring``: the restraint's row, shown while it is used
+  function restRow(spring) {
+    const show = () => { spring.style.display = restNow() === "springs" ? "" : "none"; };
+    const choices = REST.map(([key, label, title]) => {
+      const b = button(label, () => {
+        localStorage.setItem("boonza.minRest", key);
+        choices.forEach(x => x.classList.toggle("armed", x === b));
+        show();
+      });
+      b.title = title;
+      b.classList.toggle("armed", key === restNow());
+      return b;
+    });
+    show();
+    return row(el("span", { className: "what" }, "The rest"), ...choices);
+  }
   // what preparing a model for the force field did, before a minimize or dynamics
   function preparedNote(p, model) {
     const notes = [];
@@ -1189,7 +1213,7 @@ export function setupUI(app) {
       body.restraint = restraint ?? +(localStorage.getItem("boonza.restraint") || 10);
       body.fixed = app.range(c.length).filter(a => c[a] === 2);
       body.tethered = app.range(c.length).filter(a => c[a] === 1);
-    } else Object.assign(body, { mode, pocket: state.pocket, restraint: restraint ?? +(localStorage.getItem("boonza.restraint") || 10) });
+    } else Object.assign(body, { mode, pocket: state.pocket, rest: restNow(), restraint: restraint ?? +(localStorage.getItem("boonza.restraint") || 10) });
     try {
       const out = await app.busy("minimizing (the first time sets up the force field)", () => app.post("api/minimize", body));
       // a model without hydrogens got them first (the receptor, or this one): its atoms changed
@@ -1224,7 +1248,7 @@ export function setupUI(app) {
       body.restraint = restraint ?? +(localStorage.getItem("boonza.restraint") || 10);
       body.fixed = app.range(c.length).filter(a => c[a] === 2);
       body.tethered = app.range(c.length).filter(a => c[a] === 1);
-    } else Object.assign(body, { mode, pocket: state.pocket, restraint: restraint ?? +(localStorage.getItem("boonza.restraint") || 10) });
+    } else Object.assign(body, { mode, pocket: state.pocket, rest: restNow(), restraint: restraint ?? +(localStorage.getItem("boonza.restraint") || 10) });
     try {
       const out = await app.busy(`running ${ps} ps of dynamics`, () => app.post("api/dynamics", body));
       const added = out.protonated && state.models[out.protonated.m];
@@ -1794,15 +1818,25 @@ export function setupUI(app) {
   // otherwise.  Selecting the molecule over a selection was how choosing one
   // protein residue turned its whole chain into the ligand, chain and all.
   function ligandPick(c) {
-    const sel = app.selection().find(([model, ids]) => model === c.m && ids.length);
-    if (!sel) return { label: `Set ${c.molName} as Ligand`, pick: () => app.select(c.m, c.molecule) };
-    const R = c.m.topo.residues, of = c.m.topo.atoms.residue;
+    const item = ligandItem(c.m);
+    if (!item) return { label: `Set ${c.molName} as Ligand`, pick: () => app.select(c.m, c.molecule) };
+    return { label: item.label, pick: () => {} };
+  }
+  // the same item wherever a selection is right-clicked -- the view, the sequence,
+  // the selection's and a model's row in the list: what is selected in ``m``, named,
+  // becomes the ligand.  Nothing selected in it: no item.
+  function ligandItem(m) {
+    const sel = m?.topo && app.selection().find(([model, ids]) => model === m && ids.length);
+    if (!sel) return null;
+    const R = m.topo.residues, of = m.topo.atoms.residue;
     const res = [...new Set(sel[1].map(k => of[k]))];
-    const what = sel[1].length === c.m.topo.natoms ? "everything"
+    const what = sel[1].length === m.topo.natoms ? "everything"
       : res.length === 1 ? `${R.name[res[0]]}${R.resid[res[0]]}`
       : `${res.length} selected residues`;
-    return { label: `Set ${what} as Ligand`, pick: () => {} };
+    return { label: `Set ${what} as Ligand`, run: chooseLigand };
   }
+  // for a menu: the item, or nothing
+  const ligandItems = m => (i => (i ? [i] : []))(ligandItem(m));
 
   // Set Chirality: R/S for any centre, D/L as well on an amino acid's alpha carbon.
   // What it is now is shown, so it is clear what is being turned over, and an atom
@@ -4480,10 +4514,11 @@ export function setupUI(app) {
           b.classList.toggle("armed", key === mode);
           return b;
         });
-        body.append(el("p", { className: "help" }, "What moves. The heavy atoms of the rest are held by springs: they barely "
-          + "move, and a crystal structure's strain can relax (frozen, it stays, and so does an energy of 10⁵ kJ/mol). "
+        body.append(el("p", { className: "help" }, "What moves. The rest is frozen: no atom of it moves, hydrogens "
+          + "included, so away from the site the structure stays the one that was opened. On springs instead, its "
+          + "heavy atoms give a little and its hydrogens are free, which lets a crystal structure's strain relax. "
           + "The pocket is the whole residues within the distance below of the ligand. Choose, then press Minimize."));
-        body.append(row(...choices), pocketRow(), spring);
+        body.append(row(...choices), pocketRow(), restRow(spring), spring);
         body.append(row(button("Minimize", () => minimize({ mode, restraint: +k.value }), "blue")));
         if (m?.receptor !== undefined) body.append(el("p", { className: "help" }, "A design is minimized in its receptor "
           + `(${state.models[m.receptor]?.name ?? "none"}); it keeps its new positions, the receptor its own.`));
@@ -4495,7 +4530,7 @@ export function setupUI(app) {
       body.append(row(el("label", { title: "for a structure that clashes: Lennard-Jones and Coulomb made soft and bounded "
         + "(A 100, C 50 kJ/mol, as mstool's REM), then the force field; nothing holds chirality meanwhile" },
         rem, " REM first (soft potentials, for clashes)")));
-      body.append(el("p", { className: "help" }, "Hydrogens are never held; a structure without any (or a design's receptor) "
+      body.append(el("p", { className: "help" }, "Hydrogens are never on springs; a structure without any (or a design's receptor) "
         + "gets them first, as Add / Adjust H adds them. Force field: Amber ff19SB, and the ligand's as chosen above "
         + "(AM1-BCC charges are computed at a conformer built from the bonds, the same in every pose); "
         + "the solvent as chosen above, with a 12 Å cutoff. The minimization plays back after."));
@@ -4513,6 +4548,7 @@ export function setupUI(app) {
       const ps = num("boonza.mdPs", 10, 0.1, 1);
       const T = num("boonza.mdT", 300, 0, 10);
       const k = num("boonza.restraint", 10, 0, 1);
+      const spring = row(el("span", { className: "what" }, "Restraint"), k, el("span", {}, "kcal/mol/Å²"));
       body.append(el("p", { className: "help" }, "Langevin dynamics, 1 fs steps with no bond constraints "
         + "(a frozen atom may not share a constraint with a moving one). Unlike minimizing, this can cross a "
         + "barrier and will not return to where it started: Edit | Undo takes the old positions back."));
@@ -4530,10 +4566,11 @@ export function setupUI(app) {
           b.classList.toggle("armed", key === mode);
           return b;
         });
-        body.append(el("p", { className: "help" }, "What moves; the heavy atoms of the rest are held by springs."));
-        body.append(row(...choices), pocketRow());
+        body.append(el("p", { className: "help" }, "What moves; the rest is frozen (no atom of it moves), or its "
+          + "heavy atoms are held by springs."));
+        body.append(row(...choices), pocketRow(), restRow(spring));
       }
-      body.append(row(el("span", { className: "what" }, "Restraint"), k, el("span", {}, "kcal/mol/Å²")));
+      body.append(spring);
       solventChoice(body);
       ligandFFChoice(body);
       const first = el("input", { type: "checkbox", checked: localStorage.getItem("boonza.mdMin") !== "0" });
@@ -5140,6 +5177,7 @@ export function setupUI(app) {
     { label: "Labels", sub: labelItems },
     { label: "Center", run: () => app.centerView() },
     "-",
+    ...(sel => (sel.length === 1 ? ligandItems(sel[0][0]) : []))(app.selection()),
     { label: "Clone as New Model", run: () => cloneSelection() },
     { label: "Split Off as New Model", run: () => cloneSelection(true) },
     { label: "Copy SMILES", run: copySmiles },
@@ -5406,6 +5444,7 @@ export function setupUI(app) {
           "-",
           { label: "Select All of It", run: async () => { await app.show([m]); app.select(m, app.range(m.topo.natoms)); } },
           { label: "Copy SMILES", run: async () => { await app.show([m]); app.clearSelection(); state.current = m.index; copySmiles(); } },
+          ...ligandItems(m),
           ...kinItems(m),
           ...seriesItems(m), "-",
           { label: "Align On…", run: () => alignPanel(m.index), off: () => app.live().length < 2 },
@@ -5574,6 +5613,12 @@ export function setupUI(app) {
     MSE: "M", SEP: "S", TPO: "T", PTR: "Y", DA: "A", DC: "C", DG: "G", DT: "T", DU: "U", A: "A", C: "C", G: "G",
     U: "U", T: "T", RA: "A", RC: "C", RG: "G", RU: "U", ADE: "A", CYT: "C", GUA: "G", THY: "T", URA: "U" };
   const letter = name => ONE[name.toUpperCase()] || (name.length === 1 ? name : "X");
+  // a residue of the chain itself: traced, or an amino acid or nucleotide the trace
+  // missed (a broken backbone), or a unit standing for two
+  const seqPolymer = (m, r) => !!(m.topo.residues.kind[r] || m.topo.residues.mimics?.[r]
+    || (m.topo.residues.name[r].toUpperCase() in ONE && m.topo.residueAtoms[r].length > 3));
+  // a ligand's residue (neither the receptor's nor solvent): a * on its chain's line
+  const seqLigand = (m, r) => !seqPolymer(m, r) && m.topo.atoms.class[m.topo.residueAtoms[r][0]] === 1;
   let seqKey = "", seqAnchor = null, seqDrag = null;
 
   function toggleSequence(on = $("seqbar").hidden) {
@@ -5585,19 +5630,29 @@ export function setupUI(app) {
   }
   $("btn-seq").onclick = () => toggleSequence();
 
-  // per shown model, its chains' traced residues (amino acids, nucleotides, Martini's BB)
+  // per shown model, its chains' traced residues (amino acids, nucleotides, Martini's BB),
+  // and the ligands of each chain after them (a chain of ligands alone has a line too)
   function sequenceChains() {
     const out = [];
     for (const m of app.shownModels()) {
       const R = m.topo.residues, C = m.topo.chains, chains = new Map();
       for (let r = 0; r < R.name.length; r++) {
-        // traced residues, and amino acids and nucleotides the trace missed (a broken backbone)
-        if (!R.kind[r] && !(R.name[r].toUpperCase() in ONE && m.topo.residueAtoms[r].length > 3)
-            && !R.mimics?.[r]) continue;
+        if (!m.topo.residueAtoms[r].length || !seqPolymer(m, r)) continue;
         if (!chains.has(R.chain[r])) chains.set(R.chain[r], []);
         chains.get(R.chain[r]).push(r);
       }
-      for (const [c, rs] of chains) out.push({ m, chain: C.name[c] || C.segid[c] || "-", rs });
+      // a ligand goes at the end of the line of the chain it is named for (a PDB file's
+      // ligand is a chain record of its own with its protein's letter), else on its own
+      const named = c => C.name[c] || C.segid[c] || "-";
+      const polymers = [...chains.keys()];
+      for (let r = 0; r < R.name.length; r++) {
+        if (!m.topo.residueAtoms[r].length || !seqLigand(m, r)) continue;
+        const c = chains.has(R.chain[r]) ? R.chain[r]
+          : polymers.find(k => named(k) === named(R.chain[r])) ?? R.chain[r];
+        if (!chains.has(c)) chains.set(c, []);
+        chains.get(c).push(r);
+      }
+      for (const [c, rs] of chains) out.push({ m, chain: named(c), rs });
     }
     return out;
   }
@@ -5611,11 +5666,22 @@ export function setupUI(app) {
     const many = new Set(lines.map(l => l.m)).size > 1;
     for (const { m, chain, rs } of lines) {
       const R = m.topo.residues, ss = m.ss || [];
-      const label = el("span", { className: "seqlabel", title: `${m.name}, chain ${chain}: ${rs.length} residues` },
+      const nlig = rs.filter(r => seqLigand(m, r)).length;
+      const label = el("span", { className: "seqlabel", title: `${m.name}, chain ${chain}: ${rs.length - nlig} residues`
+                                 + (nlig ? `, ${nlig} ligand${nlig === 1 ? "" : "s"} (*)` : "") },
                        many ? `${m.name.slice(0, 8)} ${chain}` : chain);
       const res = el("div", { className: "seqres" });
       let prev = null;
       for (const r of rs) {
+        if (seqLigand(m, r)) {  // set off from the chain; its number says nothing of a gap
+          if (prev !== null && !seqLigand(m, prev)) res.append(el("span", { className: "gap" }, ""));
+          const s = el("span", { className: "aa lig" }, "*");
+          s.dataset.m = m.index; s.dataset.r = r;
+          s.title = `${R.name[r]} ${R.resid[r]}${R.insertion[r].trim()} · ligand · chain ${chain}`;
+          res.append(s);
+          prev = r;
+          continue;
+        }
         if (prev !== null && R.resid[r] - R.resid[prev] > 1)
           res.append(el("span", { className: "gap", title: `${R.resid[r] - R.resid[prev] - 1} residues not in the structure` }, "·"));
         const mim = R.mimics?.[r] || "";
@@ -5663,7 +5729,7 @@ export function setupUI(app) {
     for (const { m, rs } of sequenceChains()) {
       if (only && !(only.m === m && rs.includes(only.r))) continue;
       const on = picked ? new Set(app.selected(m).map(a => m.topo.atoms.residue[a])) : null;
-      const text = rs.filter(r => !on || on.has(r)).map(r => seqLetter(m, r)).join("");
+      const text = rs.filter(r => !seqLigand(m, r) && (!on || on.has(r))).map(r => seqLetter(m, r)).join("");
       if (text) lines.push(text);
     }
     return lines.join("\n");
@@ -5724,11 +5790,15 @@ export function setupUI(app) {
     const [m, ids] = sel[0];
     const names = [...new Set(ids.map(a => m.topo.atoms.residue[a]))].map(r => `${m.topo.residues.name[r]}${m.topo.residues.resid[r]}`);
     const what = names.length > 3 ? `${names.length} residues` : names.join(", ");
+    const picked = [...new Set(ids.map(a => m.topo.atoms.residue[a]))];
+    const chainOnly = picked.every(r => seqPolymer(m, r));  // a ligand is not mutated
     menu([
       ...copying,
       "-",
+      // as a right click in the view words it, and does it
+      ...ligandItems(m),
       { label: `Mutate ${what} to`, sub: () => AMINO.map(aa => ({ label: `${aa} (${ONE[aa]})`, run: () => mutate(aa) })),
-        off: () => !m.topo.editable },
+        off: () => !m.topo.editable || !chainOnly },
       { label: "Convert to Sulfono-\u03b3-AA, sulfonyl:", sub: () => SULFONO_R2.map(([v, lab]) => ({ label: lab, run: () => sulfono(v) })),
         off: () => !m.topo.editable || new Set(ids.map(a => m.topo.atoms.residue[a])).size !== 2 },
       { label: "Convert Run to Sulfono-\u03b3-AA", sub: () => [["homogeneous", "homogeneous L (left-handed)"], ["homogeneous-D", "homogeneous D (right-handed)"], ["1:1", "1:1 \u03b1/sulfono hybrid"], ["2:1", "2:1 \u03b1/D-sulfono hybrid"], ["3:1", "3:1 (sulfonyls on two faces)"]].map(([v, lab]) => ({ label: lab, run: () => sulfonoRun(v, "inherit") })),
@@ -5737,8 +5807,15 @@ export function setupUI(app) {
       "-",
       { label: "Center", run: () => app.centerView() },
       { label: "Show as Sticks", run: () => addRep([[m, ids]], { style: "sticks" }) },
+      { label: "Show Selection As", sub: showAsItems },
       { label: "Hide Atoms", run: () => hideAtoms([[m, ids.filter(a => !m.topo.residues.trace.includes(a))]]) },
       { label: "Color", sub: () => SINGLE.map(c => ({ label: c, run: () => colorIn([[m, ids]], c) })) },
+      { label: "Labels", sub: labelItems },
+      "-",
+      { label: "Copy SMILES", run: copySmiles },
+      { label: "Clone Selection as New Model", run: () => cloneSelection() },
+      // a ligand, or a design of a series: what the view offers for one
+      ...(picked.some(r => seqLigand(m, r)) || isSeries(m) ? seriesItems(m, ids) : []),
       "-",
       { label: "Delete", run: deleteSelected },
     ], e.clientX, e.clientY);

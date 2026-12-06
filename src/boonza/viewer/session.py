@@ -1893,12 +1893,16 @@ class Session:
                 "width": width, "height": height, "molecules": found,
                 "which": which if not atoms else -1}  # fmt: skip
 
-    def _what_moves(self, mode, fixed, tethered, mobile, pocket=POCKET):
-        """(fixed, tethered, mobile) for a ``mode`` -- both (the ligand and its pocket
-        free), all (everything free), ligand, pocket or protein (all but the ligand), the
-        rest's heavy atoms held by springs (frozen, a crystal structure's strain stays:
-        energies of 1e5 kJ/mol) -- or what was given.  ``pocket``: the distance that
-        defines it.  Hydrogens are never held.  What minimize and dynamics both take."""
+    def _what_moves(self, mode, fixed, tethered, mobile, pocket=POCKET, rest="frozen"):
+        """(fixed, tethered, mobile, frozen) for a ``mode`` -- both (the ligand and its
+        pocket free), all (everything free), ligand, pocket or protein (all but the
+        ligand) -- or what was given.  ``rest``: what becomes of the atoms a mode does
+        not free.  ``frozen`` (the default): they do not move at all, hydrogens
+        included, so the structure away from the site is the one that was opened.
+        ``springs``: their heavy atoms are held by springs and their hydrogens are
+        free, which lets a crystal structure's strain relax but moves them (measured on
+        2HYY: up to 1 A minimizing, over 2 A in 10 ps of dynamics).  ``pocket``: the
+        distance that defines it.  What minimize and dynamics both take."""
         from .edit import pocket_selection
 
         if mode is not None:
@@ -1912,11 +1916,15 @@ class Session:
             if not len(free):
                 raise ValueError("nothing to move: choose the ligand (right-click it, "
                                  "Set as Ligand)")  # fmt: skip
+            if rest not in ("frozen", "springs"):
+                raise ValueError(f"rest is frozen or springs, not {rest!r}")
+            if rest == "frozen":
+                return [], [], mobile, np.setdiff1d(np.arange(self.system.natoms), free)
             heavy = np.flatnonzero(np.asarray(self.system.atoms["anum"]) > 1)
-            return [], np.setdiff1d(heavy, free), mobile
+            return [], np.setdiff1d(heavy, free), mobile, None
         if not any(len(x) for x in (fixed, tethered) if x is not None):
             mobile = mobile or pocket_selection(self.ligand or LIGAND)
-        return fixed, tethered, mobile
+        return fixed, tethered, mobile, None
 
     def _forcefield_copy(self):
         """``(p, prepared, order)``: the system with a force field on it, for energies
@@ -2200,20 +2208,24 @@ class Session:
     def minimize(self, mobile: str | None = None, restraint: float = 10.0, fixed=None,
                  tethered=None, mode: str | None = None, path: bool = False,
                  rem: bool = False, solvent: str = "rf",
-                 pocket: float = POCKET) -> dict:  # fmt: skip
+                 pocket: float = POCKET, rest: str = "frozen") -> dict:  # fmt: skip
         """Relax ``mobile`` (default the ligand and its pocket), the other heavy atoms
         restrained; or, given ``fixed`` and ``tethered`` atoms (Constrain), those
-        held and the rest free; or by ``mode``, the rest's heavy atoms restrained: both
+        held and the rest free; or by ``mode``, the rest frozen (``rest`` "springs": its
+        heavy atoms restrained and its hydrogens free, see :meth:`_what_moves`): both
         (the ligand and its pocket free), all (nothing restrained), ligand (the ligand alone),
         pocket (the pocket alone) or protein (all but the ligand); ``pocket``: within what
         distance of the ligand a residue is in its pocket.
-        Hydrogens are never restrained.  ``path``: how it went, step by step; ``rem``:
+        Hydrogens are never restrained (a frozen one does not move).  ``path``: how it
+        went, step by step; ``rem``:
         soft nonbonded interactions first (boonza.rem); ``solvent``: rf (a reaction
         field, the default), vacuum, or gb (Generalized Born implicit solvent)."""
         from .edit import minimize
 
         self._editable()
-        fixed, tethered, mobile = self._what_moves(mode, fixed, tethered, mobile, pocket)
+        fixed, tethered, mobile, frozen = self._what_moves(
+            mode, fixed, tethered, mobile, pocket, rest
+        )
         constrained = mode is not None or any(len(x) for x in (fixed, tethered) if x is not None)
         with self._lock:
             self._remember()
@@ -2223,7 +2235,8 @@ class Session:
                                   restraint=restraint, parameterized=p,
                                   fixed=fixed if constrained else None,
                                   tethered=tethered if constrained else None,
-                                  path=path, rem=rem, solvent=solvent)  # fmt: skip
+                                  path=path, rem=rem, solvent=solvent,
+                                  frozen=frozen)  # fmt: skip
             except Exception:
                 self._unready()
                 raise
@@ -2235,9 +2248,10 @@ class Session:
                  tethered=None, mode: str | None = None, path: bool = False,
                  solvent: str = "rf", picoseconds: float = 10.0, temperature: float = 300.0,
                  minimize_first: bool = True, pocket: float = POCKET,
-                 seed: int = 0) -> dict:  # fmt: skip
+                 seed: int = 0, rest: str = "frozen") -> dict:  # fmt: skip
         """Molecular dynamics instead of minimization, with the same choice of what
-        moves (``mobile``, ``mode``, or Constrain's ``fixed`` and ``tethered``) and the
+        moves (``mobile``, ``mode`` and its ``rest``, or Constrain's ``fixed`` and
+        ``tethered``) and the
         same ``solvent``.  ``picoseconds`` at ``temperature`` K, minimized first unless
         told otherwise, so a barrier the minimizer cannot cross can be crossed here.
         ``seed``: the thermostat's random numbers, for a run that repeats (0: a new
@@ -2245,7 +2259,9 @@ class Session:
         from .edit import dynamics
 
         self._editable()
-        fixed, tethered, mobile = self._what_moves(mode, fixed, tethered, mobile, pocket)
+        fixed, tethered, mobile, frozen = self._what_moves(
+            mode, fixed, tethered, mobile, pocket, rest
+        )
         constrained = mode is not None or any(len(x) for x in (fixed, tethered) if x is not None)
         with self._lock:
             self._remember()
@@ -2257,7 +2273,8 @@ class Session:
                                   tethered=tethered if constrained else None,
                                   path=path, solvent=solvent, picoseconds=picoseconds,
                                   temperature=temperature,
-                                  minimize_first=minimize_first, seed=seed)  # fmt: skip
+                                  minimize_first=minimize_first, seed=seed,
+                                  frozen=frozen)  # fmt: skip
             except Exception:
                 self._unready()
                 raise
