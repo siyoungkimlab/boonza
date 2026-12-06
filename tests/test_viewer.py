@@ -3200,6 +3200,51 @@ def test_a_ring_is_built_through_an_atom_and_fused_on_a_bond():
     session = viewer.Session(from_smiles("c1ccccc1"))
     session.edit("fuse", [0, 1], "c1ccncc1", hydrogens=False)
     assert smiles(session.system) == "c1ccc2cnccc2c1"
+
+
+def test_a_ring_on_a_peptide_is_not_a_search_without_end(monkeypatch):
+    """A ring fused on finds the molecule's bond orders again, by a search (RDKit's
+    xyz2mol) that on a peptide of a few hundred atoms has more arrangements of double
+    bonds to try than it ever gets through: the server never answered, and the page
+    took no edit after it ("an edit is still running").  The search is given up after
+    a count of them, and the rings at the new one are arranged on their own."""
+    from rdkit import Chem
+
+    from boonza import chem
+    from boonza.build import from_smiles, peptide
+    from boonza.viewer import edit
+
+    def smiles(s):
+        mol = chem.to_rdkit(s, sanitize=True, implicit_hydrogens=False)
+        return Chem.MolToSmiles(Chem.RemoveHs(mol))
+
+    # given up, and said: the system is as it was
+    s = peptide("RKQFRKEF", optimize=False)
+    before = np.asarray(s.bonds["order"]).copy()
+    with pytest.raises(chem.BondOrderSearchError, match="too many"):
+        chem.assign_bond_orders(s, max_iterations=1)
+    assert (np.asarray(s.bonds["order"]) == before).all()
+
+    # with the search given up, a ring fused on either Kekule bond is still naphthalene
+    def give_up(*args, **kwargs):
+        raise chem.BondOrderSearchError("given up")
+
+    monkeypatch.setattr(chem, "assign_bond_orders", give_up)
+    for edge in ([0, 1], [1, 2]):
+        s = from_smiles("c1ccccc1")
+        edit.fuse(s, edge, "c1ccccc1")
+        assert smiles(s) == "c1ccc2ccccc2c1"
+    s = from_smiles("c1ccc2[nH]ccc2c1")  # the rings joined to the one fused on, too
+    edit.fuse(s, [1, 2], "c1ccccc1")
+    assert smiles(s) == "c1ccc2c(c1)ccc1cc[nH]c12"
+    # and on a molecule past the size the search is tried on at all
+    s = peptide("RKQFRKEFRKQDRKE", optimize=False)
+    names, res = np.asarray(s.atoms["name"]), np.asarray(s.atoms["residue"])
+    phe = int(np.flatnonzero(np.asarray(s.residues["name"]) == "PHE")[0])
+    edit.fuse(s, [int(np.flatnonzero((res == phe) & (names == n))[0]) for n in ("CD1", "CE1")],
+              "c1ccccc1")  # fmt: skip
+    mol = chem.to_rdkit(s, sanitize=True, implicit_hydrogens=False)
+    assert mol.HasSubstructMatch(Chem.MolFromSmarts("c1ccc2ccccc2c1"))
     ui = (Path(boonza.__file__).parent / "data/viewer/ui.js").read_text(encoding="utf-8")
     assert "label: n, ring: true }" in ui and 'op: "fuse", atoms: hit.atoms' in ui
     assert "formal charge ${fc > 0" in ui  # a clicked atom says its formal charge

@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 
 #: what a leg runs for, and openfe's defaults where boonza md's differ.  The lengths
 #: are short on purpose, the same for every edge: openfe's own are 1 and 5 ns, and a
@@ -118,6 +119,16 @@ def _prep(argv) -> int:
                    help="add ligands to the prep already in --workdir: --ligands holds its "
                         "ligands (as they were) and the new ones; only edges that join the new "
                         "ones are built, and every edge already run is reused")  # fmt: skip
+    g.add_argument("--mutations", nargs="+", metavar="SPEC",
+                   help="with --model sirah: one variant of the peptide per argument, each "
+                        "CHAIN:RESID:RESNAME (B:27:ALA), several residues at once joined by "
+                        "commas, and NAME= in front to name it (K27A=B:27:ALA).  Every "
+                        "variant is joined to the wild type, so each mutation's ddG of "
+                        "binding is its own measurement")  # fmt: skip
+    g.add_argument("--peptide", metavar="SELECTION",
+                   help="with --mutations: the chain the mutations are in, which the solvent "
+                        "leg holds alone as the unbound state (a boonza selection, "
+                        "'chain B')")  # fmt: skip
     args = parse_arguments(argv, parser)
     for k, v in FEP_DEFAULTS.items():
         if k not in args.specified and not (k == "integration_fs" and "hmr" in args.specified
@@ -125,8 +136,12 @@ def _prep(argv) -> int:
             setattr(args, k, v)
     x = args.extra
     try:
+        if args.model == "sirah" or x.get("mutations"):
+            return _prep_mutations(args, x)
         if args.model != "aa":
-            raise ValueError("boonza fep is all-atom: --model aa")
+            raise ValueError("boonza fep builds ligand edges all-atom (--model aa); a "
+                             "coarse-grained run mutates a peptide instead: --model sirah "
+                             "with --mutations and --peptide")  # fmt: skip
         if not x.get("ligands"):
             raise ValueError("give the posed ligands with --ligands")
         prep(args, x["ligands"], repeats=x.get("repeats", 3), windows=x.get("windows", 11),
@@ -142,6 +157,45 @@ def _prep(argv) -> int:
              reference=x.get("reference"), complexes=x.get("complexes"),
              mapping_method=x.get("map_method"))  # fmt: skip
     except (ValueError, FileNotFoundError, RuntimeError, viparr.ViparrError) as e:
+        print(f"boonza fep prep: error: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _prep_mutations(args, x) -> int:
+    """boonza fep prep --model sirah: a mutation scan of a coarse-grained peptide."""
+    from ..md.config import MODEL_DEFAULTS
+    from . import cgmut
+    from .cgprep import prep as cg_prep
+
+    try:
+        if args.model != "sirah":
+            raise ValueError("--mutations mutates a coarse-grained peptide: --model sirah")
+        if not x.get("mutations"):
+            raise ValueError("--model sirah mutates a peptide: give the variants with "
+                             "--mutations (B:27:ALA ...)")  # fmt: skip
+        if not x.get("peptide"):
+            raise ValueError("give the chain the mutations are in with --peptide, which the "
+                             "solvent leg holds alone ('chain B')")  # fmt: skip
+        if x.get("ligands") or x.get("complexes") or x.get("cofactor_sdf"):
+            raise ValueError("a mutation scan takes no --ligands, --complexes or "
+                             "--cofactor-sdf: the peptide is what changes")  # fmt: skip
+        if not args.input_structure:
+            raise ValueError("give the complex, all-atom and with hydrogens")
+        # the all-atom defaults of boonza fep do not belong to a bead: SIRAH runs a
+        # 20 fs step and has no hydrogen to repartition the mass of
+        if "integration_fs" not in args.specified:
+            args.integration_fs = MODEL_DEFAULTS["sirah"]["integration_fs"]
+        args.hmr = False
+        variants = [cgmut.Variant("WT")] + [cgmut.parse_variant(s) for s in x["mutations"]]
+        names = [v.name for v in variants]
+        if len(set(names)) != len(names):
+            raise ValueError(f"two variants have the same name: {sorted(names)}")
+        cg_prep(args, variants, x["peptide"], repeats=x.get("repeats", 3),
+                windows=x.get("windows", 11), iteration_ps=x.get("iteration_ps", 2.5),
+                charge_windows=x.get("charge_windows"),
+                charge_production_ns=x.get("charge_production_ns"))  # fmt: skip
+    except (ValueError, FileNotFoundError, RuntimeError) as e:
         print(f"boonza fep prep: error: {e}", file=sys.stderr)
         return 1
     return 0
@@ -252,6 +306,11 @@ def _result(argv) -> int:
                         "WORKDIR/ligands.sdf)")  # fmt: skip
     a = p.parse_args(argv)
     try:
+        if (Path(a.workdir) / "variants.csv").exists():  # a mutation scan, not ligands
+            from .cgresult import results as cg_results
+
+            cg_results(a.workdir, experimental=a.experimental)
+            return 0
         results(a.workdir, experimental=a.experimental, ligands=a.ligands)
     except (ValueError, FileNotFoundError) as e:
         print(f"boonza fep result: error: {e}", file=sys.stderr)
