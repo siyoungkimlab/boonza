@@ -339,6 +339,7 @@ def test_a_vanishing_pair_keeps_the_sigma_it_has():
     # and the bug as the number it was: a sigma of 0.725 nm at r = 0.3 nm
     assert abs(energy(0.3, 0.5)) < 1e3 < 4 * 0.5 * epsilon * (0.725 / 0.3) ** 12
 
+
 def test_an_alchemical_water_is_far_from_the_solute(crambin):
     """A water that becomes an ion must be out in the solvent, and two of them apart,
     or the ion's own free energy would not cancel between the two legs."""

@@ -73,23 +73,25 @@ def results(workdir, log=print, experimental=None) -> dict:
                if not np.all(np.isnan(sd)) else float("nan"))  # fmt: skip
         name = meta["edge"][1]
         got = measured.get(name)
-        rows.append({
-            "edge": edge.name,
-            "mutations": ",".join(meta.get("mutations", ())),
-            "charge_change": int(meta.get("charge_change") or 0),
-            "ddG": ddg,
-            "error": err,
-            "mbar_error": float(np.sqrt(sum(x["mbar_error"] ** 2 for x in legs.values()))),
-            "dG_complex": comp["dG"],
-            "dG_solvent": solv["dG"],
-            "repeats": min(x["repeats"] for x in legs.values()),
-            "min_overlap": min(x["overlap"] for x in legs.values()),
-            "min_mixing": min(x["mixing"] for x in legs.values()),
-            "complete": min(x["complete"] for x in legs.values()),
-            "forward_reverse": max(x["forward_reverse"] for x in legs.values()),
-            "exp_ddG": got,
-            "signed_error": None if got is None else ddg - got,
-        })
+        rows.append(
+            {
+                "edge": edge.name,
+                "mutations": ",".join(meta.get("mutations", ())),
+                "charge_change": int(meta.get("charge_change") or 0),
+                "ddG": ddg,
+                "error": err,
+                "mbar_error": float(np.sqrt(sum(x["mbar_error"] ** 2 for x in legs.values()))),
+                "dG_complex": comp["dG"],
+                "dG_solvent": solv["dG"],
+                "repeats": min(x["repeats"] for x in legs.values()),
+                "min_overlap": min(x["overlap"] for x in legs.values()),
+                "min_mixing": min(x["mixing"] for x in legs.values()),
+                "complete": min(x["complete"] for x in legs.values()),
+                "forward_reverse": max(x["forward_reverse"] for x in legs.values()),
+                "exp_ddG": got,
+                "signed_error": None if got is None else ddg - got,
+            }
+        )
     _table(rows, log)
     path = work / "results_edges.csv"
     with path.open("w", newline="", encoding="utf-8") as fh:

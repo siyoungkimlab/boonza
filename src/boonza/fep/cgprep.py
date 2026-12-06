@@ -158,9 +158,7 @@ def finish(leg: CGLeg, args, complex_leg: bool, log=print) -> None:
     import openmm
 
     if leg.hybrid.system.usesPeriodicBoundaryConditions():
-        leg.hybrid.system.addForce(
-            openmm.MonteCarloBarostat(args.pressure, args.temperature, 25)
-        )
+        leg.hybrid.system.addForce(openmm.MonteCarloBarostat(args.pressure, args.temperature, 25))
     if not getattr(args, "elastic", True):
         return
     from ..md.restraints import add_elastic_network

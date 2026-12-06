@@ -76,7 +76,7 @@ def parse_mutation(text: str) -> Mutation:
                          "(for instance B:27:ALA)")  # fmt: skip
     chain, where, new = (p.strip() for p in parts)
     digits = "".join(c for c in where if c.isdigit() or c == "-")
-    insertion = where[len(digits):].strip()
+    insertion = where[len(digits) :].strip()
     if not digits:
         raise ValueError(f"{text!r}: {where!r} is not a residue number")
     if not new.isalpha():

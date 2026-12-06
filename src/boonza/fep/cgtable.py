@@ -80,8 +80,10 @@ def _entries(s) -> tuple[dict[str, tuple[float, float]], dict[tuple[str, str], t
     by_name = {}
     for k, name in enumerate(names):
         got = (float(sigma[k]), float(eps[k]))
-        if name in by_name and max(abs(a - b)
-                                   for a, b in zip(by_name[name], got, strict=True)) > TOLERANCE:
+        if (
+            name in by_name
+            and max(abs(a - b) for a, b in zip(by_name[name], got, strict=True)) > TOLERANCE
+        ):
             raise ValueError(f"type {name!r} appears twice with different parameters")
         by_name[name] = got
     overrides = {}
@@ -111,8 +113,10 @@ def pair_table(old, new) -> PairTable:
     old_types, old_over, old_names = _entries(old)
     new_types, new_over, new_names = _entries(new)
     for name, got in new_types.items():
-        if name in old_types and max(abs(a - b) for a, b
-                                     in zip(old_types[name], got, strict=True)) > TOLERANCE:
+        if (
+            name in old_types
+            and max(abs(a - b) for a, b in zip(old_types[name], got, strict=True)) > TOLERANCE
+        ):
             raise ValueError(
                 f"bead type {name!r} is {old_types[name]} in state A and {got} in state B: "
                 "the two states must come from one force field"
