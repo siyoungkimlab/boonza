@@ -68,11 +68,111 @@ _EXCEPTIONS = (
     "new_interaction = delta(1-unique_new); old_interaction = delta(1-unique_old);"
 )  # fmt: skip
 
+#: A coarse-grained force field states its Lennard-Jones per pair of bead types
+#: (boonza.fep.cgtable), so the pair force looks the pair up in one table twice
+#: -- once with the types the beads have in A, once with B's -- instead of
+#: combining a sigma and an epsilon carried on each particle.  A bead that only
+#: one state has carries that state's type as both of its indices, so the lookup
+#: is always a real entry and the state it does not belong to is switched off by
+#: its epsilon alone, exactly as a zeroed epsilon does in the all-atom hybrid.
+#: sigma and epsilon come back out of the table as (a/b)^(1/6) and b^2/(4a); a
+#: type with no Lennard-Jones at all (a dummy a water's leftover beads become, an
+#: inert bead standing in for a cofactor's atom) has a = b = 0, and the 1 put in
+#: each denominator keeps that finite and its epsilon zero.  The 1 that stands in
+#: for a zero coefficient is chosen with select rather than added and taken away
+#: again: a coefficient is of order 1e-5 (4 eps sigma^12 in nm), and adding one to
+#: that and subtracting it leaves a hundredth of it in single precision, which
+#: cost 144 of 170077 kJ/mol before this was written the other way.
+#:
+#: But a zero coefficient's sigma may not be left to those 1s.  They would make
+#: it (1/1)^(1/6) = 1 nm, twice any bead's, and sigma is interpolated between the
+#: two states while epsilon is interpolated separately, so a pair real in one
+#: state and absent in the other would carry a sigma of 0.7 nm at the middle of
+#: the schedule with a real epsilon beside it -- 1e5 kJ/mol of repulsion against
+#: any bead within it, and a leg that is exact at both of its ends and explodes
+#: between them.  So a state with no Lennard-Jones takes the other state's sigma
+#: instead, and nothing but its epsilon switches it off, which is what an
+#: all-atom dummy does.  A pair absent in both states keeps the 1: its epsilon is
+#: zero at every lambda, so its sigma never reaches the energy.
+_TABLE = (
+    "epsilonA = A_on*bA^2/(4*aA_s); epsilonB = B_on*bB^2/(4*aB_s);"
+    # a state whose pair has no Lennard-Jones takes the other state's sigma, so
+    # the interpolation between them is the one real sigma and not a step away
+    # from it: the vanishing state is switched off by its epsilon alone
+    "sigmaA = select(aA_real, sA, select(aB_real, sB, 1));"
+    "sigmaB = select(aB_real, sB, select(aA_real, sA, 1));"
+    "sA = (aA_s/bA_s)^(1/6); sB = (aB_s/bB_s)^(1/6);"
+    "aA_real = step(aA - 1e-30)*step(bA - 1e-30);"
+    "aB_real = step(aB - 1e-30)*step(bB - 1e-30);"
+    "A_on = 1 - new_interaction; B_on = 1 - old_interaction;"
+    "aA_s = select(step(aA - 1e-30), aA, 1); bA_s = select(step(bA - 1e-30), bA, 1);"
+    "aB_s = select(step(aB - 1e-30), aB, 1); bB_s = select(step(bB - 1e-30), bB, 1);"
+    "aA = acoef(tA1, tA2); bA = bcoef(tA1, tA2);"
+    "aB = acoef(tB1, tB2); bB = bcoef(tB1, tB2);"
+)
+#: OpenMM reads a definition into the expressions before it, so everything a line
+#: uses is defined on a later one: the table's lookups come before the flags they
+#: are switched by, which is the reverse of how they read.
+_TABLE_PAIRS = (
+    "U_sterics;" + _GAPSYS
+    + "lambda_soft = new_interaction*(1.0 - lambda_sterics_insert)"
+    " + old_interaction*lambda_sterics_delete;"
+    "epsilon = (1-lambda_sterics)*epsilonA + lambda_sterics*epsilonB;"
+    "sigma = (1-lambda_sterics)*sigmaA + lambda_sterics*sigmaB;"
+    "lambda_sterics = core_interaction*lambda_sterics_core"
+    " + new_interaction*lambda_sterics_insert + old_interaction*lambda_sterics_delete;"
+    + _TABLE
+    + "core_interaction = delta(unique_old1+unique_old2+unique_new1+unique_new2);"
+    "new_interaction = max(unique_new1, unique_new2);"
+    "old_interaction = max(unique_old1, unique_old2);"
+)  # fmt: skip
+#: and the same, shifted to zero at the cutoff as GROMACS's potential-shift does
+#: (boonza.martini, boonza.sirah run that way).  The shift is taken from the
+#: interpolated sigma and epsilon, so at either end it is exactly that state's.
+_TABLE_PAIRS_SHIFT = _TABLE_PAIRS.replace(
+    "U_sterics;", "U_sterics - 4*epsilon*((sigma/RC)^12 - (sigma/RC)^6);", 1
+)
+
 #: forces a system may hold: the ones boonza.omm.to_openmm makes for an Amber
-#: all-atom system, and what boonza md adds
+#: all-atom system, a coarse-grained one's pair table, and what boonza md adds
 _KNOWN = {"HarmonicBondForce", "HarmonicAngleForce", "PeriodicTorsionForce", "NonbondedForce",
           "CMAPTorsionForce", "MonteCarloBarostat", "CMMotionRemover",
-          "CustomExternalForce"}  # fmt: skip
+          "CustomExternalForce", "CustomNonbondedForce"}  # fmt: skip
+
+
+def _table_shift(f):
+    """Whether a CustomNonbondedForce is a coarse-grained pair table: True shifted
+    to zero at the cutoff, False plain, None not a pair table at all.  The
+    expressions are the ones :func:`boonza.omm.to_openmm` writes."""
+    names = [f.getPerParticleParameterName(k) for k in range(f.getNumPerParticleParameters())]
+    funcs = sorted(f.getTabulatedFunctionName(k) for k in range(f.getNumTabulatedFunctions()))
+    if names != ["t"] or funcs != ["acoef", "bcoef"]:
+        return None
+    expression = f.getEnergyFunction().strip()
+    if expression == "acoef(t1, t2)/r^12 - bcoef(t1, t2)/r^6":
+        return False
+    rc = _md(f.getCutoffDistance())
+    if rc > 0 and expression == (f"acoef(t1, t2)*(1/r^12 - {1 / rc**12!r}) "
+                                 f"- bcoef(t1, t2)*(1/r^6 - {1 / rc**6!r})"):  # fmt: skip
+        return True
+    return None
+
+
+def _is_pair_table(f) -> bool:
+    return _table_shift(f) is not None
+
+
+def _own_table(f) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """One state's own table (acoef, bcoef) and its particles' type indices."""
+    funcs = {f.getTabulatedFunctionName(k): f.getTabulatedFunction(k)
+             for k in range(f.getNumTabulatedFunctions())}  # fmt: skip
+    out = []
+    for name in ("acoef", "bcoef"):
+        size, _, values = funcs[name].getFunctionParameters()
+        out.append(np.asarray(values, float).reshape(size, size).T)
+    types = np.array([int(f.getParticleParameters(i)[0]) for i in range(f.getNumParticles())],
+                     np.int64)  # fmt: skip
+    return out[0], out[1], types
 
 
 def _md(x) -> float:
@@ -109,25 +209,31 @@ class Hybrid:
 
 
 def build(old_system, new_system, old_positions, new_positions, core: dict[int, int],
-          environment: dict[int, int],
-          softcore_alpha: float = SOFTCORE_ALPHA) -> Hybrid:  # fmt: skip
+          environment: dict[int, int], softcore_alpha: float = SOFTCORE_ALPHA,
+          table=None) -> Hybrid:  # fmt: skip
     """The hybrid of ``old_system`` (ligand A's) and ``new_system`` (B's).
 
     ``core`` maps A's ligand atoms to B's (the atom mapping); ``environment``
     maps every other atom of A's system to B's (identical in parameters).
     Positions in nm.  The old system's unmapped atoms are A's unique atoms,
     the new system's B's.
+
+    ``table``: where the two systems carry their Lennard-Jones in a table of
+    bead-type pairs rather than on each particle -- a coarse-grained force
+    field -- the merged table both states index into
+    (:func:`boonza.fep.cgtable.pair_table`).
     """
     return _Builder(old_system, new_system, old_positions, new_positions, core, environment,
-                    softcore_alpha).build()  # fmt: skip
+                    softcore_alpha, table).build()  # fmt: skip
 
 
 class _Builder:
-    def __init__(self, old, new, old_pos, new_pos, core, env, alpha):
+    def __init__(self, old, new, old_pos, new_pos, core, env, alpha, table=None):
         import openmm
 
         self.mm = openmm
         self.old, self.new, self.alpha = old, new, float(alpha)
+        self.table, self.lj_shift = table, False
         n_old, n_new = old.getNumParticles(), new.getNumParticles()
         self.core = {int(a): int(b) for a, b in core.items()}
         self.env = {int(a): int(b) for a, b in env.items()}
@@ -159,6 +265,7 @@ class _Builder:
         self.positions = pos
         self.forces_old = self._forces(old, "A")
         self.forces_new = self._forces(new, "B")
+        self._check_table()
 
     def _forces(self, system, which):
         out = {}
@@ -167,6 +274,11 @@ class _Builder:
             if kind not in _KNOWN:
                 raise NotImplementedError(
                     f"ligand {which}'s system has a {kind} ({f.getName()!r}): a hybrid "
+                    "cannot take it yet")  # fmt: skip
+            if kind == "CustomNonbondedForce" and not _is_pair_table(f):
+                raise NotImplementedError(
+                    f"ligand {which}'s system has a CustomNonbondedForce {f.getName()!r} "
+                    "that is not a pair table of a coarse-grained force field: a hybrid "
                     "cannot take it yet")  # fmt: skip
             if kind == "CustomExternalForce" and f.getEnergyFunction().strip() != "c":
                 raise NotImplementedError(f"ligand {which}'s system has a CustomExternalForce "
@@ -425,10 +537,110 @@ class _Builder:
 
     # --- nonbonded -------------------------------------------------------------------
 
+    def _check_table(self) -> None:
+        """A coarse-grained hybrid needs the merged table, and an all-atom one must
+        not be given one; where there is a table, check it against each state's own."""
+        shifts = []
+        for forces in (self.forces_old, self.forces_new):
+            got = forces.get("CustomNonbondedForce", [])
+            shifts.append(_table_shift(got[0]) if got else None)
+        if shifts[0] is None and shifts[1] is None:
+            if self.table is not None:
+                raise ValueError("a pair table was given, but neither state's Lennard-Jones "
+                                 "comes from one")  # fmt: skip
+            return
+        if None in shifts:
+            raise ValueError("one state's Lennard-Jones comes from a pair table and the "
+                             "other's does not")  # fmt: skip
+        if shifts[0] != shifts[1]:
+            raise ValueError("one state's pair table is shifted to zero at the cutoff and "
+                             "the other's is not")  # fmt: skip
+        if self.table is None:
+            raise ValueError(
+                "these systems carry their Lennard-Jones in a pair table of bead types, so "
+                "the hybrid needs the table both states' beads index into: pass table = "
+                "boonza.fep.cgtable.pair_table(old, new)"
+            )
+        self.lj_shift = bool(shifts[0])
+        for forces, which, index in ((self.forces_old, "A", self.table.old_index),
+                                     (self.forces_new, "B", self.table.new_index)):  # fmt: skip
+            a, b, types = _own_table(forces["CustomNonbondedForce"][0])
+            if len(types) != len(index):
+                raise ValueError(f"state {which}'s pair force holds {len(types)} particles "
+                                 f"where the table places {len(index)}")  # fmt: skip
+            # its own type indices against the merged table's, every pair of the
+            # types it actually uses: a table built from the wrong systems, or merged
+            # by a name that means something else in one of them, shows up here
+            mine = {}
+            for own, merged in zip(types.tolist(), index.tolist(), strict=True):
+                if mine.setdefault(own, merged) != merged:
+                    raise ValueError(f"state {which}'s bead type {own} is two types of the "
+                                     "merged table")  # fmt: skip
+            own = np.array(sorted(mine), np.int64)
+            to = np.array([mine[k] for k in own.tolist()], np.int64)
+            for source, got in ((a, self.table.acoef), (b, self.table.bcoef)):
+                theirs = source[np.ix_(own, own)]
+                ours = got[np.ix_(to, to)]
+                bad = ~np.isclose(theirs, ours, rtol=1e-9, atol=1e-12)
+                if bad.any():
+                    i, j = (int(x[0]) for x in np.nonzero(bad))
+                    raise ValueError(
+                        f"the merged pair table disagrees with state {which}'s own for bead "
+                        f"types {self.table.types[to[i]]!r} and {self.table.types[to[j]]!r}: "
+                        f"{ours[i, j]:g} against {theirs[i, j]:g}"
+                    )
+
+    def _type_of(self, i: int, which: str) -> int:
+        """Bead ``i``'s index into the pair table, in state ``which``.
+
+        A bead only one state has carries that state's type as both indices, so
+        every lookup is a real entry of the table and the state the bead does
+        not belong to is switched off by its epsilon alone.
+        """
+        t, c = self.table, self.cls[i]
+        if c == 2:  # A's own
+            return int(t.old_index[i])
+        if c == 3:  # B's own
+            return int(t.new_index[self.hybrid_to_new[i]])
+        if which == "A":
+            return int(t.old_index[i])
+        return int(t.new_index[self.core[i] if c == 1 else self.env[i]])
+
+    def _lj_particle(self, i: int, a, b) -> list:
+        """The pair force's parameters for particle ``i``: the table's two type
+        indices, or A's and B's sigma and epsilon where there is no table.
+        ``a`` and ``b`` are its (sigma, epsilon) in each state."""
+        uo = 1 if self.cls[i] == 2 else 0
+        un = 1 if self.cls[i] == 3 else 0
+        if self.table is None:
+            return [a[0], a[1], b[0], b[1], uo, un]
+        ta, tb = self._type_of(i, "A"), self._type_of(i, "B")
+        if self.cls[i] == 0 and ta != tb:
+            raise ValueError(
+                f"environment particle {i} is bead type {self.table.types[ta]!r} in state A "
+                f"and {self.table.types[tb]!r} in state B; the environments must be the same"
+            )
+        return [float(ta), float(tb), uo, un]
+
+    def _from_table(self, i: int, j: int, which: str) -> tuple[float, float]:
+        """The (sigma nm, epsilon kJ/mol) the table gives beads ``i`` and ``j`` in
+        state ``which``, for an exception one state has and the other does not."""
+        t = self.table
+        a = float(t.acoef[self._type_of(i, which), self._type_of(j, which)])
+        b = float(t.bcoef[self._type_of(i, which), self._type_of(j, which)])
+        if a <= 0 or b <= 0:
+            return 1.0, 0.0
+        return (a / b) ** (1 / 6), b * b / (4 * a)
+
     def _nonbonded(self):
         mm = self.mm
         old_nb = self.forces_old["NonbondedForce"][0]
         new_nb = self.forces_new["NonbondedForce"][0]
+        tables = [f for forces in (self.forces_old, self.forces_new)
+                  for f in forces.get("CustomNonbondedForce", [])]  # fmt: skip
+        if any(f.getUseLongRangeCorrection() for f in tables):
+            raise ValueError("build the systems without a long-range correction on the pair "
+                             "table: a hybrid cannot carry it")  # fmt: skip
         if old_nb.getUseDispersionCorrection() or new_nb.getUseDispersionCorrection():
             # the ligand's Lennard-Jones leaves the NonbondedForce: its long-range
             # correction would no longer count it (openfe turns it off too)
@@ -447,13 +659,27 @@ class _Builder:
         for p in ("lambda_electrostatics_core", "lambda_sterics_core",
                   "lambda_electrostatics_delete", "lambda_electrostatics_insert"):  # fmt: skip
             nb.addGlobalParameter(p, 0.0)
-        lj = mm.CustomNonbondedForce(_PAIRS)
+        if self.table is not None:  # a coarse-grained force field's pair table
+            rc = _md(old_nb.getCutoffDistance())
+            expression = (_TABLE_PAIRS_SHIFT.replace("RC", repr(rc)) if self.lj_shift
+                          else _TABLE_PAIRS)  # fmt: skip
+            lj = mm.CustomNonbondedForce(expression)
+            a, b = self.table.flat()
+            n_types = self.table.size
+            lj.addTabulatedFunction("acoef", mm.Discrete2DFunction(n_types, n_types, a))
+            lj.addTabulatedFunction("bcoef", mm.Discrete2DFunction(n_types, n_types, b))
+        else:
+            lj = mm.CustomNonbondedForce(_PAIRS)
         lj.addGlobalParameter("softcore_alpha", self.alpha)
         for p in ("lambda_sterics_core", "lambda_electrostatics_core", "lambda_sterics_insert",
                   "lambda_sterics_delete"):  # fmt: skip
             lj.addGlobalParameter(p, 0.0)
-        for p in ("sigmaA", "epsilonA", "sigmaB", "epsilonB", "unique_old", "unique_new"):
-            lj.addPerParticleParameter(p)
+        if self.table is not None:
+            for p in ("tA", "tB", "unique_old", "unique_new"):
+                lj.addPerParticleParameter(p)
+        else:
+            for p in ("sigmaA", "epsilonA", "sigmaB", "epsilonB", "unique_old", "unique_new"):
+                lj.addPerParticleParameter(p)
         if method == nb.NoCutoff:
             lj.setNonbondedMethod(lj.NoCutoff)
         elif method == nb.CutoffNonPeriodic:
@@ -473,33 +699,43 @@ class _Builder:
             c = self.cls[i]
             if c == 0:
                 q, s, e = params(old_nb, i)
-                nb.addParticle(q, s, e)
-                lj.addParticle([s, e, s, e, 0, 0])
+                nb.addParticle(q, s, 0.0 if self.table is not None else e)
+                lj.addParticle(self._lj_particle(i, (s, e), (s, e)))
             elif c == 1:
                 q, s, e = params(old_nb, i)
                 q2, s2, e2 = params(new_nb, self.core[i])
                 nb.addParticle(q, s, 0.0)
                 nb.addParticleParameterOffset("lambda_electrostatics_core", i, q2 - q, 0, 0)
-                lj.addParticle([s, e, s2, e2, 0, 0])
+                lj.addParticle(self._lj_particle(i, (s, e), (s2, e2)))
             elif c == 2:
                 q, s, e = params(old_nb, i)
                 nb.addParticle(q, s, 0.0)
                 nb.addParticleParameterOffset("lambda_electrostatics_delete", i, -q, 0, 0)
-                lj.addParticle([s, e, s, 0.0, 1, 0])
+                lj.addParticle(self._lj_particle(i, (s, e), (s, 0.0)))
             else:
                 q, s, e = params(new_nb, self.hybrid_to_new[i])
                 nb.addParticle(0.0, s, 0.0)
                 nb.addParticleParameterOffset("lambda_electrostatics_insert", i, q, 0, 0)
-                lj.addParticle([s, 0.0, s, e, 0, 1])
+                lj.addParticle(self._lj_particle(i, (s, 0.0), (s, e)))
+            if self.table is not None and e:
+                raise ValueError(f"particle {i} carries Lennard-Jones in the NonbondedForce "
+                                 "as well as in the pair table; it would be counted "
+                                 "twice")  # fmt: skip
         self.nb, self.lj = nb, lj
         self.excluded = set()
         self._exceptions(old_nb, new_nb)
-        for g1, g2 in ((self.uo_h, self.core_h), (self.uo_h, self.env_h),
-                       (self.un_h, self.core_h), (self.un_h, self.env_h),
-                       (self.core_h, self.env_h), (self.core_h, self.core_h),
-                       (self.un_h, self.un_h), (self.uo_h, self.uo_h)):  # fmt: skip
-            if g1 and g2:
-                lj.addInteractionGroup(g1, g2)
+        if self.table is None:
+            for g1, g2 in ((self.uo_h, self.core_h), (self.uo_h, self.env_h),
+                           (self.un_h, self.core_h), (self.un_h, self.env_h),
+                           (self.core_h, self.env_h), (self.core_h, self.core_h),
+                           (self.un_h, self.un_h), (self.uo_h, self.uo_h)):  # fmt: skip
+                if g1 and g2:
+                    lj.addInteractionGroup(g1, g2)
+        # with a pair table every pair goes through this force, the environment's
+        # own included: their Lennard-Jones is the table's too, and the overrides in
+        # it are not what combining a sigma and an epsilon per bead would give.  A
+        # pair of two environment beads carries the same type in both states, so it
+        # is the same energy at every lambda, as it must be
         self.h.addForce(nb)
         nb.setName("hybrid_nonbonded")
         lj.setName("hybrid_sterics")
@@ -540,9 +776,16 @@ class _Builder:
         new_ex = exceptions(new_nb, self.new_to_hybrid)
 
         def mixed(force, i, j):
+            """What a pair of particles that no exception names interacts by: the
+            combining rule, or the pair table where the force field keeps one."""
             qi, si, ei = (_md(x) for x in force.getParticleParameters(i))
             qj, sj, ej = (_md(x) for x in force.getParticleParameters(j))
-            return qi * qj, 0.5 * (si + sj), float(np.sqrt(ei * ej))
+            if self.table is None:
+                return qi * qj, 0.5 * (si + sj), float(np.sqrt(ei * ej))
+            which = "B" if force is new_nb else "A"
+            to_h = self.new_to_hybrid if which == "B" else self.old_to_hybrid
+            s_, e_ = self._from_table(int(to_h[i]), int(to_h[j]), which)
+            return qi * qj, s_, e_
 
         for (a, b), (q, s, e) in old_ex.items():
             c = {int(self.cls[a]), int(self.cls[b])}
