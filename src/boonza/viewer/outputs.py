@@ -738,7 +738,8 @@ class Viewer:
             return self.minimize_design(m, mode or "both", path=path,
                                         restraint=kw.get("restraint", 10.0), rem=rem,
                                         solvent=kw.get("solvent", "rf"),
-                                        pocket=kw.get("pocket", POCKET))  # fmt: skip
+                                        pocket=kw.get("pocket", POCKET),
+                                        rest=kw.get("rest", "frozen"))  # fmt: skip
         protonated = _protonate_if_bare(self.session(m), m)
         out = _merge_prepared(self.session(m).minimize(mode=mode, path=path, rem=rem, **kw),
                               protonated, m)  # fmt: skip
@@ -830,11 +831,13 @@ class Viewer:
 
     def minimize_design(self, m: int, mode: str = "both", path: bool = False,
                         restraint: float = 10.0, rem: bool = False,
-                        solvent: str = "rf", pocket: float = POCKET) -> dict:  # fmt: skip
+                        solvent: str = "rf", pocket: float = POCKET,
+                        rest: str = "frozen") -> dict:  # fmt: skip
         """Minimize design ``m`` in its receptor: ``mode`` both (it and its pocket free),
         all (nothing held), ligand (it alone), pocket (the pocket alone) or protein (all
-        but it); ``pocket``, the distance defining the pocket; the heavy atoms of the rest
-        held by ``restraint`` (kcal/mol/A^2) springs; ``rem``: soft first (boonza.rem).
+        but it); ``pocket``, the distance defining the pocket; the rest frozen, hydrogens
+        too, or with ``rest`` "springs" its heavy atoms held by ``restraint``
+        (kcal/mol/A^2) springs; ``rem``: soft first (boonza.rem).
         Only the design keeps its new positions: the receptor is every design's.  A
         receptor without hydrogens (a PDB entry) gets them first, as Add / Adjust H adds
         them: an edit of it, undone with Undo."""
@@ -863,8 +866,12 @@ class Viewer:
             raise ValueError(
                 f"nothing to move: no pocket residues within {pocket:g} A of the design"
             )
-        # the rest's heavy atoms held by springs; hydrogens are never held
-        held = np.setdiff1d(np.flatnonzero(np.asarray(s.atoms["anum"]) > 1), free)
+        if rest not in ("frozen", "springs"):
+            raise ValueError(f"rest is frozen or springs, not {rest!r}")
+        # the rest does not move; or its heavy atoms are on springs, its hydrogens free
+        frozen = np.setdiff1d(np.arange(s.natoms), free) if rest == "frozen" else None
+        heavy = np.flatnonzero(np.asarray(s.atoms["anum"]) > 1)
+        held = [] if rest == "frozen" else np.setdiff1d(heavy, free)
         key = (r, getattr(rec, "topo_version", 0), keep.tobytes(),
                getattr(design, "topo_version", 0), self.ligandff, self.charge_model)  # fmt: skip
         cached = getattr(design, "_in_receptor", None)
@@ -875,7 +882,7 @@ class Viewer:
         p.positions = np.asarray(s.positions)[np.asarray(p.atoms["view_index"])]
         with design._lock:
             report = minimize(s, restraint=restraint, fixed=[], tethered=held, parameterized=p,
-                              path=path, rem=rem, solvent=solvent)  # fmt: skip
+                              path=path, rem=rem, solvent=solvent, frozen=frozen)  # fmt: skip
             design._remember()
             design.system.positions = np.asarray(s.positions)[n0:]
             out = {**design._changed(topology=False), **report, "mobile": mode,

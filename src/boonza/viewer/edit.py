@@ -921,7 +921,7 @@ def amber_charges(s, forcefields=None) -> tuple[np.ndarray, np.ndarray]:
 def minimize(s, mobile: str | None = None, restraint: float = 10.0, tolerance: float = 10.0,
              max_iterations: int = 0, parameterized=None, log=print, fixed=None,
              tethered=None, path: bool = False, rem: bool = False,
-             solvent: str = "rf") -> dict:  # fmt: skip
+             solvent: str = "rf", frozen=None) -> dict:  # fmt: skip
     """Minimize ``s`` in place: ``mobile`` atoms free, the heavy atoms of the rest held
     to where they are by ``restraint`` (kcal/mol/A^2) springs; hydrogens are free
     everywhere.  ``solvent``: ``rf`` for a reaction field outside 12 A (the default,
@@ -929,7 +929,9 @@ def minimize(s, mobile: str | None = None, restraint: float = 10.0, tolerance: f
     for Generalized Born implicit solvent, which charges for burying a polar atom.
     Or, as Constrain sets them: ``fixed`` atoms do not move at
     all, ``tethered`` ones are held by the springs and the rest is free (hydrogens
-    neither fixed nor held); ``mobile`` is then not needed.  ``tolerance`` in kJ/mol/nm.
+    neither fixed nor held); ``mobile`` is then not needed.  ``frozen`` atoms do not
+    move at all either, and a hydrogen among them stays too: what is far from what is
+    being relaxed, left exactly as it is.  ``tolerance`` in kJ/mol/nm.
     Returns energies (kJ/mol), the RMSD and largest move of the mobile atoms and the
     largest move of a held atom (A).  ``path``: also how it got there, as
     :class:`MinimizationPath` records it (``report["path"]``).  ``rem``: first with
@@ -943,7 +945,7 @@ def minimize(s, mobile: str | None = None, restraint: float = 10.0, tolerance: f
     if not (np.asarray(s.atoms["anum"]) == 1).any():
         raise ValueError("no hydrogens: add them first (an all-atom force field needs them)")
     heavy = np.asarray(s.atoms["anum"]) > 1
-    fix, tether, free = _mobile_masks(s, mobile, fixed, tethered)
+    fix, tether, free = _mobile_masks(s, mobile, fixed, tethered, frozen)
     held = tether & heavy
     p = parameterized if parameterized is not None else parameterize(s, log=log)
     order = np.asarray(p.atoms["view_index"], dtype=np.int64)  # p's atom k is s's order[k]
@@ -1003,6 +1005,7 @@ def minimize(s, mobile: str | None = None, restraint: float = 10.0, tolerance: f
     out = np.asarray(state.getPositions(asNumpy=True).value_in_unit(u.nanometer)) * 10.0
     new = start.copy()
     new[order] = out
+    new[fix] = start[fix]  # to the last digit: not the single precision they came back in
     s.positions = new
     moved = np.linalg.norm(new[free] - start[free], axis=1) if free.any() else np.zeros(1)
     shift = np.linalg.norm(new[held] - start[held], axis=1) if held.any() else np.zeros(1)
@@ -1025,16 +1028,18 @@ def minimize(s, mobile: str | None = None, restraint: float = 10.0, tolerance: f
     }
 
 
-def _mobile_masks(s, mobile, fixed, tethered):
+def _mobile_masks(s, mobile, fixed, tethered, frozen=None):
     """(fix, tether, free) atom masks from either ``mobile`` or Constrain's ``fixed``
-    and ``tethered``; hydrogens are never fixed or held.  What minimize and dynamics
-    both decide the same way."""
+    and ``tethered``; hydrogens are never fixed or held, but for those in ``frozen``
+    (atoms that stay exactly where they are, whatever their element).  What minimize
+    and dynamics both decide the same way."""
     heavy = np.asarray(s.atoms["anum"]) > 1
     fix = np.zeros(s.natoms, bool)
-    if fixed is not None or tethered is not None:
+    if fixed is not None or tethered is not None or frozen is not None:
         tether = np.zeros(s.natoms, bool)
         fix[np.asarray(fixed if fixed is not None else [], np.int64)] = True
         fix &= heavy
+        fix[np.asarray(frozen if frozen is not None else [], np.int64)] = True
         tether[np.asarray(tethered if tethered is not None else [], np.int64)] = True
         tether &= ~fix
         free = ~(fix | tether)
@@ -1087,11 +1092,12 @@ class DynamicsPath:
 def dynamics(s, mobile: str | None = None, restraint: float = 10.0, picoseconds: float = 10.0,
              temperature: float = 300.0, timestep_fs: float = 1.0, minimize_first: bool = True,
              parameterized=None, log=print, fixed=None, tethered=None, path: bool = False,
-             solvent: str = "rf", seed: int = 0) -> dict:  # fmt: skip
+             solvent: str = "rf", seed: int = 0, frozen=None) -> dict:  # fmt: skip
     """Run ``picoseconds`` of Langevin dynamics on ``s`` in place at ``temperature`` K,
     with the same choice of what moves as :func:`minimize` -- ``mobile`` free and the
     rest's heavy atoms held by ``restraint`` (kcal/mol/A^2) springs, or Constrain's
-    ``fixed`` and ``tethered``.  ``solvent`` as :func:`_solvent` takes it.  Bonds are
+    ``fixed`` and ``tethered``, or ``frozen`` (not moving at all, hydrogens too).
+    ``solvent`` as :func:`_solvent` takes it.  Bonds are
     not constrained (a frozen atom may not share a constraint with a moving one), so
     the step is 1 fs by default.  ``minimize_first``: relax the start, so dynamics does
     not begin on a clash.  Returns the energies, the temperature reached, how far atoms
@@ -1105,7 +1111,7 @@ def dynamics(s, mobile: str | None = None, restraint: float = 10.0, picoseconds:
         raise ValueError("no hydrogens: add them first (an all-atom force field needs them)")
     if picoseconds <= 0:
         raise ValueError("picoseconds must be positive")
-    fix, tether, free = _mobile_masks(s, mobile, fixed, tethered)
+    fix, tether, free = _mobile_masks(s, mobile, fixed, tethered, frozen)
     heavy = np.asarray(s.atoms["anum"]) > 1
     held = tether & heavy
     p = parameterized if parameterized is not None else parameterize(s, log=log)
@@ -1164,6 +1170,7 @@ def dynamics(s, mobile: str | None = None, restraint: float = 10.0, picoseconds:
     out = np.asarray(state.getPositions(asNumpy=True).value_in_unit(u.nanometer)) * 10.0
     new = start.copy()
     new[order] = out
+    new[fix] = start[fix]  # to the last digit: not the single precision they came back in
     s.positions = new
     moved = np.linalg.norm(new[free] - start[free], axis=1) if free.any() else np.zeros(1)
     shift = np.linalg.norm(new[held] - start[held], axis=1) if held.any() else np.zeros(1)
