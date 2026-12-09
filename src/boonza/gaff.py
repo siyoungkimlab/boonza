@@ -369,9 +369,7 @@ def pseudopeptide_units(system, forcefields="aa.amber.ff19SB", path=None,
     b = _Builder(system, ffs)
     b.pseudopeptide = "protein"
     b.partial = partial
-    todo = (
-        range(len(b.P.s.residues)) if residues is None else residues
-    )
+    todo = range(len(b.P.s.residues)) if residues is None else residues
     for r in todo:
         if not b.res_atoms[r]:
             continue

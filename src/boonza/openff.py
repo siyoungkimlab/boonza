@@ -223,8 +223,10 @@ def openff_patch(system: System, forcefields=(), *, ligandff: str = DEFAULT, cha
                                      amberhome=amberhome)  # fmt: skip
                 charge = np.asarray(am1.atoms["charge"], float)
             charge = charge + (net - charge.sum()) / len(charge)
-            return (_typed(f, charge, generator, ligandff),
-                    f"OpenFF {ligandff} (openmmforcefields; {name})")
+            return (
+                _typed(f, charge, generator, ligandff),
+                f"OpenFF {ligandff} (openmmforcefields; {name})",
+            )
 
         b.ligand_typer = _typer
         out = b.patch()
