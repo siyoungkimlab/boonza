@@ -1,11 +1,13 @@
-"""Martini lipid bilayers, after insane: lipids on a grid in two leaflets,
-water above and below, ions, and optionally proteins across the membrane."""
+"""Martini membranes, after insane: lipids on a lattice in two leaflets, water
+around them, ions, and optionally proteins across the membrane.  The membrane
+is flat (:func:`bilayer`), a sphere (:func:`vesicle`) or a cylinder
+(:func:`tube`); the three share everything but where the lattice lies."""
 
 from __future__ import annotations
 
 import copy
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -18,6 +20,10 @@ LEVEL = 3.3  # Å between bead levels in a template, as insane stacks them
 SPREAD = 4.0  # Å between a lipid's tails in a template
 ROTATIONS = 12  # turns tried for each lipid
 CORE = 2.5  # Å from the membrane's midplane to the ends of the lipids
+DISTANCE = 30.0  # Å kept between copies of a protein, unless told otherwise
+FOOTPRINT = 2.6  # Å, the radius a bead covers when a protein's area is measured
+LUMEN = 10.0  # Å of room the inner leaflet's heads must leave at a vesicle's centre
+GOLDEN = np.pi * (3 - np.sqrt(5))  # the golden angle: points spread evenly by it
 
 
 @dataclass
@@ -28,6 +34,8 @@ class Lipid:
     names: list
     xyz: np.ndarray  # Å, the deepest bead at z = 0, the head up
     charge: float
+    bonds: list = field(default_factory=list)  # (i, j): bonds, constraints, site parents
+    types: list = field(default_factory=list)  # each bead's type
 
 
 def lipid_templates(itps, names=None) -> dict[str, Lipid]:
@@ -65,7 +73,9 @@ def lipid_templates(itps, names=None) -> dict[str, Lipid]:
                        for t in mol.lines("constraints") if len(t) > 3]  # fmt: skip
         xyz = _place(xyz, constraints, sites)
         charge = sum(float(t[6]) for t in atoms if len(t) > 6)
-        out[name] = Lipid(name, [t[4] for t in atoms], xyz, charge)
+        bonds = sorted({(min(i, j), max(i, j)) for i, j in edges})
+        out[name] = Lipid(name, [t[4] for t in atoms], xyz, charge, bonds,
+                          [t[1] for t in atoms])  # fmt: skip
     missing = set(names or ()) - set(out)
     if missing:
         raise ValueError(f"no topology for {', '.join(sorted(missing))} in the given files")
@@ -161,105 +171,67 @@ def _place(xyz, constraints, sites) -> np.ndarray:
     return out - [0.0, 0.0, out[:, 2].min()]
 
 
-def _counts(fractions: dict, total: int) -> list[str]:
-    """``total`` lipid names in the ratios of ``fractions``, largest remainders first."""
-    names = list(fractions)
-    w = np.array([float(fractions[k]) for k in names])
-    exact = w / w.sum() * total
-    n = np.floor(exact).astype(int)
-    for k in np.argsort(-(exact - n), kind="stable")[: total - n.sum()]:
-        n[k] += 1
-    return [name for name, c in zip(names, n, strict=True) for _ in range(c)]
+def _turn(n) -> np.ndarray:
+    """The rotation taking z to the unit vector ``n`` by the shortest way."""
+    z = np.array([0.0, 0.0, 1.0])
+    v, cos = np.cross(z, n), float(z @ n)
+    if np.linalg.norm(v) < 1e-9:
+        return np.eye(3) if cos > 0 else np.diag([1.0, -1.0, -1.0])
+    k = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
+    return np.eye(3) + k + k @ k / (1 + cos)
 
 
-def bilayer(lipid_itps, upper: dict, lower: dict | None = None, size=100.0,
-            area_per_lipid: float = 60.0, water: float = 25.0, salt: float = 0.15,
-            protein: Martinized | None = None, protein_origin: bool = False,
-            protein_shift: float = 0.0, martini: int = 3,
-            lipid_clash: float = 4.5, seed: int = 0) -> Martinized:  # fmt: skip
-    """A Martini lipid bilayer in water, optionally around proteins, as insane builds one.
+def _sphere_points(n: int) -> np.ndarray:
+    """``n`` unit vectors spread evenly over a sphere, the first of one or two at +z."""
+    if n <= 2:
+        return np.array([[0.0, 0.0, 1.0], [0.0, 0.0, -1.0]])[:n]
+    i = np.arange(n)
+    z = 1 - (2 * i + 1) / n
+    r = np.sqrt(1 - z**2)
+    return np.column_stack([r * np.cos(i * GOLDEN), r * np.sin(i * GOLDEN), z])
 
-    ``upper``/``lower``: lipid name -> share in each leaflet (``lower`` is
-    ``upper`` by default), for molecule types in ``lipid_itps`` (Martini's
-    lipid and sterol topologies).  The membrane is ``size`` Å square (or
-    (x, y)) with lipids on the lattice nearest ``area_per_lipid`` Å² per
-    lipid (counts in the ratios given, rounded), lies in the xy plane with
-    its midplane at the box's center, and has ``water`` Å of water beyond
-    its lipids on each side (and beyond the protein).  Each lipid is a
-    straight template from its topology, turned about z the way, of 12 tried
-    at random, that keeps it farthest from the lipids already around it.
 
-    ``protein``: a martinized system (from :func:`boonza.martinize`),
-    oriented with the membrane normal along z.  Its center goes to the
-    middle of the box; along z, its center goes to the midplane, or with
-    ``protein_origin`` its z = 0 does (as OPM orients structures), then it
-    moves by ``protein_shift`` Å.  Lipids with a bead within
-    ``lipid_clash`` Å of a protein bead are left out.  Water and ions
-    are then added as :func:`boonza.martini.solvate` adds them.
+def _lay(templates, leaves, prot, cell, spacing, lipid_clash, rng) -> list:
+    """The lipids of each leaflet, as (name, beads) lists.
 
-    ``martini``: which Martini the lipid topologies are, 3 or 2.  It picks
-    the water and ions written beside them and the parameter file the
-    topology includes; it does not change how the bilayer is built, which
-    reads every bead and bond from ``lipid_itps``.
+    A leaflet is its lattice sites on the membrane's midsurface, the unit
+    normal at each (toward the heads) and the shares of its lipids.  The
+    sites are visited in a random order; each takes the lipid that is
+    furthest behind its share, turned about its own axis the way, of 12 tried
+    at random, that keeps it farthest from the lipids already around it.  A
+    site whose lipid would touch the protein is left empty and counts for
+    nothing, so the lipids that are placed keep the shares asked for however
+    much of a leaflet the protein takes -- and a protein wider on one side of
+    the membrane simply leaves that leaflet fewer lipids.
     """
-    from . import VERSIONS
-
-    if martini not in VERSIONS:
-        raise ValueError(f"martini must be one of {', '.join(map(str, VERSIONS))}, not {martini!r}")
-    if protein is not None and protein.martini != martini:
-        raise ValueError(f"the protein is Martini {protein.martini}, the membrane Martini "
-                         f"{martini}; they cannot be mixed in one system")  # fmt: skip
     from ..spatial import min_dist2, pairs_within
 
-    lower = upper if lower is None else lower
-    templates = lipid_templates(lipid_itps, set(upper) | set(lower))
-    rng = np.random.default_rng(seed)
-    lx, ly = np.broadcast_to(np.asarray(size, float), (2,))
-    per_row_x = max(1, round(lx / np.sqrt(area_per_lipid)))
-    per_row_y = max(1, round(lx * ly / area_per_lipid / per_row_x))
-    gx, gy = lx / per_row_x, ly / per_row_y
-    sites = np.array([((i + 0.5) * gx, (j + 0.25 + 0.5 * (i % 2)) * gy)
-                      for i in range(per_row_x) for j in range(per_row_y)])  # fmt: skip
-    reach = max(t.xyz[:, 2].max() for t in templates.values()) + CORE  # from the midplane
-    prot = None
-    if protein is not None:
-        if protein.solvent:
-            raise ValueError("the protein is already solvated")
-        prot = np.asarray(protein.positions, float)
-        center = prot.mean(0)
-        if protein_origin:
-            center[2] = 0.0
-        prot = prot - center + [lx / 2, ly / 2, protein_shift]  # midplane at z = 0 for now
-        reach = max(reach, float(np.abs(prot[:, 2]).max()))
-    height = 2 * (reach + water)
-    cell = np.diag([lx, ly, height])
-    mid = height / 2
-    if prot is not None:
-        prot[:, 2] += mid
-
-    # grid sites within two spacings of each other, across the periodic edges
-    dxy = sites[:, None] - sites[None]
-    dxy -= np.round(dxy / [lx, ly]) * [lx, ly]
-    near = [np.flatnonzero(row) for row in (np.hypot(dxy[..., 0], dxy[..., 1])
-                                            < 2.1 * max(gx, gy))]  # fmt: skip
-    box = np.array([lx, ly, height])
-    leaflets, occupied = [], {}  # (leaflet, site) -> beads
-    for leaf, (sign, fractions) in enumerate(((1, upper), (-1, lower))):
-        names = _counts(fractions, len(sites))
-        rng.shuffle(names)
+    box = np.diag(cell)
+    every = np.vstack([sites for sites, _, _ in leaves])
+    near = [[] for _ in every]
+    i, j, _ = pairs_within(every, 2.1 * spacing, cell=cell)
+    for a, b in zip(i.tolist(), j.tolist(), strict=True):
+        near[a].append(b)
+        near[b].append(a)
+    occupied, leaflets, start = {}, [], 0
+    for sites, normals, fractions in leaves:
+        names = list(fractions)
+        share = np.array([float(fractions[k]) for k in names])
+        share = share / share.sum()
+        count = np.zeros(len(names))
         placed = []
-        for k, (name, (x, y)) in enumerate(zip(names, sites, strict=True)):
-            t = templates[name]
-            others = [occupied[key] for key in ((f, q) for f in (0, 1) for q in near[k])
-                      if key in occupied]  # fmt: skip
+        for k in rng.permutation(len(sites)).tolist():
+            pick = int(np.argmax(share * (count.sum() + 1) - count))
+            t = templates[names[pick]]
+            up = (t.xyz + [0.0, 0.0, CORE]) @ _turn(normals[k]).T
+            axis = normals[k]
+            others = [occupied[q] for q in near[start + k] if q in occupied]
             others = np.vstack(others) if others else np.zeros((0, 3))
             best, best_d = None, -1.0
             for a in rng.uniform(0, 2 * np.pi, ROTATIONS):  # the turn clearing the neighbors most
-                rot = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
-                xyz = t.xyz @ rot.T
-                xyz[:, 2] += CORE
-                xyz[:, 2] *= sign  # the lower leaflet upside down
-                xyz += [x, y, mid]
+                # Rodrigues: about the lipid's own axis, which is the normal here
+                xyz = (up * np.cos(a) + np.cross(axis, up) * np.sin(a)
+                       + np.outer(up @ axis, axis) * (1 - np.cos(a))) + sites[k]  # fmt: skip
                 if not len(others):
                     best = xyz
                     break
@@ -271,15 +243,93 @@ def bilayer(lipid_itps, upper: dict, lower: dict | None = None, size=100.0,
             if prot is not None and (min_dist2(best, prot, lipid_clash, cell=cell)
                                      < lipid_clash**2).any():  # fmt: skip
                 continue
-            occupied[(leaf, k)] = best
-            placed.append((name, best))
+            occupied[start + k] = best
+            count[pick] += 1
+            placed.append((names[pick], best))
         leaflets.append(placed)
+        start += len(sites)
+    return leaflets
 
+
+def _footprint(local, lo: float, hi: float) -> float:
+    """Å² a protein covers in the slab ``lo < z < hi`` of the membrane, seen along
+    the normal: its beads there as discs, and what they enclose (a pore is the
+    protein's, not room for a lipid).  ``local`` has z along the normal."""
+    from collections import deque
+
+    xy = local[(local[:, 2] > lo) & (local[:, 2] < hi)][:, :2]
+    if not len(xy):
+        return 0.0
+    pad = int(np.ceil(FOOTPRINT)) + 2
+    origin = np.floor(xy.min(0)) - pad
+    shape = (np.ceil(xy.max(0)) - origin).astype(int) + pad + 1
+    gx, gy = np.meshgrid(np.arange(shape[0]) + origin[0], np.arange(shape[1]) + origin[1],
+                         indexing="ij")  # fmt: skip
+    covered = np.zeros(shape, bool)
+    for x, y in xy:
+        covered |= (gx - x) ** 2 + (gy - y) ** 2 < FOOTPRINT**2
+    outside = np.zeros(shape, bool)  # what the border reaches without crossing the protein
+    outside[0, 0] = True
+    todo = deque([(0, 0)])
+    while todo:
+        a, b = todo.popleft()
+        for c, d in ((a + 1, b), (a - 1, b), (a, b + 1), (a, b - 1)):
+            if 0 <= c < shape[0] and 0 <= d < shape[1] and not covered[c, d] and not outside[c, d]:
+                outside[c, d] = True
+                todo.append((c, d))
+    return float((~outside).sum())  # a 1 Å grid: cells are Å²
+
+
+def _local(protein: Martinized, protein_origin: bool, protein_shift: float) -> np.ndarray:
+    """The protein's beads about the point of the membrane it sits at: its center
+    in x and y, and along z its center or, with ``protein_origin``, its z = 0."""
+    if protein.solvent:
+        raise ValueError("the protein is already solvated")
+    x = np.asarray(protein.positions, float)
+    center = x.mean(0)
+    if protein_origin:
+        center[2] = 0.0
+    return x - center + [0.0, 0.0, protein_shift]
+
+
+def _apart(points, periods, need: float, copies: int, grow: str) -> None:
+    """Refuse copies whose centers are closer than ``need``.  ``periods`` is the
+    box's edge along each axis the membrane is continuous through, else 0: a
+    copy meets the others' images there, and its own."""
+    from ..spatial import pairs_within
+
+    shifts = np.array(list(np.ndindex(3, 3, 3)), float) - 1
+    shifts = np.unique(shifts * np.asarray(periods, float), axis=0)
+    images = np.vstack([np.asarray(points, float) + s for s in shifts])
+    _, _, d2 = pairs_within(images, need - 1e-6)
+    if len(d2):
+        raise ValueError(f"{copies} cop{'y' if copies == 1 else 'ies'} of the protein would sit "
+                         f"{np.sqrt(d2.min()) / 10:.1f} nm apart, center to center, where "
+                         f"{need / 10:.1f} nm are needed (its width and the distance to keep): "
+                         f"{grow}, or ask for fewer")  # fmt: skip
+
+
+def _fill(templates, lipid_itps, leaves, labels, height, cell, protein, placed, areas,
+          salt, martini, lipid_clash, spacing, seed, shape: dict) -> Martinized:  # fmt: skip
+    """Lipids on ``leaves``, then water and ions: what the shapes have in common.
+
+    ``height`` gives a point's distance from the midsurface, positive on the
+    first leaflet's side; ``placed`` is the protein's copies where they go,
+    each in the protein's own bead order.
+    """
+    from ..spatial import min_dist2, pairs_within
+
+    rng = np.random.default_rng(seed)
+    prot = np.vstack(placed) if placed else None
+    leaflets = _lay(templates, leaves, prot, cell, spacing, lipid_clash, rng)
     lipids = [xyz for leaflet in leaflets for _, xyz in leaflet]
+    if not lipids:
+        raise ValueError("no lipid fits: the membrane is too small for what is put in it")
     solute = np.vstack(([prot] if prot is not None else []) + lipids)
-    top_z, bottom_z = max(x[:, 2].max() for x in lipids), min(x[:, 2].min() for x in lipids)
-    w = _tile(np.array([lx, ly, height]))
-    w = w[(w[:, 2] > top_z) | (w[:, 2] < bottom_z)]  # no water inside the membrane
+    h = height(np.vstack(lipids))
+    w = _tile(np.diag(cell))
+    hw = height(w)
+    w = w[(hw > h.max()) | (hw < h.min())]  # no water inside the membrane
     w = w[min_dist2(w, solute, CLASH, cell=cell) > CLASH**2]
     i, j, _ = pairs_within(w, SEAM, cell=cell)
     gone = np.zeros(len(w), bool)
@@ -288,7 +338,8 @@ def bilayer(lipid_itps, upper: dict, lower: dict | None = None, size=100.0,
             gone[b] = True
     w = w[~gone]
 
-    charge = 0.0 if protein is None else sum(
+    copies = len(placed)
+    charge = 0.0 if protein is None else copies * sum(
         count * sum(float(n["charge"]) for n in mol.nodes)
         for mol, count in zip(protein.molecules, protein.molecule_copies, strict=True))  # fmt: skip
     charge += sum(templates[name].charge for leaflet in leaflets for name, _ in leaflet)
@@ -304,22 +355,263 @@ def bilayer(lipid_itps, upper: dict, lower: dict | None = None, size=100.0,
     na, cl = w[picked[:n_na]], w[picked[n_na:]]
     w = np.delete(w, picked, axis=0)
 
-    out = copy.deepcopy(protein) if protein is not None else Martinized([], np.zeros((0, 3)),
-                                                                        None)  # fmt: skip
-    if protein is not None:
-        shift = (prot.mean(0) - np.asarray(protein.positions).mean(0)) / 10  # nm
-        for mol in out.molecules:
-            mol.positions = [np.asarray(p) + shift for p in mol.positions]
-    blocks, groups = [] if prot is None else [prot], []
-    for leaflet in leaflets:  # lipids of one kind together, leaflet by leaflet
-        for name in dict.fromkeys(n for n, _ in leaflet):
+    blocks = []
+    if protein is None:
+        out = Martinized([], np.zeros((0, 3)), None)
+    else:
+        # copies of a molecule follow one another in a topology, so the beads go
+        # molecule by molecule, each one's copies together
+        out = copy.deepcopy(protein)
+        start = 0
+        for mol, count in zip(out.molecules, protein.molecule_copies, strict=True):
+            n = count * len(mol.nodes)
+            blocks += [x[start : start + n] for x in placed]
+            mol.positions = list(placed[0][start : start + len(mol.nodes)] / 10)  # nm
+            start += n
+        if copies > 1:
+            out.copies = [c * copies for c in protein.molecule_copies]
+    groups, report = [], []
+    for label, leaflet, (sites, _, _), area in zip(labels, leaflets, leaves, areas, strict=True):
+        counts: dict[str, int] = {}
+        for name in dict.fromkeys(n for n, _ in leaflet):  # lipids of one kind together
             same = [xyz for n, xyz in leaflet if n == name]
             blocks += same
             groups.append((name, len(same), templates[name].names))
+            counts[name] = len(same)
+        report.append({"leaflet": label, "lipids": counts, "sites": len(sites),
+                       "protein_area": round(area * copies, 1)})  # fmt: skip
     out.positions = np.vstack([*blocks, w, na, cl])
     out.cell = cell
     out.lipids = groups
     out.includes = [Path(p).resolve() for p in lipid_itps]
     out.solvent = [("W", len(w)), ("NA", len(na)), ("CL", len(cl))]
     out.martini = martini
+    out.membrane = {**shape, "copies": copies, "leaflets": report}
     return out
+
+
+def _start(lipid_itps, first, second, protein, martini, copies):
+    from . import VERSIONS
+
+    if martini not in VERSIONS:
+        raise ValueError(f"martini must be one of {', '.join(map(str, VERSIONS))}, not {martini!r}")
+    if protein is not None and protein.martini != martini:
+        raise ValueError(f"the protein is Martini {protein.martini}, the membrane Martini "
+                         f"{martini}; they cannot be mixed in one system")  # fmt: skip
+    if copies < 1 or (copies > 1 and protein is None):
+        raise ValueError("'copies' counts the protein in the membrane: one or more of one given")
+    if copies > 1 and protein.go is not None:
+        raise ValueError("a Go model's contacts are written between bead types, so copies of "
+                         "the protein would be drawn to each other by them: build one copy, "
+                         "or the copies with an elastic network")  # fmt: skip
+    second = first if second is None else second
+    templates = lipid_templates(lipid_itps, set(first) | set(second))
+    reach = max(t.xyz[:, 2].max() for t in templates.values()) + CORE  # from the midsurface
+    return second, templates, float(reach)
+
+
+def _areas(local, reach: float) -> list[float]:
+    return [0.0, 0.0] if local is None else [_footprint(local, 0.0, reach),
+                                             _footprint(local, -reach, 0.0)]  # fmt: skip
+
+
+def bilayer(lipid_itps, upper: dict, lower: dict | None = None, size=None,
+            area_per_lipid: float = 60.0, water: float = 25.0, salt: float = 0.15,
+            protein: Martinized | None = None, protein_origin: bool = False,
+            protein_shift: float = 0.0, martini: int = 3,
+            lipid_clash: float = 4.5, seed: int = 0, copies: int = 1,
+            protein_distance: float | None = None) -> Martinized:  # fmt: skip
+    """A Martini lipid bilayer in water, optionally around proteins, as insane builds one.
+
+    ``upper``/``lower``: lipid name -> share in each leaflet (``lower`` is
+    ``upper`` by default), for molecule types in ``lipid_itps`` (Martini's
+    lipid and sterol topologies).  The membrane is ``size`` Å square (or
+    (x, y)) with lipids on the lattice nearest ``area_per_lipid`` Å² per
+    lipid, lies in the xy plane with its midplane at the box's center, and
+    has ``water`` Å of water beyond its lipids on each side (and beyond the
+    protein).  Each lipid is a straight template from its topology, turned
+    about its axis the way, of 12 tried at random, that keeps it farthest
+    from the lipids already around it.
+
+    ``protein``: a martinized system (from :func:`boonza.martinize`),
+    oriented with the membrane normal along z.  Its center goes to the
+    middle of the box; along z, its center goes to the midplane, or with
+    ``protein_origin`` its z = 0 does (as OPM orients structures), then it
+    moves by ``protein_shift`` Å.  Lipids with a bead within
+    ``lipid_clash`` Å of a protein bead are left out, leaflet by leaflet:
+    the lipids that remain keep the shares asked for, so a protein that
+    takes more of one leaflet than of the other leaves that leaflet fewer
+    lipids of the same composition.  The result's ``membrane`` says what was
+    built: each leaflet's lipids and the area the protein covers in it.
+    Water and ions are then added as :func:`boonza.martini.solvate` adds them.
+
+    ``copies`` of the protein go on a grid, as square as their number allows,
+    with ``protein_distance`` Å (30 by default) at least between one copy and
+    the next -- and between a copy and its own periodic image, which is what
+    the distance means for a single protein.  A copy's width is that of the
+    circle around it, so the distance holds however the copies turn.  Without
+    ``size`` the membrane is as large as the copies need (100 Å at least); a
+    ``size`` too small for them is an error.  For one protein the distance is
+    asked for only when ``protein_distance`` is given.
+
+    ``martini``: which Martini the lipid topologies are, 3 or 2.  It picks
+    the water and ions written beside them and the parameter file the
+    topology includes; it does not change how the bilayer is built, which
+    reads every bead and bond from ``lipid_itps``.
+    """
+    lower, templates, reach = _start(lipid_itps, upper, lower, protein, martini, copies)
+    local = None if protein is None else _local(protein, protein_origin, protein_shift)
+    nx = int(np.ceil(np.sqrt(copies)))
+    ny = int(np.ceil(copies / nx))
+    need = None
+    if local is not None and (copies > 1 or protein_distance is not None):
+        width = 2 * float(np.hypot(local[:, 0], local[:, 1]).max())
+        need = width + (DISTANCE if protein_distance is None else protein_distance)
+    if size is None:
+        lx, ly = (100.0, 100.0) if need is None else (max(100.0, nx * need),
+                                                      max(100.0, ny * need))  # fmt: skip
+    else:
+        lx, ly = np.broadcast_to(np.asarray(size, float), (2,))
+    per_row_x = max(1, round(lx / np.sqrt(area_per_lipid)))
+    per_row_y = max(1, round(lx * ly / area_per_lipid / per_row_x))
+    gx, gy = lx / per_row_x, ly / per_row_y
+    height = 2 * (max(reach, 0.0 if local is None else float(np.abs(local[:, 2]).max())) + water)
+    mid = height / 2
+    cell = np.diag([lx, ly, height])
+    sites = np.array([((i + 0.5) * gx, (j + 0.25 + 0.5 * (i % 2)) * gy, mid)
+                      for i in range(per_row_x) for j in range(per_row_y)])  # fmt: skip
+    up = np.tile([0.0, 0.0, 1.0], (len(sites), 1))
+    placed = []
+    if local is not None:
+        centers = [np.array([(k % nx + 0.5) * lx / nx, (k // nx + 0.5) * ly / ny, mid])
+                   for k in range(copies)]  # fmt: skip
+        if need is not None:
+            fits = f"{nx * need / 10:.1f} x {ny * need / 10:.1f} nm"
+            _apart(centers, [lx, ly, 0.0], need, copies, f"make the membrane {fits} at least")
+        placed = [local + c for c in centers]
+    return _fill(templates, lipid_itps, [(sites, up, upper), (sites, -up, lower)],
+                 ("upper", "lower"), lambda x: x[:, 2] - mid, cell, protein, placed,
+                 _areas(local, reach), salt, martini, lipid_clash, max(gx, gy), seed,
+                 {"shape": "bilayer", "size": [float(lx), float(ly)]})  # fmt: skip
+
+
+def vesicle(lipid_itps, outer: dict, inner: dict | None = None, radius: float = 80.0,
+            area_per_lipid: float = 60.0, water: float = 25.0, salt: float = 0.15,
+            protein: Martinized | None = None, protein_origin: bool = False,
+            protein_shift: float = 0.0, martini: int = 3,
+            lipid_clash: float = 4.5, seed: int = 0, copies: int = 1,
+            protein_distance: float | None = None) -> Martinized:  # fmt: skip
+    """A Martini vesicle in a cube of water: a bilayer closed on itself.
+
+    ``radius`` (Å) is that of the midsurface, where the two leaflets meet.
+    ``outer``/``inner`` are the leaflets' lipids, as :func:`bilayer`'s
+    ``upper``/``lower``.  A leaflet's lipids are spread evenly over the
+    sphere, as many as ``area_per_lipid`` allows on the surface through the
+    middle of that leaflet -- so the outer leaflet holds more lipids than the
+    inner one, by more the smaller the vesicle.  Water fills the cube,
+    ``water`` Å beyond the vesicle on every side, and the vesicle's inside.
+
+    ``protein``: as for :func:`bilayer`, with its z the membrane normal and
+    +z the outside.  One copy sits at the vesicle's +z pole; ``copies`` are
+    spread evenly over the sphere, each turned so that its own z points
+    outward, and ``protein_distance`` Å (30 by default) at least are kept
+    between the circles around them.
+
+    The numbers inside a vesicle are fixed once it is closed: neither water
+    nor lipids cross the membrane in a simulation of ordinary length, so the
+    lipids of the two leaflets and the water enclosed stay what was built.
+    """
+    inner, templates, reach = _start(lipid_itps, outer, inner, protein, martini, copies)
+    if radius < reach + LUMEN:
+        least = (reach + LUMEN) / 10
+        raise ValueError(f"a vesicle of these lipids needs a radius of {least:.1f} nm at least; "
+                         f"{radius / 10:.1f} leaves the inner leaflet no room")  # fmt: skip
+    local = None if protein is None else _local(protein, protein_origin, protein_shift)
+    out = max(reach, 0.0 if local is None else float(local[:, 2].max()))
+    edge = 2 * (radius + out + water)
+    cell = np.diag([edge] * 3)
+    center = np.full(3, edge / 2)
+    middle = reach / 2  # of a leaflet, from the midsurface: where its area is counted
+    leaves = []
+    for sign, fractions in ((1, outer), (-1, inner)):
+        n = max(1, round(4 * np.pi * (radius + sign * middle) ** 2 / area_per_lipid))
+        normals = _sphere_points(n)
+        leaves.append((center + radius * normals, sign * normals, fractions))
+    placed = []
+    if local is not None:
+        normals = _sphere_points(copies)
+        width = 2 * float(np.hypot(local[:, 0], local[:, 1]).max())
+        need = width + (DISTANCE if protein_distance is None else protein_distance)
+        if copies > 1:
+            _apart(center + radius * normals, [0.0] * 3, need, copies, "make the vesicle larger")
+        placed = [local @ _turn(n).T + center + radius * n for n in normals]
+    return _fill(templates, lipid_itps, leaves, ("outer", "inner"),
+                 lambda x: np.linalg.norm(x - center, axis=1) - radius, cell, protein, placed,
+                 _areas(local, reach), salt, martini, lipid_clash, np.sqrt(area_per_lipid), seed,
+                 {"shape": "vesicle", "radius": float(radius)})  # fmt: skip
+
+
+def tube(lipid_itps, outer: dict, inner: dict | None = None, radius: float = 50.0,
+         length: float = 100.0, area_per_lipid: float = 60.0, water: float = 25.0,
+         salt: float = 0.15, protein: Martinized | None = None,
+         protein_origin: bool = False, protein_shift: float = 0.0, martini: int = 3,
+         lipid_clash: float = 4.5, seed: int = 0, copies: int = 1,
+         protein_distance: float | None = None) -> Martinized:  # fmt: skip
+    """A Martini membrane tube: a bilayer rolled into a cylinder along z.
+
+    ``radius`` (Å) is that of the midsurface and ``length`` the box's z, which
+    the tube spans, so it is endless through the periodic boundary.
+    ``outer``/``inner`` and the count of lipids in each leaflet are as for
+    :func:`vesicle`: ``area_per_lipid`` on the surface through the middle of
+    the leaflet.  Water fills the inside of the tube and the box around it,
+    ``water`` Å beyond the lipids in x and y.
+
+    ``protein``: as for :func:`bilayer`, with its z the membrane normal, +z
+    the outside and its x along the tube.  ``copies`` wind around the tube,
+    evenly along it and a golden angle apart around it, at least
+    ``protein_distance`` Å (30 by default) between the circles around them;
+    for one protein that is asked of its periodic images along the tube, and
+    only when ``protein_distance`` is given.
+    """
+    inner, templates, reach = _start(lipid_itps, outer, inner, protein, martini, copies)
+    if radius < reach + LUMEN:
+        least = (reach + LUMEN) / 10
+        raise ValueError(f"a tube of these lipids needs a radius of {least:.1f} nm at least; "
+                         f"{radius / 10:.1f} leaves the inner leaflet no room")  # fmt: skip
+    local = None if protein is None else _local(protein, protein_origin, protein_shift)
+    out = max(reach, 0.0 if local is None else float(local[:, 2].max()))
+    edge = 2 * (radius + out + water)
+    cell = np.diag([edge, edge, length])
+    axis = np.array([edge / 2, edge / 2, 0.0])
+    middle = reach / 2
+    spacing = np.sqrt(area_per_lipid)
+    leaves = []
+    for sign, fractions in ((1, outer), (-1, inner)):
+        around = 2 * np.pi * (radius + sign * middle)
+        ring = max(3, round(around / spacing))
+        rows = max(1, round(around * length / area_per_lipid / ring))
+        a = np.array([2 * np.pi * (i + 0.5 * (j % 2)) / ring
+                      for j in range(rows) for i in range(ring)])  # fmt: skip
+        z = np.repeat((np.arange(rows) + 0.5) * length / rows, ring)
+        normals = np.column_stack([np.cos(a), np.sin(a), np.zeros(len(a))])
+        leaves.append((axis + radius * normals + np.outer(z, [0, 0, 1]), sign * normals,
+                       fractions))  # fmt: skip
+    placed = []
+    if local is not None:
+        k = np.arange(copies)
+        a = k * GOLDEN
+        normals = np.column_stack([np.cos(a), np.sin(a), np.zeros(copies)])
+        centers = axis + radius * normals + np.outer((k + 0.5) * length / copies, [0, 0, 1])
+        if copies > 1 or protein_distance is not None:
+            width = 2 * float(np.hypot(local[:, 0], local[:, 1]).max())
+            need = width + (DISTANCE if protein_distance is None else protein_distance)
+            _apart(centers, [0.0, 0.0, length], need, copies, "make the tube longer or wider")
+        along = np.array([0.0, 0.0, 1.0])
+        # the protein's x along the tube, its z outward: columns are where x, y, z go
+        placed = [local @ np.column_stack([along, np.cross(n, along), n]).T + c
+                  for n, c in zip(normals, centers, strict=True)]  # fmt: skip
+    return _fill(templates, lipid_itps, leaves, ("outer", "inner"),
+                 lambda x: np.hypot(x[:, 0] - axis[0], x[:, 1] - axis[1]) - radius, cell,
+                 protein, placed, _areas(local, reach), salt, martini, lipid_clash, spacing,
+                 seed, {"shape": "tube", "radius": float(radius),
+                        "length": float(length)})  # fmt: skip

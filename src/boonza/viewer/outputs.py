@@ -38,7 +38,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .session import CG_SOLVENT, IONS, LIGAND, POCKET, POLAR, Session
+from .session import CG_IONS, CG_POLYMER, CG_SOLVENT, IONS, LIGAND, POCKET, POLAR, Session
 
 #: what poses are fitted on: alpha carbons, or a coarse-grained protein's
 #: backbone beads (Martini BB, SIRAH GC), as boonza modes fits its medoids
@@ -109,6 +109,21 @@ class Model:
         if self.receptor is not None:
             out["receptor"] = self.receptor
         return out
+
+
+#: the membranes Build | Membrane Builder makes, and the force fields it makes them in
+MEMBRANE_SHAPES = ("bilayer", "vesicle", "tube")
+MEMBRANE_MODELS = {"martini3": 3, "martini2": 2}
+
+
+def _membrane_model(model: str) -> int:
+    if model == "aa":
+        raise ValueError("an all-atom membrane is not built yet: build it in Martini 3, which "
+                         "is what it will be equilibrated in and mapped back from")  # fmt: skip
+    if model not in MEMBRANE_MODELS:
+        raise ValueError(f"a membrane is built in one of {', '.join(MEMBRANE_MODELS)}, "
+                         f"not {model!r}")  # fmt: skip
+    return MEMBRANE_MODELS[model]
 
 
 class Viewer:
@@ -344,6 +359,100 @@ class Viewer:
         self.models.append(Model(name, lambda: session, group="built", _session=session))
         return [len(self.models) - 1]
 
+    def lipids(self, model: str = "martini3") -> list[dict]:
+        """The lipids a membrane of ``model`` can be made of: every molecule of the lipid
+        topologies boonza carries for that force field, read from the files themselves,
+        each with the beads it has there (names, types, a straight layout and the bonds),
+        so the page can list them and draw the one being considered.  POPC is not the
+        same molecule in Martini 2, in Martini 3 and in atoms, which is why the list is
+        the force field's own and is read again for each."""
+        from .. import martini as mt
+
+        version = _membrane_model(model)
+        cache = self.__dict__.setdefault("_lipids", {})
+        if version not in cache:
+            itps = [str(q) for q in mt.parameters(*mt.LIPIDS_FOR[version])]
+            cache[version] = [
+                {"name": t.name, "charge": round(t.charge, 3), "beads": t.names,
+                 "types": t.types, "xyz": np.round(t.xyz, 2).ravel().tolist(),
+                 "bonds": [list(b) for b in t.bonds]}
+                for t in mt.lipid_templates(itps).values()]  # fmt: skip
+        return cache[version]
+
+    def build_membrane(self, shape: str = "bilayer", model: str = "martini3",
+                       upper: dict | None = None, lower: dict | None = None,
+                       protein: int | None = None, frame: int = 0, copies: int = 1,
+                       distance: float = 3.0, size=None, radius: float = 8.0,
+                       length: float = 10.0, area_per_lipid: float = 60.0,
+                       water: float = 2.5, salt: float = 0.15, elastic: bool = True,
+                       folder: str = "", seed: int = 0) -> tuple[list[int], dict]:  # fmt: skip
+        """A new model of a coarse-grained membrane in water: a flat bilayer, a vesicle
+        or a tube (:data:`MEMBRANE_SHAPES`) of ``upper``/``lower`` (lipid -> share; the
+        outer and inner leaflets of a curved one), as :func:`boonza.martini.bilayer`,
+        ``vesicle`` and ``tube`` build them.  Lengths are in nm.
+
+        ``protein`` is the model to put in it: an all-atom structure, coarse-grained
+        here (with an elastic network unless ``elastic`` is off) where it is in
+        ``frame``, taken to be oriented as the membrane guides show -- its z the
+        membrane normal, its z = 0 the midplane, +z the outside of a curved membrane.
+        ``copies`` of it are ``distance`` nm apart at least.
+
+        With ``folder`` the system is also written there as boonza md runs it
+        (``cg.dms``, the topology and ``view.dms``).  Returns the new model and what
+        was built: each leaflet's lipids and the area the protein covers in it."""
+        from .. import martini as mt
+        from ..io import save
+
+        version = _membrane_model(model)
+        if shape not in MEMBRANE_SHAPES:
+            raise ValueError(f"a membrane is one of {', '.join(MEMBRANE_SHAPES)}, not {shape!r}")
+        if not upper:
+            raise ValueError("give the lipids of the membrane, e.g. POPC")
+        itps = [str(q) for q in mt.parameters(*mt.LIPIDS_FOR[version])]
+        cg = None
+        if protein is not None:
+            a = self.session(int(protein))
+            if a.cg:
+                raise ValueError(f"{self.models[int(protein)].name} is coarse-grained already: "
+                                 "a membrane is built around the all-atom structure, which is "
+                                 "coarse-grained for it")  # fmt: skip
+            cg = mt.martinize(self._piece(int(protein), None, frame), elastic=bool(elastic),
+                              forcefield=mt.FORCEFIELD_FOR[version])  # fmt: skip
+        common = {"area_per_lipid": float(area_per_lipid), "water": 10 * float(water),
+                  "salt": float(salt), "protein": cg, "protein_origin": True,
+                  "martini": version, "seed": int(seed), "copies": int(copies),
+                  "protein_distance": 10 * float(distance) if cg is not None else None}  # fmt: skip
+        if shape == "bilayer":
+            xy = [10 * float(v) for v in (size or [])]
+            size = None if not xy else xy[0] if len(xy) == 1 else tuple(xy[:2])
+            built = mt.bilayer(itps, upper, lower or None, size=size, **common)
+        elif shape == "vesicle":
+            built = mt.vesicle(itps, upper, lower or None, radius=10 * float(radius), **common)
+        else:
+            built = mt.tube(itps, upper, lower or None, radius=10 * float(radius),
+                            length=10 * float(length), **common)  # fmt: skip
+        system = built.system()
+        viewing = built.for_viewing(system)
+        report = {**built.membrane, "model": f"Martini {version}", "beads": int(built.nbeads),
+                  "box": [round(float(v) / 10, 2) for v in np.diag(built.cell)],
+                  "solvent": dict(built.solvent)}  # fmt: skip
+        if folder:
+            d = Path(folder).expanduser()
+            built.save(d, system=system)
+            save(viewing, d / "view.dms")
+            report["folder"] = str(d)
+        base = shape if protein is None else f"{self.models[int(protein)].name} in a {shape}"
+        # the lipids are the membrane, not ligands of the protein: drawn by kind, with
+        # no binding site picked out around each of them
+        reps = [(CG_POLYMER, "cartoon", "chain", "protein"),
+                (f"not {CG_POLYMER} and not resname {CG_SOLVENT}", "sticks", "resname", "lipids"),
+                (f"resname {CG_IONS}", "spheres", "resname", "ions")]  # fmt: skip
+        reps = [{"sel": sel, "style": style, "color": color, "label": label}
+                for sel, style, color, label in reps if len(viewing.select(sel))]  # fmt: skip
+        names = " ".join(dict.fromkeys(name for name, _, _ in built.lipids))
+        ligand = f"not {CG_POLYMER} and not resname {CG_SOLVENT} {names}"
+        return [self._add_piece(viewing, base, "built", True, reps, ligand)], report
+
     def upload(self, name: str, data: bytes) -> list[int]:
         """A file the page sent (dropped or picked in the browser): written to a folder
         of its own, opened, and saved by default where boonza view was started."""
@@ -397,19 +506,19 @@ class Viewer:
         piece.positions = pos if ids is None else pos[ids]
         return piece
 
-    def _add_piece(self, piece, name: str, group: str, cg: bool) -> int:
+    def _add_piece(self, piece, name: str, group: str, cg: bool, reps=None,
+                   ligand: str | None = None) -> int:  # fmt: skip
         """A new model of ``piece``.  A stretch of chain gets the cartoon and all that goes
         with it; a few residues have too little to draw a ribbon of, and would come up
         empty, so they are drawn as their atoms."""
         from ..analyze import chain_residues
 
-        reps = None
-        if not cg and len(chain_residues(piece)) < MIN_RIBBON:
+        if reps is None and not cg and len(chain_residues(piece)) < MIN_RIBBON:
             reps = [{"sel": "all", "style": "sticks", "color": "element"}]
         names = {m.name for m in self.models if not m.closed}
         tries = itertools.chain([name], (f"{name} {k}" for k in itertools.count(2)))
         unique = next(x for x in tries if x not in names)
-        session = Session(piece, title=unique, reps=reps, cg=cg)
+        session = Session(piece, title=unique, reps=reps, cg=cg, ligand=ligand)
         self.models.append(Model(unique, lambda: session, group=group, _session=session))
         return len(self.models) - 1
 

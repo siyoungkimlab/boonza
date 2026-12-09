@@ -631,6 +631,122 @@ def _to_z(axis):
     return np.eye(3) + k + k @ k / (1 + c)
 
 
+def _helix_across():
+    p = martinize(boonza.peptide("AAAAAAAAAAAAAAAAAAAA"), ss="H" * 20)
+    x = p.positions
+    p.positions = (x - x.mean(0)) @ _to_z(np.linalg.svd(x - x.mean(0))[2][0]).T
+    return p
+
+
+def test_a_bilayer_keeps_its_shares_around_copies_of_a_protein(toy_lipids):
+    """Copies of the protein go on a grid, a distance apart that counts the periodic
+    images too; a membrane given no size is as large as they need, and one too small is
+    refused.  A site the protein takes is left out before the lipids are counted, so
+    what is placed keeps the shares asked for in each leaflet."""
+    from boonza.martini import bilayer
+    from boonza.spatial import min_dist2
+
+    p = _helix_across()
+    m = bilayer([toy_lipids], {"TLP": 3, "STR": 1}, {"TLP": 1, "STR": 1}, water=10.0,
+                protein=p, copies=4, protein_distance=40.0)  # fmt: skip
+    assert m.copies == [4] and "TLP" in m.top("martini.itp")
+    prot = m.positions[: 4 * p.nbeads].reshape(4, p.nbeads, 3)
+    centers = prot.mean(1)
+    box = np.diag(m.cell)
+    assert box[0] == box[1] >= 100.0
+    d = centers[:, None] - centers[None]
+    d -= np.round(d / box) * box
+    apart = np.linalg.norm(d[..., :2], axis=-1)[np.triu_indices(4, 1)]
+    width = 2 * np.hypot(*(p.positions[:, :2] - p.positions[:, :2].mean(0)).T).max()
+    assert apart.min() >= width + 40.0 - 1e-6
+    assert centers[:, 2] == pytest.approx(np.full(4, box[2] / 2))
+    upper, lower = m.membrane["leaflets"]
+    assert m.membrane["shape"] == "bilayer" and m.membrane["copies"] == 4
+    assert sum(upper["lipids"].values()) < upper["sites"]  # the helices took some
+    assert abs(upper["lipids"]["TLP"] - 3 * upper["lipids"]["STR"]) <= 3
+    assert abs(lower["lipids"]["TLP"] - lower["lipids"]["STR"]) <= 1
+    assert upper["protein_area"] > 4 * 40 and lower["protein_area"] > 4 * 40  # Å², 4 helices
+    nlip = sum(c * len(b) for _, c, b in m.lipids)
+    lipids = m.positions[4 * p.nbeads : 4 * p.nbeads + nlip]
+    assert (min_dist2(lipids, m.positions[: 4 * p.nbeads], 4.5, cell=m.cell) >= 4.5**2 - 1e-3).all()
+    with pytest.raises(ValueError, match="make the membrane .* nm at least"):
+        bilayer([toy_lipids], {"TLP": 1}, size=60.0, protein=p, copies=4, protein_distance=40.0)
+    with pytest.raises(ValueError, match="copies"):
+        bilayer([toy_lipids], {"TLP": 1}, copies=2)
+    # one protein is asked to keep a distance (from its own images) only when one is given
+    bilayer([toy_lipids], {"TLP": 1}, size=30.0, water=10.0, protein=p)
+    with pytest.raises(ValueError, match="1 copy of the protein"):
+        bilayer([toy_lipids], {"TLP": 1}, size=30.0, water=10.0, protein=p, protein_distance=40.0)
+
+
+def test_a_protein_wider_on_one_side_leaves_that_leaflet_fewer_lipids(toy_lipids):
+    """The area a protein covers is measured in each leaflet's slab, and a pore it
+    encloses is its own.  A protein that is all in the upper leaflet costs only that one
+    its lipids."""
+    from boonza.martini import bilayer
+    from boonza.martini.membrane import _footprint
+
+    ring = np.array([[10 * np.cos(a), 10 * np.sin(a), 5.0] for a in np.linspace(0, 2 * np.pi, 40)])
+    assert _footprint(ring, 0.0, 10.0) == pytest.approx(np.pi * 12.6**2, rel=0.05)  # filled
+    assert _footprint(ring, -10.0, 0.0) == 0.0
+    p = _helix_across()
+    p.positions = p.positions - [0, 0, p.positions[:, 2].min() - 3.0]  # all above z = 0
+    m = bilayer([toy_lipids], {"TLP": 1}, size=60.0, water=10.0, protein=p, protein_origin=True)
+    upper, lower = m.membrane["leaflets"]
+    assert upper["protein_area"] > 40 and lower["protein_area"] == 0
+    assert sum(upper["lipids"].values()) < sum(lower["lipids"].values()) == lower["sites"]
+
+
+def test_a_vesicle_and_a_tube(toy_lipids, tmp_path):
+    """The same lipids on a sphere and on a cylinder: heads outward in the outer leaflet
+    and inward in the inner one, more lipids outside than inside, water on both sides of
+    the membrane and none in it, proteins turned so their own z points out."""
+    pytest.importorskip("openmm")
+    from boonza.martini import tube, vesicle
+    from boonza.spatial import pairs_within
+
+    p = _helix_across()
+    v = vesicle([toy_lipids], {"TLP": 3, "STR": 1}, {"TLP": 1}, radius=40.0, water=12.0,
+                protein=p, copies=3, protein_distance=20.0)  # fmt: skip
+    t = tube([toy_lipids], {"TLP": 3, "STR": 1}, {"TLP": 1}, radius=35.0, length=60.0,
+             water=12.0, protein=p, copies=2, protein_distance=15.0)  # fmt: skip
+    for m, n, radius in ((v, 3, 40.0), (t, 2, 35.0)):
+        box = np.diag(m.cell)
+        assert m.membrane["radius"] == radius and m.copies == [n]
+        outer, inner = m.membrane["leaflets"]
+        assert outer["leaflet"] == "outer" and outer["sites"] > 1.3 * inner["sites"]
+        assert abs(outer["lipids"]["TLP"] - 3 * outer["lipids"]["STR"]) <= 3
+        x = m.positions - box / 2
+        if m is t:
+            assert box[2] == 60.0 and box[0] == box[1]
+            x = x * [1, 1, 0]  # distance from the axis
+        r = np.linalg.norm(x, axis=1)
+        nprot = n * p.nbeads
+        sizes = [len(b) for _, c, b in m.lipids for _ in range(c)]
+        lipids = r[nprot : nprot + sum(sizes)]
+        heads = lipids[np.cumsum([0, *sizes[:-1]])]  # a lipid's first bead is its head
+        n_outer = sum(outer["lipids"].values())
+        assert (heads[:n_outer] > radius + 5).all() and (heads[n_outer:] < radius - 5).all()
+        water = r[nprot + sum(sizes) : nprot + sum(sizes) + m.solvent[0][1]]
+        assert not ((water > lipids.min() + 2) & (water < lipids.max() - 2)).any()
+        assert (water < radius).any() and (water > radius).any()  # inside it and around it
+        # each copy spans the membrane, its center on the midsurface
+        for k in range(n):
+            mine = r[k * p.nbeads : (k + 1) * p.nbeads]
+            assert mine.min() < radius - 8 and mine.max() > radius + 8
+        mol = np.repeat(np.arange(len(sizes)), sizes)
+        i, j, _ = pairs_within(m.positions[nprot : nprot + sum(sizes)], 2.0, cell=m.cell)
+        assert not (mol[i] != mol[j]).any()
+        e = boonza.openmm_energies(m.system(), **OPENMM_OPTIONS)  # the protein's beads too
+        assert np.isfinite(e["total"])
+    with pytest.raises(ValueError, match="needs a radius of"):
+        vesicle([toy_lipids], {"TLP": 1}, radius=15.0)
+    with pytest.raises(ValueError, match="make the vesicle larger"):
+        vesicle([toy_lipids], {"TLP": 1}, radius=40.0, protein=p, copies=60)
+    with pytest.raises(ValueError, match="make the tube longer or wider"):
+        tube([toy_lipids], {"TLP": 1}, radius=35.0, length=30.0, protein=p, copies=6)
+
+
 def test_bilayer_runs(toy_lipids, tmp_path):
     pytest.importorskip("openmm")
     from boonza.martini import bilayer

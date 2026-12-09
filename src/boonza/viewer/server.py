@@ -55,6 +55,11 @@ The page (``data/viewer``, plain WebGL2, no libraries) only draws.  It asks:
                               (only on 127.0.0.1; every POST carries the page's token)
     POST /api/surface_charges {"m": M} -> the force field's charges for the surface
     POST /api/fetch           {"id": PDB ID} -> downloads it (mmCIF) and opens it
+    GET  /api/lipids?model=martini3   the lipids that force field has, each with its beads
+    POST /api/membrane        {"shape": bilayer|vesicle|tube, "model": martini3|martini2,
+                              "upper": {lipid: share}, "lower", "protein": M, "copies",
+                              "distance", "size"|"radius"|"length" (nm), ...} -> a new
+                              model of that membrane, and "report": what was built
     POST /api/align           {"m": mobile, "ref": reference, "method", "sel", "ref_sel",
                                "chain", "ref_chain", "ref_frame"}; method:
                                matchmaker|cealign|superpose|pair
@@ -195,6 +200,9 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json({"error": f"no map {arg('i')}"}, 404)
             else:
                 self._send(maps[arg("i")].data(), "application/octet-stream")
+        elif url.path == "/api/lipids":
+            model = query.get("model", ["martini3"])[0]
+            self._json({"model": model, "lipids": self.viewer.lipids(model)})
         elif url.path == "/api/ss":
             self._json({"ss": self.viewer.session(arg("m")).ss(arg("i"))})
         elif url.path == "/api/ligands":
@@ -297,6 +305,15 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if url.path == "/api/fetch":
             self._json({"added": self.viewer.fetch(body["id"]), **self.viewer.listing()})
+            return
+        if url.path == "/api/membrane":
+            keys = ("shape", "model", "upper", "lower", "protein", "frame", "copies", "distance",
+                    "size", "radius", "length", "area_per_lipid", "water", "salt", "elastic",
+                    "folder", "seed")  # fmt: skip
+            added, report = self.viewer.build_membrane(
+                **{k: body[k] for k in keys if body.get(k) is not None}
+            )
+            self._json({"added": added, "report": report, **self.viewer.listing()})
             return
         if url.path == "/api/align":
             mobile = self.viewer.session(int(body["m"]))

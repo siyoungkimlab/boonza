@@ -446,7 +446,7 @@ added, with coordinates when the molecule has a conformer).
 
 One RDKit molecule per molecule (fragment) touching ``atoms``.
 
-### `boonza.assign_bond_orders(system, atoms=None, charge: 'int | None' = None) -> 'None'`
+### `boonza.assign_bond_orders(system, atoms=None, charge: 'int | None' = None, max_iterations: 'int' = 100000) -> 'None'`
 
 Perceive bond orders and formal charges from connectivity and geometry, in place.
 
@@ -454,6 +454,11 @@ Uses RDKit's DetermineBondOrders (xyz2mol) on each molecule touching
 ``atoms``; hydrogens must be present.  The total charge of each molecule
 is its current formal charge sum unless ``charge`` is given (only for a
 single molecule).  Best suited to ligands and other small molecules.
+
+The search tries arrangements of double bonds one after another, and on a
+large molecule with many unsaturated atoms (a peptide) there are more than
+can ever be tried: after ``max_iterations`` of them it is given up with a
+:class:`BondOrderSearchError`, the system as it was (0: never given up).
 
 ## OpenMM
 
@@ -796,7 +801,7 @@ is already at, between virtual sites of their backbone beads
 contact can break and come back where a rubber band cannot; it is what the
 network would otherwise be and not something to add to it.
 
-### `class boonza.Martinized(molecules: 'list', positions: 'np.ndarray', cell: 'np.ndarray | None', names: 'list' = <factory>, ss: 'str' = '', solvent: 'list' = <factory>, copies: 'list' = <factory>, lipids: 'list' = <factory>, includes: 'list' = <factory>, martini: 'int' = 3, go: 'object | None' = None) -> None`
+### `class boonza.Martinized(molecules: 'list', positions: 'np.ndarray', cell: 'np.ndarray | None', names: 'list' = <factory>, ss: 'str' = '', solvent: 'list' = <factory>, copies: 'list' = <factory>, lipids: 'list' = <factory>, includes: 'list' = <factory>, martini: 'int' = 3, go: 'object | None' = None, membrane: 'dict' = <factory>) -> None`
 
 The Martini beads of a system and their GROMACS topology.
 
@@ -853,7 +858,7 @@ to ``salt`` mol/L, counted against the waters as boonza's all-atom
 ``ion_distance`` Å from the proteins, picked in an order fixed by
 ``seed``.
 
-### `boonza.martini.bilayer(lipid_itps, upper: 'dict', lower: 'dict | None' = None, size=100.0, area_per_lipid: 'float' = 60.0, water: 'float' = 25.0, salt: 'float' = 0.15, protein: 'Martinized | None' = None, protein_origin: 'bool' = False, protein_shift: 'float' = 0.0, martini: 'int' = 3, lipid_clash: 'float' = 4.5, seed: 'int' = 0) -> 'Martinized'`
+### `boonza.martini.bilayer(lipid_itps, upper: 'dict', lower: 'dict | None' = None, size=None, area_per_lipid: 'float' = 60.0, water: 'float' = 25.0, salt: 'float' = 0.15, protein: 'Martinized | None' = None, protein_origin: 'bool' = False, protein_shift: 'float' = 0.0, martini: 'int' = 3, lipid_clash: 'float' = 4.5, seed: 'int' = 0, copies: 'int' = 1, protein_distance: 'float | None' = None) -> 'Martinized'`
 
 A Martini lipid bilayer in water, optionally around proteins, as insane builds one.
 
@@ -861,19 +866,32 @@ A Martini lipid bilayer in water, optionally around proteins, as insane builds o
 ``upper`` by default), for molecule types in ``lipid_itps`` (Martini's
 lipid and sterol topologies).  The membrane is ``size`` Å square (or
 (x, y)) with lipids on the lattice nearest ``area_per_lipid`` Å² per
-lipid (counts in the ratios given, rounded), lies in the xy plane with
-its midplane at the box's center, and has ``water`` Å of water beyond
-its lipids on each side (and beyond the protein).  Each lipid is a
-straight template from its topology, turned about z the way, of 12 tried
-at random, that keeps it farthest from the lipids already around it.
+lipid, lies in the xy plane with its midplane at the box's center, and
+has ``water`` Å of water beyond its lipids on each side (and beyond the
+protein).  Each lipid is a straight template from its topology, turned
+about its axis the way, of 12 tried at random, that keeps it farthest
+from the lipids already around it.
 
 ``protein``: a martinized system (from :func:`boonza.martinize`),
 oriented with the membrane normal along z.  Its center goes to the
 middle of the box; along z, its center goes to the midplane, or with
 ``protein_origin`` its z = 0 does (as OPM orients structures), then it
 moves by ``protein_shift`` Å.  Lipids with a bead within
-``lipid_clash`` Å of a protein bead are left out.  Water and ions
-are then added as :func:`boonza.martini.solvate` adds them.
+``lipid_clash`` Å of a protein bead are left out, leaflet by leaflet:
+the lipids that remain keep the shares asked for, so a protein that
+takes more of one leaflet than of the other leaves that leaflet fewer
+lipids of the same composition.  The result's ``membrane`` says what was
+built: each leaflet's lipids and the area the protein covers in it.
+Water and ions are then added as :func:`boonza.martini.solvate` adds them.
+
+``copies`` of the protein go on a grid, as square as their number allows,
+with ``protein_distance`` Å (30 by default) at least between one copy and
+the next -- and between a copy and its own periodic image, which is what
+the distance means for a single protein.  A copy's width is that of the
+circle around it, so the distance holds however the copies turn.  Without
+``size`` the membrane is as large as the copies need (100 Å at least); a
+``size`` too small for them is an error.  For one protein the distance is
+asked for only when ``protein_distance`` is given.
 
 ``martini``: which Martini the lipid topologies are, 3 or 2.  It picks
 the water and ions written beside them and the parameter file the
@@ -1585,7 +1603,7 @@ holding ``quantile`` of the site's own frames -- and leaves only past
 ``hysteresis`` times that.  The first and last stretch of every copy are
 censored: they were cut by the trajectory, not by the ligand.
 
-### `boonza.feature_maps(system, runs=None, reference=None, ligand: 'str' = 'not (polymer or water or ions) and noh', align: 'str' = 'protein and name CA', families=('Donor', 'Acceptor', 'Aromatic', 'Hydrophobe', 'PosIonizable', 'NegIonizable'), spacing: 'float' = 1.0, periodic: 'bool' = True, backbone: 'bool' = False) -> 'dict[str, Density]'`
+### `boonza.feature_maps(system, runs=None, reference=None, ligand: 'str' = 'not (polymer or water or ions) and noh', align: 'str' = 'protein and name CA', families=('Donor', 'Acceptor', 'Aromatic', 'Hydrophobe', 'PosIonizable', 'NegIonizable'), spacing: 'float' = 1.0, periodic: 'bool' = True, backbone: 'bool' = False, glue: 'str | None' = None) -> 'dict[str, Density]'`
 
 A map per feature family: how much more often than bulk each kind is found where.
 
@@ -1594,7 +1612,7 @@ place that wants an acceptor and not a donor is the interesting kind.
 Bulk is worked out per family, from that family's own count, so a ligand
 set rich in one kind does not make its map look hot everywhere.
 
-### `boonza.feature_points(system, positions=None, reference=None, ligand: 'str' = 'not (polymer or water or ions) and noh', align: 'str' = 'protein and name CA', families=('Donor', 'Acceptor', 'Aromatic', 'Hydrophobe', 'PosIonizable', 'NegIonizable'), periodic: 'bool' = True, backbone: 'bool' = False) -> 'tuple[dict, np.ndarray]'`
+### `boonza.feature_points(system, positions=None, reference=None, ligand: 'str' = 'not (polymer or water or ions) and noh', align: 'str' = 'protein and name CA', families=('Donor', 'Acceptor', 'Aromatic', 'Hydrophobe', 'PosIonizable', 'NegIonizable'), periodic: 'bool' = True, backbone: 'bool' = False, glue: 'str | None' = None) -> 'tuple[dict, np.ndarray]'`
 
 ``({family: (n, 3) positions}, {family: (n,) which copy})`` in the reference's frame.
 
@@ -1745,7 +1763,7 @@ neither protein nor nucleic nor one of :data:`NOT_A_LIGAND`.  A structure with
 several copies of the protein is fitted by each in turn and the closest kept,
 since a crystal's chains are the same protein in different places.
 
-### `boonza.ligand_centroids(system, positions=None, reference=None, ligand: 'str' = 'not (polymer or water or ions) and noh', align: 'str' = 'protein and name CA', periodic: 'bool' = True, occupancy: 'Occupancy | None' = None, radius: 'str | None' = 'sigma', drift: 'list | None' = None) -> 'tuple[np.ndarray, np.ndarray, np.ndarray]'`
+### `boonza.ligand_centroids(system, positions=None, reference=None, ligand: 'str' = 'not (polymer or water or ions) and noh', align: 'str' = 'protein and name CA', periodic: 'bool' = True, occupancy: 'Occupancy | None' = None, radius: 'str | None' = 'sigma', drift: 'list | None' = None, glue: 'str | None' = None) -> 'tuple[np.ndarray, np.ndarray, np.ndarray]'`
 
 ``(centroids (nframes ncopies, 3), (frame, copy) of each, the box volume of each)``.
 
@@ -2086,7 +2104,7 @@ when the reference was taken.  Hand the result to :func:`boonza.poses` as
 burial and the polar share of the features in it.  Pass ``DSCORE`` for the
 druggability weighting instead.
 
-### `boonza.sites(system, runs=None, reference=None, ligand: 'str' = 'not (polymer or water or ions) and noh', align: 'str' = 'protein and name CA', spacing: 'float' = 1.0, enrichment: 'float' = 20.0, periodic: 'bool' = True, pocket_protein: 'str | None' = None, rank: 'str' = 'pocket', radius: 'str | None' = 'sigma', buried: 'float' = 0.4, min_volume: 'float' = 20.0, shell: 'str' = 'center') -> 'SiteSet'`
+### `boonza.sites(system, runs=None, reference=None, ligand: 'str' = 'not (polymer or water or ions) and noh', align: 'str' = 'protein and name CA', spacing: 'float' = 1.0, enrichment: 'float' = 20.0, periodic: 'bool' = True, pocket_protein: 'str | None' = None, rank: 'str' = 'occupied', radius: 'str | None' = 'sigma', buried: 'float' = 0.4, min_volume: 'float' = 20.0, shell: 'str' = 'center', glue: 'str | None' = None) -> 'SiteSet'`
 
 Where the ligand is found across ``runs``, most occupied first.
 
@@ -2097,11 +2115,20 @@ cells the ligand visits at least ``enrichment`` times more often than
 bulk solvent would explain; everything else is bulk, and is labelled -1
 rather than forced into a site.
 
-``rank`` orders what is found: ``"pocket"`` (the default) by how much room the
-pocket has and how enclosed it is, ``"occupied"`` by dwell, ``"agreement"`` by
-how many copies chose it, ``"burial"`` by enclosure alone.  Dwell is the
-tempting one and the wrong one: a sticky patch of surface holds something for
-most of a run without being anywhere a ligand could sit.
+``rank`` orders what is found: ``"occupied"`` (the default) by dwell, the share
+of the frames something is there; ``"pocket"`` by how much room the pocket has
+and how enclosed it is; ``"agreement"`` by how many copies chose it;
+``"burial"`` by enclosure alone.  Dwell is what the run measured, and it can
+mislead: a sticky patch of surface holds something for most of a run without
+being anywhere a ligand could sit, which is what ``"pocket"`` is there to ask.
+
+Each frame is read with the molecules ``align`` is in made whole and put
+together across the box before it is superposed (:class:`Together`), and the
+reference likewise: a receptor of several chains is otherwise in several
+periodic images, and a fit on those measures every site against a protein
+that is not one.  ``glue`` names what is kept together instead, where it is more
+than ``align`` reaches: a fit on one domain of a receptor whose other chains
+should still come along.
 
 The result carries ``drift``: how far each frame's ``align`` atoms end up from
 the reference's once superposed.  Every site and every pocket is measured in

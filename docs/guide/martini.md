@@ -536,8 +536,8 @@ boonza md receptor_opm.pdb --model martini3 --solvate membrane \
   Constraints are set to their lengths and virtual sites placed from their
   parents (cholesterol's rigid core, for instance).
 - **Leaflets.** Each leaflet is a lattice at `area_per_lipid` (60 Å²),
-  filled in the ratios given, with each lipid turned about the membrane
-  normal the way that best clears its neighbours. Water fills `water` Å
+  filled in the ratios given in a random order, with each lipid turned about
+  the membrane normal the way that best clears its neighbours. Water fills `water` Å
   beyond the lipids on each side, then Na⁺ and Cl⁻ neutralize the system and
   add `salt`.
 - **Proteins** come from `martinize`, with the membrane normal along z.
@@ -549,6 +549,67 @@ boonza md receptor_opm.pdb --model martini3 --solvate membrane \
 Run membranes with semi-isotropic pressure: OpenMM's
 `MonteCarloMembraneBarostat` with `XYIsotropic` and `ZFree`, as
 `Pcoupltype = semiisotropic` in GROMACS.
+
+### Copies of a protein, and what it takes of each leaflet
+
+`copies` puts several of the protein in one membrane, on a grid, with
+`protein_distance` Å (30 by default) at least between one and the next.
+The distance is between the circles around the copies, so it holds however
+they turn, and it counts periodic images: for a single protein it is the
+distance to its own image. Leave `size` out and the membrane is as large
+as the copies need.
+
+```python
+m = bilayer(lipids, {"POPC": 7, "CHOL": 3}, {"POPC": 5, "POPS": 2, "CHOL": 3},
+            protein=helix, copies=4)  # a 24-residue helix across the membrane
+m.membrane["leaflets"]
+# [{'leaflet': 'upper', 'lipids': {'POPC': 104, 'CHOL': 45}, 'sites': 169, 'protein_area': 472.0},
+#  {'leaflet': 'lower', 'lipids': {'POPC': 74, 'CHOL': 44, 'POPS': 30}, 'sites': 169, 'protein_area': 504.0}]
+```
+
+A lattice site whose lipid would touch the protein is left empty before the
+lipids are counted, so each leaflet keeps the shares asked for among the
+lipids it does get, and a protein that is wider on one side leaves that
+leaflet fewer of them. `protein_area` is the area (Å²) the protein covers in
+that leaflet's slab, seen along the normal, pores included.
+
+### Vesicles and tubes
+
+`vesicle` closes the bilayer into a sphere and `tube` rolls it into a
+cylinder along z, endless through the periodic boundary. `radius` is that of
+the midsurface. The leaflets are `outer` and `inner`; each holds as many
+lipids as `area_per_lipid` allows on the surface through its own middle, so
+the outer one holds more.
+
+```python
+from boonza.martini import tube, vesicle
+
+m = vesicle(lipids, {"POPC": 7, "CHOL": 3}, {"POPC": 5, "POPS": 2, "CHOL": 3}, radius=80.0)
+m = tube(lipids, {"POPC": 1}, radius=50.0, length=120.0, protein=protein,
+         protein_origin=True, copies=3)
+```
+
+A protein keeps the convention it has in a bilayer: its z is the membrane
+normal and its z = 0 the midsurface, with +z the outside. One copy sits at
+the vesicle's +z pole; several are spread evenly over the sphere, or wind
+around the tube, each turned so that its own z points outward.
+
+Neither water nor lipids cross a closed membrane in a simulation of ordinary
+length, so a vesicle keeps the lipids of each leaflet and the water inside
+it as built. Run a vesicle with isotropic pressure.
+
+### In the viewer
+
+`boonza view` builds all three under **Build | Membrane Builder**: the shape,
+the resolution (Martini 2 or Martini 3; all-atom is not built yet), the
+protein model and its copies, and each leaflet's lipids. The lipid list is
+read from the lipid files of the force field chosen, and typing in it finds
+a lipid by name and draws it as that force field has it, bead by bead. The
+guides (two surfaces a hydrophobic thickness apart about z = 0) show where
+the membrane will be, so the protein is turned and slid against them first.
+The result is a new model, with a table of each leaflet's lipids and the
+protein's area in it; give a folder and `cg.dms` is written there for
+`boonza md cg.dms --model martini3` to run.
 
 ## Probes
 

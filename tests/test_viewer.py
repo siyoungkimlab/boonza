@@ -4379,7 +4379,92 @@ def test_the_membrane_guides_are_three_nanometres_apart_about_z_equals_zero():
     assert "if (state.membrane) scene.layers.push(...membraneGuides(" in main
     # the default, and the number that is not the one to use, are both written down
     assert "[30, " in ui and "hydrophobic" in ui and "phosphate" in ui
-    assert '{ label: "Membrane Guides' in ui and "function membranePanel()" in ui
+    # the guides are part of the builder they place a protein for, under Build
+    assert '{ label: "Membrane Guides' not in ui
+    assert '{ label: "Membrane Builder…", run: () => membranePanel()' in ui
+    build = ui[ui.index("    Build: () => [") :][:900]
+    assert "Membrane Builder" in build
+    assert "Membrane" not in ui[ui.index("const viewItems") :][:3500]
+
+
+def test_a_curved_membrane_has_guides_of_its_own_shape():
+    """A vesicle's guides are two spheres and a tube's two cylinders, the hydrophobic
+    thickness apart about the midsurface.  The protein does not move: the origin is still
+    where it sits and +z still the normal, so the centre of curvature is at z = -R."""
+    main = (Path(boonza.__file__).parent / "data/viewer/main.js").read_text(encoding="utf-8")
+    body = main[main.index("function curvedGuides(") :][:2200]
+    assert "[R + g.d / 2, R - g.d / 2]" in body and "- R]" in body
+    assert "mesh" not in body and "spheres" not in body  # lines, hiding nothing
+    assert 'if (g.shape === "vesicle" || g.shape === "tube") return curvedGuides(' in main
+
+
+def test_the_membrane_builder_lists_the_lipids_of_the_force_field_it_builds_in():
+    """What a membrane can be made of is read from the force field's own lipid files, so
+    the list differs with the resolution, and each lipid comes with its beads there --
+    Martini 3's POPC is not Martini 2's -- for the page to draw."""
+    v = viewer.Viewer([])
+    three = {x["name"]: x for x in v.lipids("martini3")}
+    two = {x["name"]: x for x in v.lipids("martini2")}
+    assert {"POPC", "POPS", "CHOL"} <= set(three) and "POPC" in two
+    assert set(two) != set(three) and "DLIPC" in two and "DLIPC" not in three
+    popc = three["POPC"]
+    assert popc["beads"][:2] == ["NC3", "PO4"] and popc["charge"] == 0
+    assert len(popc["xyz"]) == 3 * len(popc["beads"]) == 3 * len(popc["types"])
+    assert len(popc["bonds"]) == len(popc["beads"]) - 1  # a tree: every bead reached
+    assert three["POPS"]["charge"] == -1
+    assert three["POPC"]["types"] != two["POPC"]["types"]
+    with pytest.raises(ValueError, match="all-atom membrane is not built yet"):
+        v.lipids("aa")
+    ui = (Path(boonza.__file__).parent / "data/viewer/ui.js").read_text(encoding="utf-8")
+    assert "api/lipids?model=" in ui and "function drawLipid(" in ui
+    assert '["aa", "All-atom (not yet)"]' in ui and 'o.disabled = v === "aa"' in ui
+
+
+@pytest.mark.parametrize("shape", ["bilayer", "vesicle", "tube"])
+def test_the_membrane_builder_builds_each_shape_around_copies_of_a_protein(shape, tmp_path):
+    """Build | Membrane Builder: the protein model coarse-grained where it lies against
+    the guides, copies of it kept apart, lipids in the shares asked for in each leaflet,
+    and a report of what each leaflet got and how much of it the protein takes."""
+    v = viewer.Viewer([])
+    v.build_peptide("L" * 22, "helix")
+    s = v.models[0].load().system
+    x = np.asarray(s.positions, float)
+    axis = np.linalg.svd(x - x.mean(0))[2][0]
+    z = np.array([0.0, 0.0, 1.0])
+    c, k = float(axis @ z), np.cross(axis, z)
+    K = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]])
+    s.positions = (x - x.mean(0)) @ (np.eye(3) + K + K @ K / (1 + c)).T  # across the membrane
+    added, report = v.build_membrane(
+        shape,
+        "martini3",
+        {"POPC": 3, "CHOL": 1},
+        {"POPC": 1},
+        protein=0,
+        copies=2,
+        distance=2.0,
+        radius=4.5,
+        length=7.0,
+        water=1.5,
+        folder=str(tmp_path / "run"),
+    )
+    assert report["shape"] == shape and report["copies"] == 2
+    first, second = report["leaflets"]
+    assert abs(first["lipids"]["POPC"] - 3 * first["lipids"]["CHOL"]) <= 3
+    assert set(second["lipids"]) == {"POPC"}
+    assert first["protein_area"] > 50 and second["protein_area"] > 50  # Å², two helices
+    if shape != "bilayer":  # the outer leaflet is the larger one
+        assert sum(first["lipids"].values()) > sum(second["lipids"].values())
+    model = v.models[added[0]]
+    built = model.load()
+    assert built.cg and model.group == "built" and shape in model.name
+    assert built.system.natoms == report["beads"]
+    assert len(built.system.select("name BB").ids) == 2 * 22
+    assert (tmp_path / "run" / "cg.dms").exists() and (tmp_path / "run" / "view.dms").exists()
+    with pytest.raises(ValueError, match="coarse-grained already"):
+        v.build_membrane(shape, "martini3", {"POPC": 1}, protein=added[0])
+    with pytest.raises(ValueError, match="nm apart|needed"):
+        v.build_membrane(shape, "martini3", {"POPC": 1}, protein=0, copies=40, distance=3.0,
+                         radius=4.5, length=7.0, size=[6.0])  # fmt: skip
 
 
 def test_the_guides_are_wireframe_so_they_never_hide_what_is_being_placed():

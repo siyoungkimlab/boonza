@@ -59,7 +59,8 @@ const state = {
   surfaceGrid: +(localStorage.getItem("boonza.surfaceGrid") || 0.5),  // A, View | Add Surface | Resolution
   // the ligand's MW, heavy atoms, logP and logD, top left: on unless turned off
   ligProps: localStorage.getItem("boonza.ligprops") !== "0",
-  // the membrane guides: null (off) or {d, radius, span} in A -- View | Membrane Guides
+  // the membrane guides: null (off) or {d, radius, span} in A, and for a curved membrane
+  // {shape: vesicle|tube, R, length} -- Build | Membrane Builder
   membrane: null,
 };
 
@@ -710,7 +711,47 @@ function membraneSpan(models) {
 // layer is drawn front-fragment-only (gl.js), so a single one would let the fill swallow
 // its own lines.
 const MEMBRANE_GRID = 10;  // Å between the grid lines on each plane
+// A curved membrane's guides: the same two surfaces, d apart about the midsurface, as
+// the two spheres of a vesicle or the two cylinders of a tube.  The protein stays where
+// it is -- the origin is still the point of the midsurface it sits at and +z is still the
+// normal, now pointing out of the vesicle or the tube -- so the centre of curvature is at
+// z = -R, and a tube runs along x.  Lines only, as the planes' grid is.
+function curvedGuides(models, g) {
+  const wire = emptyLayer(0.8, 1, true), line = [], lc = [];
+  const PLANE = [0.35, 0.62, 1.0], N = 72, R = g.R;
+  const arc = (at, n = N) => {  // a closed curve from a function of its angle
+    for (let k = 0; k < n; k++) {
+      line.push(...at((k / n) * 2 * Math.PI), ...at(((k + 1) / n) * 2 * Math.PI));
+      lc.push(...PLANE, ...PLANE);
+    }
+  };
+  for (const r of [R + g.d / 2, R - g.d / 2]) {
+    if (r <= 0) continue;
+    if (g.shape === "vesicle") {
+      for (let k = 0; k < 6; k++) {  // meridians through the pole the protein is at
+        const c = Math.cos(k * Math.PI / 6), s = Math.sin(k * Math.PI / 6);
+        arc(a => [r * Math.sin(a) * c, r * Math.sin(a) * s, r * Math.cos(a) - R]);
+      }
+      for (let k = 1; k < 6; k++) {  // and parallels
+        const z = r * Math.cos(k * Math.PI / 6), q = r * Math.sin(k * Math.PI / 6);
+        arc(a => [q * Math.cos(a), q * Math.sin(a), z - R]);
+      }
+    } else {
+      const half = Math.max((g.length || 0) / 2, 25);
+      for (let x = -half; x <= half + 1e-6; x += Math.min(MEMBRANE_GRID, 2 * half))
+        arc(a => [x, r * Math.sin(a), r * Math.cos(a) - R]);
+      for (let k = 0; k < 12; k++) {
+        const y = r * Math.sin(k * Math.PI / 6), z = r * Math.cos(k * Math.PI / 6) - R;
+        line.push(-half, y, z, half, y, z);
+        lc.push(...PLANE, ...PLANE);
+      }
+    }
+  }
+  wire.lines = { position: new Float32Array(line), color: new Float32Array(lc) };
+  return [wire];
+}
 function membraneGuides(models, g) {
+  if (g.shape === "vesicle" || g.shape === "tube") return curvedGuides(models, g);
   const half = g.d / 2, span = g.span || membraneSpan(models);
   const radius = g.radius ?? half;
   const fill = emptyLayer(0.1, 0, true), wire = emptyLayer(0.8, 1, true);

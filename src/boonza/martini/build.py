@@ -245,6 +245,7 @@ class Martinized:
     includes: list = field(default_factory=list)  # topology files the lipids come from
     martini: int = 3  # which Martini the beads are, for the parameters to include
     go: object | None = None  # a GoModel when the fold is held by native contacts
+    membrane: dict = field(default_factory=dict)  # what a membrane builder made: see bilayer
 
     @property
     def nbeads(self) -> int:
