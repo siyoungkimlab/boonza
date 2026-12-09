@@ -450,6 +450,12 @@ class _Builder:
         self.extent, self.draw = extent, draw
         self.tag: str | None = None
         self.pseudopeptide = "off"
+        #: How the ligand part is typed and charged: None is GAFF2 through
+        #: AmberTools.  A callable (fragment, name, opts) -> (parameterized
+        #: system, memo) lets another ligand force field supply it, so the
+        #: protein-type splicing below -- which is force-field agnostic, being
+        #: _terms and _template on a parameterized system -- serves either.
+        self.ligand_typer = None
         self.pdf: Path | None = None
         self.units: list[dict] = []  # the amino acids found inside ligand residues
         self.row_atoms: dict[tuple, tuple] = {}
@@ -1099,19 +1105,32 @@ class _Builder:
             # sqm would optimize a molecule this size for hours, and charges fitted to
             # one pose have little to say next to charges copied from a force field
             opts["charge_geometry"] = "reference"
-        p = run_gaff2(f, int(f.atoms["formal_charge"].sum()), workdir=workdir, **opts)
+        if self.ligand_typer is None:
+            p = run_gaff2(f, int(f.atoms["formal_charge"].sum()), workdir=workdir, **opts)
+            memo = f"GAFF2 {self.run_opts.get('gaff', '2.11')} with AmberTools ({name})"
+        else:
+            p, memo = self.ligand_typer(f, name, opts)
         self.runs.append((frag, p))
 
         nb = p.table("nonbonded")
         pid = nb.param_ids[np.argsort(nb.atoms[:, 0])]
-        gtype, sigma, epsilon = (
-            nb.params["type"][pid],
-            nb.params["sigma"][pid],
-            nb.params["epsilon"][pid],
-        )
+        sigma, epsilon = nb.params["sigma"][pid], nb.params["epsilon"][pid]
+        try:
+            gtype = nb.params["type"][pid]
+        except Exception:  # noqa: BLE001
+            # a force field whose nonbonded params carry no type name (OpenFF
+            # through openmm): name the atoms by element, as patch_from_system
+            # does, so every atom of the ligand part gets its own type
+            from .elements import symbol
+
+            seen: dict[str, int] = {}
+            gtype = []
+            for z in p.atoms["anum"].tolist():
+                sym = symbol(z)
+                seen[sym] = seen.get(sym, 0) + 1
+                gtype.append(f"{sym}{seen[sym]}")
         gcharge, gmass = p.atoms["charge"], p.atoms["mass"]
         tag = f"~{k}" if self.tag is None else f"~{self.tag}" + (f".{k}" if k > 1 else "")
-        memo = f"GAFF2 {self.run_opts.get('gaff', '2.11')} with AmberTools ({name})"
         # Two terms may have the same types and different GAFF2 parameters: the
         # protein types are coarser than GAFF2's where they meet (an acyl carbon on
         # proline's N and one on alanine's are both "c - N", and GAFF2 has n and ns
