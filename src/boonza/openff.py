@@ -165,7 +165,8 @@ def _nagl_charges(mol, ligandff: str) -> np.ndarray:
 def openff_patch(system: System, forcefields=(), *, ligandff: str = DEFAULT, charges=None,
                  charge_model: str = "auto", charge_method: str = "bcc",
                  charge_geometry: str = "optimized", amberhome=None, path=None, tag=None,
-                 bound: str = "raise") -> ViparrForcefield:  # fmt: skip
+                 bound: str = "raise",
+                 pseudopeptide: str = "off") -> ViparrForcefield:  # fmt: skip
     """A viparr patch with OpenFF templates for what ``forcefields`` cannot parameterize.
 
     Used like :func:`boonza.gaff2_patch`, and merged the same way::
@@ -194,6 +195,43 @@ def openff_patch(system: System, forcefields=(), *, ligandff: str = DEFAULT, cha
         raise ValueError('bound is "raise" or "skip"')
 
     ffs = gaff._load(forcefields, path)
+    if pseudopeptide != "off":
+        # The amino acids inside a ligand residue take the protein force field's
+        # types, charges and CMAP; the rest stays OpenFF.  The splicing is the
+        # builder's, not GAFF2's -- _terms and _template work from a
+        # parameterized system and a list of types -- so the only OpenFF-specific
+        # part is how the ligand half is typed, which ligand_typer supplies.
+        if pseudopeptide not in gaff.PSEUDOPEPTIDE:
+            raise ValueError(f"pseudopeptide must be one of {gaff.PSEUDOPEPTIDE}")
+        b = gaff._Builder(system, ffs, charges or {}, {},
+                          dict(charge_method=charge_method,
+                               charge_geometry=charge_geometry, amberhome=amberhome),
+                          None, "matched", None)  # fmt: skip
+        b.tag = None if tag is None else str(tag)
+        b.pseudopeptide = pseudopeptide
+        generator = find_openff(ligandff)
+        model = globals()["charge_model"](ligandff, charge_model)
+
+        def _typer(f, name, opts):
+            net = int(f.atoms["formal_charge"].sum())
+            if model == "nagl":
+                charge = _nagl_charges(_molecule(f, net), ligandff)
+            else:
+                am1 = gaff.run_gaff2(f, net, charge_method=charge_method,
+                                     charge_geometry=opts.get("charge_geometry",
+                                                              charge_geometry),
+                                     amberhome=amberhome)  # fmt: skip
+                charge = np.asarray(am1.atoms["charge"], float)
+            charge = charge + (net - charge.sum()) / len(charge)
+            return (
+                _typed(f, charge, generator, ligandff),
+                f"OpenFF {ligandff} (openmmforcefields; {name})",
+            )
+
+        b.ligand_typer = _typer
+        out = b.patch()
+        out.ligandff, out.charge_model = ligandff, model
+        return out
     b = gaff._Builder(system, ffs, charges or {}, {}, None, None)
     groups, skipped = free_groups(b, bound, "OpenFF")
     used = used_tags(b)

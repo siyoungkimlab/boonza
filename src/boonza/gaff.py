@@ -51,6 +51,7 @@ __all__ = [
     "find_amber_tools",
     "find_unmatched",
     "gaff2_patch",
+    "pseudopeptide_units",
     "run_gaff2",
 ]
 
@@ -256,6 +257,7 @@ def gaff2_patch(system: System, forcefields=(), *, charges=None, parents=None,
                 charge_geometry: str = "optimized", amberhome=None,
                 workdir=None, path=None, protein_extent: str = "matched",
                 draw=None, tag=None, pseudopeptide: str = "off",
+                pseudopeptide_partial: float | None = None,
                 pdf=None) -> ViparrForcefield:  # fmt: skip
     """A viparr patch with GAFF2 templates for what ``forcefields`` cannot parameterize.
 
@@ -333,8 +335,50 @@ def gaff2_patch(system: System, forcefields=(), *, charges=None, parents=None,
                  None if draw is None else Path(draw))  # fmt: skip
     b.tag = None if tag is None else str(tag)
     b.pseudopeptide = pseudopeptide
+    if pseudopeptide_partial is not None and not 0 < pseudopeptide_partial <= 1:
+        raise ValueError("pseudopeptide_partial must be a fraction in (0, 1]")
+    b.partial = pseudopeptide_partial
     b.pdf = None if pdf is None else Path(pdf)
     return b.patch()
+
+
+def pseudopeptide_units(system, forcefields="aa.amber.ff19SB", path=None,
+                        partial: float | None = None,
+                        residues=None) -> list[dict]:  # fmt: skip
+    """The amino acids inside ``system``'s non-protein residues, named.
+
+    The matching of :func:`gaff2_patch`'s ``pseudopeptide`` without any of its
+    parameterization: no AmberTools, no charges, no force field built, so this
+    costs a template search and nothing else.  It is the way to ask what a
+    peptide drawn as one molecule is made of -- to read a sequence off it, or to
+    see what a patch would keep -- rather than inferring that separately and
+    hoping the two agree.
+
+    ``partial`` turns on the percentage rule, see :data:`PARTIAL_OFF`; without
+    it only whole templates and the ALA/GLY/PRO backbones are reported, which is
+    what a patch does today.  ``residues`` limits the search to those residue
+    indices; by default every residue is searched that is not a standard one.
+
+    Each entry carries the residue and chain it is in, the ``template`` matched
+    and its ``family`` (ALA for NALA, HIS for HID), the ``match`` kind
+    ("residue", "partial", "backbone" or "cap"), the ``coverage`` that earned a
+    partial match, the ``backbone`` atom indices (N, CA, C, O) and the atoms
+    that keep the protein force field's types.
+    """
+    ffs = _load(forcefields, path)
+    b = _Builder(system, ffs)
+    b.pseudopeptide = "protein"
+    b.partial = partial
+    todo = range(len(b.P.s.residues)) if residues is None else residues
+    for r in todo:
+        if not b.res_atoms[r]:
+            continue
+        if _family(str(b.resnames[r]).strip().upper()) in _STANDARD:
+            continue
+        units = b._units(r)  # noqa: SLF001 - this function is that method's public face
+        if units:
+            b._report(r, units)  # noqa: SLF001
+    return b.units
 
 
 def describe_units(patch) -> list[str]:
@@ -345,9 +389,12 @@ def describe_units(patch) -> list[str]:
         by.setdefault((u["residue"], u["chain"]), []).append(u)
     out = []
     for (residue, chain), units in by.items():
-        kinds = {"residue": [], "backbone": [], "cap": []}
+        kinds = {"residue": [], "partial": [], "backbone": [], "cap": []}
         for u in units:
-            kinds[u["match"]].append(u["template"])
+            name = u["template"]
+            if u["match"] == "partial":
+                name = f"{name} {u.get('coverage', 1.0):.0%}"
+            kinds.setdefault(u["match"], []).append(name)
         parts = [f"{len(v)} {k} match{'es' if len(v) > 1 else ''} ({' '.join(v)})"
                  for k, v in kinds.items() if v]  # fmt: skip
         heavy = sum(len(u["atoms"]) for u in units)
@@ -393,6 +440,37 @@ _UP_TO_CB = {"N", "H", "H1", "H2", "H3", "HN", "CA", "HA", "HA2", "HA3", "C", "O
 #: their protein types and charges; "types", their protein types under AM1-BCC charges.
 PSEUDOPEPTIDE = ("off", "protein", "types")
 _BACKBONES = ("ALA", "GLY", "PRO")  # the backbones a non-standard side chain stands on
+
+#: ``pseudopeptide_partial``: how much of an amino-acid template has to be
+#: found, as a fraction of its atoms, for the unit to be called that residue
+#: when no template matches it whole.  Off by default, and deliberately so: a
+#: residue match is exact and says nothing it cannot prove, while a partial
+#: match is a judgement that this side chain is *nearly* that residue's.  The
+#: atoms that do not fit still take the ligand force field either way -- the
+#: rule changes which template is consulted and what the unit is called, not
+#: which atoms keep protein types, so no atom is given a type its own
+#: neighbourhood does not support.
+#:
+#: What it is for: reading a sequence out of a peptide that is drawn as one
+#: molecule, where a residue bearing a ring swap or an extra methyl is still
+#: the residue it stands in for, and calling it "a backbone on alanine's
+#: types" throws that away.  0.8 is a reasonable starting point; the number
+#: belongs to the caller, who knows what the answer is for.
+#:
+#: Measured on tripeptides carrying one modified residue, as the fraction of
+#: the parent template's heavy atoms that are found.  Hydrogens are left out of
+#: it: they are more than half of a template and they follow whatever they hang
+#: off, so counting them flatters every match and tells you least about the one
+#: thing in question, the side chain.
+#:
+#: A ring swap costs the most, and not because the ring is discarded: the match
+#: walks out from CA, an aromatic nitrogen cannot map to an aromatic carbon, so
+#: the walk stops at it from both sides and everything beyond is unreachable.
+#: Half the ring still matches -- CG, CD1 and CE1 of phenylalanine -- and the
+#: far side does not.  Around 0.7 keeps a ring swap and the modifications;
+#: lower, and a template starts being claimed from its backbone, which the
+#: ALA/GLY/PRO pass already reports more honestly.
+PARTIAL_OFF = None
 _BACKBONE = _UP_TO_CB - {"CB"}
 _CAPS = ("ACE", "NME", "NHE")
 _REACH = 9  # bonds from CA within which a unit's atoms are looked for (ARG: 7)
@@ -450,6 +528,14 @@ class _Builder:
         self.extent, self.draw = extent, draw
         self.tag: str | None = None
         self.pseudopeptide = "off"
+        #: A fraction, or None: see :data:`PARTIAL_OFF`.
+        self.partial: float | None = None
+        #: How the ligand part is typed and charged: None is GAFF2 through
+        #: AmberTools.  A callable (fragment, name, opts) -> (parameterized
+        #: system, memo) lets another ligand force field supply it, so the
+        #: protein-type splicing below -- which is force-field agnostic, being
+        #: _terms and _template on a parameterized system -- serves either.
+        self.ligand_typer = None
         self.pdf: Path | None = None
         self.units: list[dict] = []  # the amino acids found inside ligand residues
         self.row_atoms: dict[tuple, tuple] = {}
@@ -941,6 +1027,80 @@ class _Builder:
             if not taken & set(u["m"]):
                 units.append(u)
                 taken |= set(u["m"])
+        # Between the two: a template found in part rather than whole, when the
+        # caller has asked for it.  Only the atoms that fit keep protein types,
+        # exactly as in the backbone pass below, so what this adds is the
+        # identity -- the unit is a phenylalanine bearing a ring swap, not an
+        # anonymous side chain on alanine's backbone.  Ordered by how much of
+        # the template was found and then by its size, so the fullest and most
+        # specific claim wins, as in the whole-template pass.
+        if self.partial is not None:
+            for bb in backbones:
+                if bb["CA"] in taken:
+                    continue
+                near = self._near(r, bb["CA"], taken - set(bb.values()))
+                best = None
+                for t in amino:
+                    m = self._map(r, t, bb, near)
+                    if not m or bb["CA"] not in m:
+                        continue
+                    ok = self._unit_fits(t, m) - taken
+                    if bb["CA"] not in ok:
+                        continue  # no alpha carbon of the protein's: not a unit
+                    if _family(t.name) == "PRO" and bb["N"] not in ok:
+                        continue  # proline's backbone is its ring closing on N
+                    # The side chain has to say something, in a heavy atom.
+                    # A template's backbone and CB fit almost any unit, and on
+                    # their own they are a backbone match, which the pass below
+                    # reports honestly as such.  Claiming a name from them is
+                    # how 3-cyclohexylalanine -- a pure hydrocarbon -- came out
+                    # an ASPARTATE at 75% of ASP: what fitted was N CA C O CB
+                    # H HA HB2 HB3, every one of them backbone or CB, and the
+                    # hydrogens HB2 and HB3 are not in _UP_TO_CB, so requiring
+                    # merely "an atom past CB" let CB's own hydrogens pass for a
+                    # side chain.  A 3-pyridylalanine matches CG, CD1 and CE1 of
+                    # phenylalanine, which is what earns it the name.
+                    # The side chain has to say something, in a heavy atom.
+                    # A template's backbone and CB fit almost any unit, and on
+                    # their own they are a backbone match, which the pass below
+                    # reports honestly as such.  Claiming a name from them is
+                    # how 3-cyclohexylalanine -- a pure hydrocarbon -- came out
+                    # an ASPARTATE: what fitted was N CA C O CB H HA HB2 HB3,
+                    # every one of them backbone or CB.  Hydrogens do not
+                    # count, here or in the coverage: HB2 and HB3 are not in
+                    # _UP_TO_CB, so counting any atom past CB let CB's own
+                    # hydrogens pass for a side chain.
+                    if not any(t.names[m[a]] not in _UP_TO_CB and self.anum[a] > 1
+                               for a in ok):  # fmt: skip
+                        continue
+                    # Heavy atoms only, on both sides of the fraction.
+                    # Counting hydrogens flatters every match -- more than half
+                    # of an amino-acid template is hydrogen, and they follow
+                    # whatever they hang off -- so the number says less about
+                    # the side chain the closer it is counted.
+                    heavy_fit = sum(1 for a in ok if self.anum[a] > 1)
+                    heavy_tpl = sum(1 for nm in t.names if not nm.startswith("H"))
+                    coverage = heavy_fit / heavy_tpl if heavy_tpl else 0.0
+                    if coverage < self.partial:
+                        continue
+                    # Maximum scaffold overlap: the template that accounts for
+                    # the most of this unit wins, and the fraction of it that
+                    # was found only breaks ties.  Ranking by the fraction
+                    # instead rewards a small template for being small -- on a
+                    # 3-pyridylalanine, HIS fits 12 atoms for 71% of itself
+                    # while PHE fits 14 for 70%, and the residue is a
+                    # phenylalanine bearing a ring swap, not a histidine.  A
+                    # parent template is preferred to its terminal variants, as
+                    # in the whole-template pass.
+                    key = (heavy_fit, coverage, _family(t.name) == t.name, -t.natoms)
+                    if best is None or key > best[0]:
+                        best = (key, {"t": t, "m": {a: m[a] for a in ok}, "ok": ok,
+                                      "match": "partial", "bb": bb,
+                                      "coverage": coverage})  # fmt: skip
+                if best is not None:
+                    units.append(best[1])
+                    taken |= best[1]["ok"]
+
         frames = [t for t in amino if _family(t.name) in _BACKBONES]
         for bb in backbones:
             if bb["CA"] in taken:
@@ -1099,19 +1259,32 @@ class _Builder:
             # sqm would optimize a molecule this size for hours, and charges fitted to
             # one pose have little to say next to charges copied from a force field
             opts["charge_geometry"] = "reference"
-        p = run_gaff2(f, int(f.atoms["formal_charge"].sum()), workdir=workdir, **opts)
+        if self.ligand_typer is None:
+            p = run_gaff2(f, int(f.atoms["formal_charge"].sum()), workdir=workdir, **opts)
+            memo = f"GAFF2 {self.run_opts.get('gaff', '2.11')} with AmberTools ({name})"
+        else:
+            p, memo = self.ligand_typer(f, name, opts)
         self.runs.append((frag, p))
 
         nb = p.table("nonbonded")
         pid = nb.param_ids[np.argsort(nb.atoms[:, 0])]
-        gtype, sigma, epsilon = (
-            nb.params["type"][pid],
-            nb.params["sigma"][pid],
-            nb.params["epsilon"][pid],
-        )
+        sigma, epsilon = nb.params["sigma"][pid], nb.params["epsilon"][pid]
+        try:
+            gtype = nb.params["type"][pid]
+        except Exception:  # noqa: BLE001
+            # a force field whose nonbonded params carry no type name (OpenFF
+            # through openmm): name the atoms by element, as patch_from_system
+            # does, so every atom of the ligand part gets its own type
+            from .elements import symbol
+
+            seen: dict[str, int] = {}
+            gtype = []
+            for z in p.atoms["anum"].tolist():
+                sym = symbol(z)
+                seen[sym] = seen.get(sym, 0) + 1
+                gtype.append(f"{sym}{seen[sym]}")
         gcharge, gmass = p.atoms["charge"], p.atoms["mass"]
         tag = f"~{k}" if self.tag is None else f"~{self.tag}" + (f".{k}" if k > 1 else "")
-        memo = f"GAFF2 {self.run_opts.get('gaff', '2.11')} with AmberTools ({name})"
         # Two terms may have the same types and different GAFF2 parameters: the
         # protein types are coarser than GAFF2's where they meet (an acyl carbon on
         # proline's N and one on alanine's are both "c - N", and GAFF2 has n and ns
@@ -1176,6 +1349,13 @@ class _Builder:
             label = f"{self.resnames[r] or 'LIG'}{self.resid[r]}"
             self.units.append({"residue": label, "chain": chain,
                                "template": u["t"].name, "match": u["match"],
+                               "family": _family(u["t"].name),
+                               "coverage": float(u.get("coverage", 1.0)),
+                               # A cap carries no backbone of its own: _caps sets bb to
+                    # None, so this is not a dict for every unit.
+                    "backbone": (
+                        {k: int(v) for k, v in u["bb"].items()} if u["bb"] else None
+                    ),
                                "atoms": [str(self.names[a]) for a in heavy],
                                "indices": heavy})  # fmt: skip
 
