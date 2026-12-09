@@ -1351,7 +1351,11 @@ class _Builder:
                                "template": u["t"].name, "match": u["match"],
                                "family": _family(u["t"].name),
                                "coverage": float(u.get("coverage", 1.0)),
-                               "backbone": {k: int(v) for k, v in u["bb"].items()},
+                               # A cap carries no backbone of its own: _caps sets bb to
+                    # None, so this is not a dict for every unit.
+                    "backbone": (
+                        {k: int(v) for k, v in u["bb"].items()} if u["bb"] else None
+                    ),
                                "atoms": [str(self.names[a]) for a in heavy],
                                "indices": heavy})  # fmt: skip
 
