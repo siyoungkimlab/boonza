@@ -390,7 +390,7 @@ def _fill(templates, lipid_itps, leaves, labels, height, cell, protein, placed, 
     return out
 
 
-def _start(lipid_itps, first, second, protein, martini, copies):
+def _start(lipid_itps, first, second, protein, martini, copies, more=()):
     from . import VERSIONS
 
     if martini not in VERSIONS:
@@ -405,14 +405,60 @@ def _start(lipid_itps, first, second, protein, martini, copies):
                          "the protein would be drawn to each other by them: build one copy, "
                          "or the copies with an elastic network")  # fmt: skip
     second = first if second is None else second
-    templates = lipid_templates(lipid_itps, set(first) | set(second))
-    reach = max(t.xyz[:, 2].max() for t in templates.values()) + CORE  # from the midsurface
+    templates = lipid_templates(lipid_itps, set(first) | set(second) | set(more))
+    # from the midsurface, of the leaflets' lipids (not of what lies between them)
+    reach = max(templates[n].xyz[:, 2].max() for n in set(first) | set(second)) + CORE
     return second, templates, float(reach)
 
 
-def _areas(local, reach: float) -> list[float]:
-    return [0.0, 0.0] if local is None else [_footprint(local, 0.0, reach),
-                                             _footprint(local, -reach, 0.0)]  # fmt: skip
+def _areas(local, reach: float, lift: float = 0.0) -> list[float]:
+    """The protein's footprint in each leaflet; ``lift``: how far each one's
+    midsurface is from z = 0 (half of what lies between them)."""
+    if local is None:
+        return [0.0, 0.0]
+    return [_footprint(local, lift, lift + reach), _footprint(local, -lift - reach, -lift)]
+
+
+#: Å^3 a bead takes in a liquid of chains, by size (regular, small, tiny): what the
+#: number of molecules between two leaflets is counted from.  Triolein comes to
+#: 1.56 nm^3 against the 1.62 of its density; pressure coupling settles the rest.
+BEAD_VOLUME = {"R": 110.0, "S": 80.0, "T": 55.0}
+
+
+def _volume(template) -> float:
+    return sum(BEAD_VOLUME.get(t[0], BEAD_VOLUME["R"]) for t in template.types)
+
+
+def _between(templates, between: dict, lx, ly, mid, separation):
+    """Layers of the molecules that fill ``separation`` Å between two leaflets, as
+    :func:`_lay` takes leaflets: as many molecules as that volume holds, on lattices
+    stacked through it, the layers pointing up and down in turn."""
+    share = np.array([float(v) for v in between.values()])
+    if (share < 0).any() or share.sum() <= 0:
+        raise ValueError("'between' gives each molecule's share, e.g. {'TO': 1}")
+    share = share / share.sum()
+    volume = float(share @ [_volume(templates[n]) for n in between])
+    tall = max(float(templates[n].xyz[:, 2].max()) for n in between)
+    if separation < tall:
+        raise ValueError(f"{separation / 10:.1f} nm between the leaflets is less than a "
+                         f"molecule there is long ({tall / 10:.1f} nm): the leaflets need "
+                         "that much between them at least")  # fmt: skip
+    layers = max(1, round(separation / (tall + 4.7)))
+    thick = separation / layers
+    per_layer = lx * ly * thick / volume
+    nx = max(1, round(lx / np.sqrt(lx * ly / per_layer)))
+    ny = max(1, round(per_layer / nx))
+    gx, gy = lx / nx, ly / ny
+    leaves = []
+    for k in range(layers):
+        up = k % 2 == 0
+        low = mid - separation / 2 + k * thick + (thick - tall) / 2  # of the molecules
+        z = low - CORE if up else low + tall + CORE
+        sites = np.array([((i + 0.5 + 0.5 * (k % 2)) * gx, (j + 0.25 + 0.5 * (i % 2)) * gy, z)
+                          for i in range(nx) for j in range(ny)])  # fmt: skip
+        normal = np.tile([0.0, 0.0, 1.0 if up else -1.0], (len(sites), 1))
+        leaves.append((sites, normal, between))
+    return leaves
 
 
 def bilayer(lipid_itps, upper: dict, lower: dict | None = None, size=None,
@@ -420,7 +466,8 @@ def bilayer(lipid_itps, upper: dict, lower: dict | None = None, size=None,
             protein: Martinized | None = None, protein_origin: bool = False,
             protein_shift: float = 0.0, martini: int = 3,
             lipid_clash: float = 4.5, seed: int = 0, copies: int = 1,
-            protein_distance: float | None = None) -> Martinized:  # fmt: skip
+            protein_distance: float | None = None, between: dict | None = None,
+            separation: float = 0.0) -> Martinized:  # fmt: skip
     """A Martini lipid bilayer in water, optionally around proteins, as insane builds one.
 
     ``upper``/``lower``: lipid name -> share in each leaflet (``lower`` is
@@ -454,12 +501,28 @@ def bilayer(lipid_itps, upper: dict, lower: dict | None = None, size=None,
     ``size`` too small for them is an error.  For one protein the distance is
     asked for only when ``protein_distance`` is given.
 
+    ``between`` makes it a trilayer, the model of a lipid droplet's surface: the
+    two leaflets ``separation`` Å apart, and the space between them filled with
+    the molecules named, by share -- ``between={"TO": 1}, separation=60.0`` for
+    six nanometers of triolein under two monolayers.  As many molecules go in as
+    that volume holds (counted from their beads, so roughly: let the pressure
+    settle it), in layers on lattices, straight as the lipids are; a run melts
+    them.  z = 0 is still the middle of it all, so a protein meant for one
+    monolayer is put there with ``protein_shift`` or by its own coordinates.
+
     ``martini``: which Martini the lipid topologies are, 3 or 2.  It picks
     the water and ions written beside them and the parameter file the
     topology includes; it does not change how the bilayer is built, which
     reads every bead and bond from ``lipid_itps``.
     """
-    lower, templates, reach = _start(lipid_itps, upper, lower, protein, martini, copies)
+    between = between or {}
+    if not between and separation:
+        raise ValueError("'separation' is what 'between' fills: give both, or neither")
+    if between and separation <= 0:
+        raise ValueError("'between' fills the 'separation' between the leaflets: give it, in Å")
+    lower, templates, reach = _start(lipid_itps, upper, lower, protein, martini, copies,
+                                     between)  # fmt: skip
+    lift = separation / 2
     local = None if protein is None else _local(protein, protein_origin, protein_shift)
     nx = int(np.ceil(np.sqrt(copies)))
     ny = int(np.ceil(copies / nx))
@@ -475,12 +538,16 @@ def bilayer(lipid_itps, upper: dict, lower: dict | None = None, size=None,
     per_row_x = max(1, round(lx / np.sqrt(area_per_lipid)))
     per_row_y = max(1, round(lx * ly / area_per_lipid / per_row_x))
     gx, gy = lx / per_row_x, ly / per_row_y
-    height = 2 * (max(reach, 0.0 if local is None else float(np.abs(local[:, 2]).max())) + water)
+    beyond = 0.0 if local is None else float(np.abs(local[:, 2]).max())
+    height = 2 * (max(reach + lift, beyond) + water)
     mid = height / 2
     cell = np.diag([lx, ly, height])
     sites = np.array([((i + 0.5) * gx, (j + 0.25 + 0.5 * (i % 2)) * gy, mid)
                       for i in range(per_row_x) for j in range(per_row_y)])  # fmt: skip
     up = np.tile([0.0, 0.0, 1.0], (len(sites), 1))
+    rise = np.array([0.0, 0.0, lift])
+    leaves = [(sites + rise, up, upper), (sites - rise, -up, lower)]
+    filling = _between(templates, between, lx, ly, mid, separation) if between else []
     placed = []
     if local is not None:
         centers = [np.array([(k % nx + 0.5) * lx / nx, (k // nx + 0.5) * ly / ny, mid])
@@ -489,10 +556,23 @@ def bilayer(lipid_itps, upper: dict, lower: dict | None = None, size=None,
             fits = f"{nx * need / 10:.1f} x {ny * need / 10:.1f} nm"
             _apart(centers, [lx, ly, 0.0], need, copies, f"make the membrane {fits} at least")
         placed = [local + c for c in centers]
-    return _fill(templates, lipid_itps, [(sites, up, upper), (sites, -up, lower)],
-                 ("upper", "lower"), lambda x: x[:, 2] - mid, cell, protein, placed,
-                 _areas(local, reach), salt, martini, lipid_clash, max(gx, gy), seed,
-                 {"shape": "bilayer", "size": [float(lx), float(ly)]})  # fmt: skip
+    shape = {"shape": "bilayer", "size": [float(lx), float(ly)]}
+    if between:
+        shape = {**shape, "shape": "trilayer", "separation": float(separation)}
+    out = _fill(templates, lipid_itps, leaves + filling,
+                ("upper", "lower", *["between"] * len(filling)), lambda x: x[:, 2] - mid,
+                cell, protein, placed, _areas(local, reach, lift) + [0.0] * len(filling),
+                salt, martini, lipid_clash, max(gx, gy), seed, shape)  # fmt: skip
+    if between:  # the layers were a way to fill it: one entry for what is between
+        layers = [x for x in out.membrane["leaflets"] if x["leaflet"] == "between"]
+        counts: dict[str, int] = {}
+        for layer in layers:
+            for name, n in layer["lipids"].items():
+                counts[name] = counts.get(name, 0) + n
+        whole = {"leaflet": "between", "lipids": counts, "protein_area": 0.0,
+                 "sites": sum(x["sites"] for x in layers)}  # fmt: skip
+        out.membrane["leaflets"] = out.membrane["leaflets"][:2] + [whole]
+    return out
 
 
 def vesicle(lipid_itps, outer: dict, inner: dict | None = None, radius: float = 80.0,

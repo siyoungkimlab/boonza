@@ -638,6 +638,19 @@ protein's area in it; give a folder and the topology is written there, which
 `boonza md FOLDER/topol.top --model martini3 --barostat membrane` runs as it
 is (leave `--barostat membrane` out for a vesicle or a tube).
 
+A **trilayer** is the model of a lipid droplet's surface: two monolayers with
+neutral lipids between them. `bilayer(lipids, {"POPC": 1}, between={"TO": 1},
+separation=60.0)` puts the leaflets 60 Å apart and fills that with triolein
+(`TO`; the lipidome also has `TL`, `TLN`, `TS`, `TP`, `TM`, `TLA` and the
+diglyceride `DODG`, and `between` takes shares of several). As many molecules
+go in as the volume holds, counted from their beads, so the thickness settles
+by a few percent once the pressure is coupled. They are laid in straight
+layers, which a run melts. In the Membrane Builder it is the shape "Trilayer
+(lipid droplet)", with a thickness and a third list of what goes between; the
+guides then show each monolayer between its own pair of planes, about z = 0
+in the middle of the neutral lipids, so a protein that belongs on one
+monolayer is moved up or down to it before building.
+
 A bilayer's guides are the size typed for it, and follow it as it changes.
 View | Membrane Guides shows the bilayer's alone, two planes about z = 0 and
 a sphere at the origin, for seeing where a structure lies without building

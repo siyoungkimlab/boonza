@@ -5434,3 +5434,26 @@ def test_a_membrane_of_the_lipidomes_lipids_is_built_and_run():
     out = v.run_membrane(k, nanoseconds=0.004)
     assert np.isfinite(np.asarray(v.session(k).system.positions)).all()
     assert out["energy_after"] < 0
+
+
+def test_a_trilayer_is_built_and_run_from_the_membrane_builder():
+    """The lipid droplet shape: flat like a bilayer, with a third list of what goes
+    between the leaflets and how thick it is; built about the origin and run at the
+    bilayer's pressure coupling."""
+    v = viewer.Viewer([])
+    (k,), report = v.build_membrane("trilayer", "martini3", {"POPC": 1}, size=[5.0],
+                                    between={"TO": 1}, separation=4.0)  # fmt: skip
+    assert report["shape"] == "trilayer" and [x["leaflet"] for x in report["leaflets"]] == [
+        "upper", "lower", "between"]  # fmt: skip
+    s = v.session(k).system
+    z = np.asarray(s.positions)[:, 2]
+    assert abs(z[s.select("resname TO").ids].mean()) < 2.0  # the middle of it is z = 0
+    out = v.run_membrane(k, nanoseconds=0.004)
+    now = np.diag(np.asarray(v.session(k).system.cell))
+    assert now[0] == pytest.approx(now[1]) and out["energy_after"] < 0
+    with pytest.raises(ValueError, match="neutral lipids between"):
+        v.build_membrane("trilayer", "martini3", {"POPC": 1}, size=[5.0])
+    ui = (Path(boonza.__file__).parent / "data/viewer/ui.js").read_text(encoding="utf-8")
+    main = (Path(boonza.__file__).parent / "data/viewer/main.js").read_text(encoding="utf-8")
+    assert '["trilayer", "Trilayer (lipid droplet)"]' in ui and 'leaflet("between"' in ui
+    assert "sep: oil ? 10 * (+mb.sep || 0) : 0" in ui and "const lift = (g.sep || 0) / 2;" in main

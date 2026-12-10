@@ -773,8 +773,11 @@ function membraneGuides(models, g) {
   const pos = [], nrm = [], col = [], idx = [], line = [], lc = [];
   const PLANE = [0.35, 0.62, 1.0], BALL = [1.0, 0.72, 0.2];
   const corners = [[-sx, -sy], [sx, -sy], [sx, sy], [-sx, sy]];
-  for (const side of [1, -1]) {
-    const z = side * half, base = pos.length / 3;
+  // a trilayer: each monolayer's pair of planes, g.sep of neutral lipids between them
+  const lift = (g.sep || 0) / 2;
+  const levels = lift > 0 ? [[1, lift + half], [1, lift], [-1, -lift], [-1, -lift - half]] : [[1, half], [-1, -half]];
+  for (const [side, z] of levels) {
+    const base = pos.length / 3;
     for (const [x, y] of corners) { pos.push(x, y, z); nrm.push(0, 0, side); col.push(...PLANE); }
     idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
     for (let k = 0; k < 4; k++) {  // the border, so a plane seen edge on is still there

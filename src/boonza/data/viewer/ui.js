@@ -5951,7 +5951,7 @@ export function setupUI(app) {
     [34, "3.4 nm — a cholesterol-rich plasma membrane"],
     [38, "3.8 nm — phosphate to phosphate, not the hydrophobic core: a TM domain aligned to this buries polar surface"],
   ];
-  const MEMBRANE_SHAPES = [["bilayer", "Bilayer (flat)"], ["vesicle", "Sphere (vesicle)"], ["tube", "Cylinder (tube)"]];
+  const MEMBRANE_SHAPES = [["bilayer", "Bilayer (flat)"], ["trilayer", "Trilayer (lipid droplet)"], ["vesicle", "Sphere (vesicle)"], ["tube", "Cylinder (tube)"]];
   // the resolutions: an all-atom membrane is to be built in Martini 3, equilibrated and
   // mapped back, which is not written yet, so it is listed and cannot be chosen
   const MEMBRANE_MODELS = [["aa", "All-atom (not yet)"], ["martini2", "Martini 2"], ["martini3", "Martini 3"]];
@@ -5965,7 +5965,7 @@ export function setupUI(app) {
   const mb = { shape: "bilayer", model: "martini3", upper: [["POPC", 1]], lower: [["POPC", 1]], same: true,
                protein: "", copies: 1, distance: 3, x: "", y: "", radius: 8, length: 10, apl: 60, water: 2.5,
                salt: 0.15, elastic: true, folder: "", d: 30, query: "", shown: null, report: null, lipids: {},
-               made: [], ns: 1, T: 310, npt: true };
+               made: [], ns: 1, T: 310, npt: true, between: [["TO", 1]], sep: 6 };
   // one lipid as its force field has it: the beads of its topology, laid out straight
   // with the head up, bonded as it bonds them, each named and coloured by its kind
   function drawLipid(canvas, lipid) {
@@ -6008,7 +6008,8 @@ export function setupUI(app) {
       catch (e) { app.message(e.message, true); mb.lipids[mb.model] = []; }
     }
     const lipids = mb.lipids[mb.model] || [], byName = new Map(lipids.map(l => [l.name, l]));
-    const curved = mb.shape !== "bilayer", leafName = curved ? ["Outer", "Inner"] : ["Upper", "Lower"];
+    const flat = mb.shape === "bilayer" || mb.shape === "trilayer", oil = mb.shape === "trilayer";
+    const curved = !flat, leafName = curved ? ["Outer", "Inner"] : ["Upper", "Lower"];
     const again = () => membranePanel();
     panel("membrane", "Membrane Builder", whole => {
       // what is built on the left, what it is made of on the right
@@ -6037,20 +6038,24 @@ export function setupUI(app) {
         mb.d = +d.value;
         shown.textContent = `${(mb.d / 10).toFixed(1)} nm`;
         const near = MEMBRANE_PRESETS.reduce((a, b) => Math.abs(b[0] - mb.d) < Math.abs(a[0] - mb.d) ? b : a);
-        note.textContent = Math.abs(near[0] - mb.d) <= 1 ? near[1]
+        note.textContent = oil ? "a trilayer: z = 0 is the middle of the neutral lipids, and each monolayer lies between a pair of planes — move the protein up or down to the one it belongs in"
+          : Math.abs(near[0] - mb.d) <= 1 ? near[1]
           : "the guides are the hydrophobic boundary; the midsurface is z = 0 at the origin, +z the normal (the outside of a curved membrane)";
         // a bilayer's planes are the size asked for, and follow it as it is typed
         const x = 5 * (+mb.x || 0), y = 5 * (+mb.y || 0) || x;
         state.membrane = !on.checked ? null : { d: mb.d, radius: null, span: x > 0 ? [x, y] : null, shape: mb.shape,
+                                                sep: oil ? 10 * (+mb.sep || 0) : 0,
                                                 R: 10 * (+mb.radius || 0), length: 10 * (+mb.length || 0) };
         app.rebuild();
       };
       on.onchange = d.oninput = guides;
       body.append(row(what("Shape"), pick(MEMBRANE_SHAPES, mb.shape, v => { mb.shape = v; mb.report = null; })),
                   row(what("Resolution"), pick(MEMBRANE_MODELS, mb.model, v => { mb.model = v; mb.report = null; mb.shown = null; })));
-      if (mb.shape === "bilayer") {
+      if (flat) {
         body.append(row(what("Size (nm)"), number("x", { placeholder: "fit", min: 3, step: 1 }), " × ",
                         number("y", { placeholder: "= x", min: 3, step: 1 })));
+        if (oil) body.append(row(what("Between (nm)"), number("sep", { min: 2, step: 1 }),
+                                 el("span", { className: "note" }, " of neutral lipids between the two leaflets")));
       } else {
         const r = [what("Radius (nm)"), number("radius", { min: 3, step: 1 })];
         if (mb.shape === "tube") r.push(" length ", number("length", { min: 3, step: 1 }));
@@ -6091,6 +6096,7 @@ export function setupUI(app) {
       same.onchange = () => { mb.same = same.checked; if (!mb.same) mb.lower = mb.upper.map(p => [...p]); again(); };
       const leaves = el("div", { className: "mb-leaflets" }, leaflet("upper", mb.same ? "Both leaflets" : `${leafName[0]} leaflet`));
       if (!mb.same) leaves.append(leaflet("lower", `${leafName[1]} leaflet`));
+      if (oil) leaves.append(leaflet("between", "Between them"));
       right.append(el("div", { className: "mb-head", style: "margin-top:0" }, "Lipids — shares, in any unit"), leaves,
                   row(el("label", {}, same, ` ${leafName[1].toLowerCase()} leaflet as the ${leafName[0].toLowerCase()} one`)));
 
@@ -6103,6 +6109,7 @@ export function setupUI(app) {
       const add = key => { if (mb.shown && !mb[key].some(p => p[0] === mb.shown)) { mb[key].push([mb.shown, 1]); again(); } };
       const adders = mb.same ? [button("Add", () => add("upper"))]
         : [button(`Add to ${leafName[0].toLowerCase()}`, () => add("upper")), button(`Add to ${leafName[1].toLowerCase()}`, () => add("lower"))];
+      if (oil) adders.push(button("Add between", () => add("between")));
       const show = name => {
         mb.shown = name;
         const l = byName.get(name);
@@ -6170,7 +6177,7 @@ export function setupUI(app) {
         `${r.model}, ${r.beads} beads in ${r.box.join(" × ")} nm; ${r.solvent.W} water beads, ${r.solvent.NA} Na⁺, ${r.solvent.CL} Cl⁻.`
         + (r.copies ? " A leaflet the protein takes more of holds fewer lipids, in the shares asked for." : "")
         + (r.folder ? ` Written to ${r.folder}: boonza md ${r.folder}/topol.top --model ${mb.model}`
-                      + (r.shape === "bilayer" ? " --barostat membrane" : "") + " runs it." : "")));
+                      + (r.shape === "bilayer" || r.shape === "trilayer" ? " --barostat membrane" : "") + " runs it." : "")));
       return box;
     }
     // the membrane Run acts on: the current model if it was built here, else the last one built
@@ -6203,7 +6210,11 @@ export function setupUI(app) {
                      frame: m && m === app.currentModel() ? state.frame : 0, copies: m ? Math.max(1, Math.round(+mb.copies || 1)) : 1,
                      distance: +mb.distance || 0, size: mb.x === "" ? null : [+mb.x, ...(mb.y === "" ? [] : [+mb.y])],
                      radius: +mb.radius, length: +mb.length, area_per_lipid: +mb.apl, water: +mb.water, salt: +mb.salt,
-                     elastic: mb.elastic, folder: mb.folder || null };
+                     elastic: mb.elastic, folder: mb.folder || null,
+                     between: oil ? shares(mb.between) : null, separation: oil ? +mb.sep : null };
+      if (oil && !Object.keys(body.between).length) {
+        app.message("a trilayer needs a neutral lipid between its leaflets: find one (TO is triolein) and add it between", true); return;
+      }
       try {
         const out = await app.busy(`building the ${mb.shape}${m ? ` around ${m.name}` : ""}`, () => app.job("api/membrane", body));
         mb.report = out.report;

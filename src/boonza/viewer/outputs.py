@@ -112,7 +112,7 @@ class Model:
 
 
 #: the membranes Build | Membrane Builder makes, and the force fields it makes them in
-MEMBRANE_SHAPES = ("bilayer", "vesicle", "tube")
+MEMBRANE_SHAPES = ("bilayer", "trilayer", "vesicle", "tube")
 MEMBRANE_MODELS = {"martini3": 3, "martini2": 2}
 
 
@@ -391,7 +391,8 @@ class Viewer:
                        distance: float = 3.0, size=None, radius: float = 8.0,
                        length: float = 10.0, area_per_lipid: float = 60.0,
                        water: float = 2.5, salt: float = 0.15, elastic: bool = True,
-                       folder: str = "", seed: int = 0) -> tuple[list[int], dict]:  # fmt: skip
+                       folder: str = "", seed: int = 0, between: dict | None = None,
+                       separation: float = 6.0) -> tuple[list[int], dict]:  # fmt: skip
         """A new model of a coarse-grained membrane in water: a flat bilayer, a vesicle
         or a tube (:data:`MEMBRANE_SHAPES`) of ``upper``/``lower`` (lipid -> share; the
         outer and inner leaflets of a curved one), as :func:`boonza.martini.bilayer`,
@@ -428,9 +429,14 @@ class Viewer:
                   "salt": float(salt), "protein": cg, "protein_origin": True,
                   "martini": version, "seed": int(seed), "copies": int(copies),
                   "protein_distance": 10 * float(distance) if cg is not None else None}  # fmt: skip
-        if shape == "bilayer":
+        if shape in ("bilayer", "trilayer"):
             xy = [10 * float(v) for v in (size or [])]
             size = None if not xy else xy[0] if len(xy) == 1 else tuple(xy[:2])
+            if shape == "trilayer":  # a lipid droplet's surface: neutral lipids between
+                if not between:
+                    raise ValueError("a trilayer has neutral lipids between its leaflets: "
+                                     "give them, e.g. TO (triolein)")  # fmt: skip
+                common = {**common, "between": between, "separation": 10 * float(separation)}
             built = mt.bilayer(itps, upper, lower or None, size=size, **common)
         elif shape == "vesicle":
             built = mt.vesicle(itps, upper, lower or None, radius=10 * float(radius), **common)
@@ -507,7 +513,7 @@ class Viewer:
         start = np.array(session.system.positions, float)
         system.positions = start
         top, omm, _ = to_openmm(system, **mt.OPENMM_OPTIONS)
-        if pressure and kept["shape"] == "bilayer":
+        if pressure and kept["shape"] in ("bilayer", "trilayer"):
             flat = openmm.MonteCarloMembraneBarostat
             omm.addForce(flat(1.0 * u.bar, 0.0 * u.bar * u.nanometer, temperature * u.kelvin,
                               flat.XYIsotropic, flat.ZFree, 25))  # fmt: skip
@@ -1248,7 +1254,7 @@ def _membrane_frame(shape: str, built, protein=None):
         there = np.asarray(built.positions, float)[:n] @ turn.T
         return turn, (np.asarray(protein.positions, float) - there).mean(0)
     center = (cell / 2) @ turn.T
-    if shape != "bilayer":
+    if shape in ("vesicle", "tube"):
         center[2] += float(built.membrane["radius"])
     return turn, -center
 

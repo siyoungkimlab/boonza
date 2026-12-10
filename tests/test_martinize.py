@@ -1330,3 +1330,31 @@ def test_a_built_system_keeps_the_numbering_it_was_given(model):
            for r in range(built.nresidues)]  # fmt: skip
     assert got == want
     assert len(set(got)) == len(got)  # and no two residues under one number
+
+
+def test_a_trilayer_is_two_monolayers_around_neutral_lipids():
+    """A lipid droplet's surface: the leaflets apart, and what is between them filled
+    with as many molecules as the volume holds, none of them in the water."""
+    from boonza.martini import LIPIDS, bilayer, parameters
+
+    files = parameters(*LIPIDS)
+    m = bilayer(files, {"POPC": 1}, size=60.0, between={"TO": 3, "DODG": 1}, separation=50.0)
+    upper, lower, oil = m.membrane["leaflets"]
+    assert m.membrane["shape"] == "trilayer" and m.membrane["separation"] == 50.0
+    assert upper["lipids"] == lower["lipids"] == {"POPC": 64}  # the lattice nearest 60 A^2 each
+    assert oil["leaflet"] == "between" and set(oil["lipids"]) == {"TO", "DODG"}
+    n = sum(oil["lipids"].values())
+    assert 100 < n < 135  # 60 x 60 x 50 A^3 at some 1.5 nm^3 a molecule
+    assert oil["lipids"]["TO"] == pytest.approx(0.75 * n, abs=3)
+    s = m.system()
+    z = np.asarray(s.positions)[:, 2] - m.cell[2, 2] / 2
+    po4 = z[s.select("resname POPC and name PO4").ids]
+    inside = z[s.select("resname TO DODG").ids]
+    water = z[s.select("resname W").ids]
+    # the phosphates are a monolayer beyond the neutral lipids, which the water is outside of
+    assert np.abs(inside).max() < 25 + 5 and np.abs(po4).min() > 25 + 10
+    assert np.abs(water).min() > np.abs(po4).mean()
+    with pytest.raises(ValueError, match="give both, or neither"):
+        bilayer(files, {"POPC": 1}, size=60.0, separation=50.0)
+    with pytest.raises(ValueError, match="is less than a"):
+        bilayer(files, {"POPC": 1}, size=60.0, between={"TO": 1}, separation=10.0)
