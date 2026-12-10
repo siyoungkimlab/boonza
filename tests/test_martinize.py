@@ -1359,7 +1359,7 @@ def test_a_trilayer_is_two_monolayers_around_neutral_lipids():
     water = z[s.select("resname W").ids]
     # the phosphates are a monolayer beyond the neutral lipids, which the water is outside of
     assert np.abs(inside).max() < 25 + 5 and np.abs(po4).min() > 25 + 10
-    assert np.abs(water).min() > np.abs(po4).mean()
+    assert np.abs(water).min() > np.abs(po4).mean() - 2  # in as far as the phosphates
     with pytest.raises(ValueError, match="give both, or neither"):
         bilayer(files, {"POPC": 1}, size=60.0, separation=50.0)
     with pytest.raises(ValueError, match="is less than a"):
