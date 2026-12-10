@@ -16,6 +16,8 @@ import math
 
 import numpy as np
 
+from .config import DISTANCE_RESTRAINT_BETWEEN, DISTANCE_RESTRAINT_SHAPES
+
 FOURIER_TERMS = 6
 
 
@@ -143,23 +145,31 @@ def reference_distances(s, reference, pairs) -> list[float]:
     """The distance (nm) in ``reference`` of each atom pair ``(a, b)`` of ``s``,
     atoms paired by residue (:func:`paired_residue_keys`) and atom name; an
     atom the reference lacks is an error, since a spring needs its length."""
+    out = []
+    for a, b in pairs:
+        atoms = reference_atoms(s, reference, [a, b])
+        p, q = reference.positions[atoms[0]], reference.positions[atoms[1]]
+        out.append(float(np.linalg.norm(q - p)) / 10.0)  # A to nm
+    return out
+
+
+def reference_atoms(s, reference, ids) -> list[int]:
+    """The atoms of ``reference`` that the atoms ``ids`` of ``s`` are, paired by
+    residue (:func:`paired_residue_keys`) and atom name; one the reference lacks is
+    an error."""
     mine, theirs = paired_residue_keys(s, reference)
     where = {}
     names = reference.atoms["name"]
     for a, r in enumerate(reference.atoms["residue"].tolist()):
         where.setdefault((theirs[r], str(names[a])), a)
-    out = []
-    for a, b in pairs:
-        atoms = []
-        for i in (a, b):
-            key = (mine[int(s.atoms["residue"][i])], str(s.atoms["name"][i]))
-            if key not in where:
-                raise ValueError(f"distance restraint: the reference has no atom "
-                                 f"{_atom_label(s, i)!r} to measure a spring on")  # fmt: skip
-            atoms.append(where[key])
-        p, q = reference.positions[atoms[0]], reference.positions[atoms[1]]
-        out.append(float(np.linalg.norm(q - p)) / 10.0)  # A to nm
-    return out
+    atoms = []
+    for i in ids:
+        key = (mine[int(s.atoms["residue"][i])], str(s.atoms["name"][i]))
+        if key not in where:
+            raise ValueError(f"distance restraint: the reference has no atom "
+                             f"{_atom_label(s, i)!r} to measure a spring on")  # fmt: skip
+        atoms.append(where[key])
+    return atoms
 
 
 def reference_targets(s, reference, torsions, mode: str) -> dict:
@@ -383,8 +393,24 @@ def add_repulsion(omm_system, s, selection: str, distance_nm: float, k_kj: float
     return len(molecules)
 
 
+#: nm over which a linear restraint's force comes on, from nothing to k: a force that
+#: is there all at once at the edge of the flat bottom is a kick at every crossing.
+LINEAR_ONSET = 0.01
+
+
+def restraint_energy(shape: str) -> str:
+    """The energy of a distance restraint as OpenMM reads it, in r and the per-bond
+    r0, k and flat: d = max(0, |r - r0| - flat) is how far past the flat bottom."""
+    d = "d = max(0, abs(r - r0) - flat)"
+    if shape == "harmonic":
+        return f"0.5*k*d^2; {d}"
+    s = LINEAR_ONSET  # a parabola to s, the line it is tangent to after
+    return f"k*(step(d - {s!r})*(d - {s / 2!r}) + step({s!r} - d)*d^2/{2 * s!r}); {d}"
+
+
 def add_distance_restraints(omm_system, s, pairs, k_kj: float, r0_nm=None,
-                            reference=None) -> list[dict]:  # fmt: skip
+                            reference=None, shape: str = "harmonic", flat_nm: float = 0.0,
+                            between: str = "atoms") -> list[dict]:  # fmt: skip
     """Hold atoms of one selection to atoms of another with harmonic springs.
 
     For each ``(first, second)`` in ``pairs``, every atom ``first`` picks is
@@ -395,6 +421,18 @@ def add_distance_restraints(omm_system, s, pairs, k_kj: float, r0_nm=None,
     residue and name: :func:`reference_distances`) when that is given, else
     each pair's distance in ``s`` (the built system, before minimization).
     ``k`` is in kJ/mol/nm^2.
+
+    ``flat_nm`` gives the restraint a flat bottom: nothing while r is within it of
+    r0, and past it the energy of d = |r - r0| - flat.  ``shape`` is what that
+    energy is: ``"harmonic"``, k/2 d^2, or ``"linear"``, k d with ``k`` in
+    kJ/mol/nm -- a constant pull back however far the pair has gone, where a
+    spring's grows without end; it comes on over the first 0.01 nm
+    (:data:`LINEAR_ONSET`) and is k after.
+
+    ``between`` is what the distance is of.  ``"atoms"``: every atom of the first
+    selection to every atom of the second, a restraint each.  ``"com"``: one
+    restraint a set, on the distance between the two selections' centres of mass
+    (:func:`add_centre_restraints`).
 
     The springs are a force of the OpenMM system, as the elastic network's are,
     and no part of the topology: a held pair keeps its nonbonded interactions,
@@ -411,8 +449,27 @@ def add_distance_restraints(omm_system, s, pairs, k_kj: float, r0_nm=None,
 
         box = np.array([v.value_in_unit(unit.nanometer)
                         for v in omm_system.getDefaultPeriodicBoxVectors()], float)  # fmt: skip
-    force = mm.HarmonicBondForce()
+    if shape not in DISTANCE_RESTRAINT_SHAPES:
+        raise ValueError(f"distance restraint: a shape is one of "
+                         f"{', '.join(DISTANCE_RESTRAINT_SHAPES)}, not {shape!r}")  # fmt: skip
+    if flat_nm < 0:
+        raise ValueError("distance restraint: a flat bottom has a width, not a negative one")
+    if between not in DISTANCE_RESTRAINT_BETWEEN:
+        raise ValueError(f"distance restraint: it is between one of "
+                         f"{', '.join(DISTANCE_RESTRAINT_BETWEEN)}, not {between!r}")  # fmt: skip
+    # single atoms have no centre but themselves: held as they have always been
+    if between == "com" and any(len(s.select(sel).ids) > 1 for pair in pairs for sel in pair):
+        return add_centre_restraints(omm_system, s, pairs, k_kj, r0_nm, reference, shape,
+                                     flat_nm, box)  # fmt: skip
+    plain = shape == "harmonic" and not flat_nm  # OpenMM's own bond, as it has always been
+    if plain:
+        force = mm.HarmonicBondForce()
+    else:
+        force = mm.CustomBondForce(restraint_energy(shape))
+        for name in ("r0", "k", "flat"):
+            force.addPerBondParameter(name)
     force.setUsesPeriodicBoundaryConditions(periodic)
+    unit_k = "k_kJ_per_nm2" if shape == "harmonic" else "k_kJ_per_nm"
     records: list[dict] = []
     seen: set[tuple[int, int]] = set()
     springs: list[tuple[int, int]] = []
@@ -436,13 +493,89 @@ def add_distance_restraints(omm_system, s, pairs, k_kj: float, r0_nm=None,
             d = _minimum_image(d, box)
         r = float(np.linalg.norm(d))
         r0 = float(r0_nm) if r0_nm is not None else lengths[n] if lengths else r
-        force.addBond(a, b, r0, float(k_kj))
-        records.append({"atom1": a, "label1": _atom_label(s, a),
-                        "atom2": b, "label2": _atom_label(s, b),
-                        "start_nm": round(r, 4), "r0_nm": round(r0, 4),
-                        "k_kJ_per_nm2": float(k_kj)})  # fmt: skip
+        if plain:
+            force.addBond(a, b, r0, float(k_kj))
+        else:
+            force.addBond(a, b, [r0, float(k_kj), float(flat_nm)])
+        record = {"atom1": a, "label1": _atom_label(s, a),
+                  "atom2": b, "label2": _atom_label(s, b),
+                  "start_nm": round(r, 4), "r0_nm": round(r0, 4), unit_k: float(k_kj)}  # fmt: skip
+        if not plain:
+            record.update(shape=shape, flat_nm=float(flat_nm))
+        records.append(record)
     if not records:
         raise ValueError("distance restraint: the selections pick no pair of different atoms")
+    force.setName("DistanceRestraints")
+    omm_system.addForce(force)
+    return records
+
+
+def add_centre_restraints(omm_system, s, pairs, k_kj: float, r0_nm, reference, shape: str,
+                          flat_nm: float, box) -> list[dict]:  # fmt: skip
+    """One restraint for each ``(first, second)`` of ``pairs``, on the distance between
+    the centres of mass of the atoms each selection picks: the energy of
+    :func:`restraint_energy` in that distance.  A selection of one atom is that atom,
+    so a pair of single atoms is held as ``between="atoms"`` holds it.  A record's
+    ``atom1`` is a group's first atom, ``atoms1`` how many it has and ``label1`` the
+    selection (the atom, for a group of one).
+
+    The pull on a centre is shared among its atoms by their masses, so a group is
+    drawn as a body and not by one atom of it.  ``r0`` is ``r0_nm``, else the
+    distance of the two centres in ``reference``, else in ``s``.  A group's centre is
+    of its atoms where they are, not of their images: its atoms are to be of one
+    molecule, or of molecules that stay together (a pocket's residues), not spread
+    through a periodic box.  Massless atoms (virtual sites) weigh nothing in it.
+    """
+    import openmm as mm
+    from openmm import unit
+
+    xyz = np.asarray(s.positions, float) / 10.0
+    mass = np.array([omm_system.getParticleMass(i).value_in_unit(unit.dalton)
+                     for i in range(omm_system.getNumParticles())])  # fmt: skip
+    force = mm.CustomCentroidBondForce(2, restraint_energy(shape) + "; r = distance(g1, g2)")
+    for name in ("r0", "k", "flat"):
+        force.addPerBondParameter(name)
+    force.setUsesPeriodicBoundaryConditions(box is not None)
+    unit_k = "k_kJ_per_nm2" if shape == "harmonic" else "k_kJ_per_nm"
+
+    def centre(points, ids):
+        return (points[ids] * mass[ids, None]).sum(axis=0) / mass[ids].sum()
+
+    records: list[dict] = []
+    for first, second in pairs:
+        groups = []
+        for sel in (first, second):
+            ids = np.asarray(s.select(sel).ids, int)
+            if not len(ids):
+                raise ValueError(f"distance restraint: {sel!r} picks no atoms")
+            if not mass[ids].sum() > 0:
+                raise ValueError(f"distance restraint: {sel!r} picks only massless atoms, "
+                                 "which have no centre of mass")  # fmt: skip
+            groups.append(ids)
+        if set(groups[0].tolist()) == set(groups[1].tolist()):
+            raise ValueError(f"distance restraint: {first!r} and {second!r} pick the same "
+                             "atoms, whose centre is no distance from itself")  # fmt: skip
+        d = centre(xyz, groups[1]) - centre(xyz, groups[0])
+        if box is not None:
+            d = _minimum_image(d, box)
+        r = float(np.linalg.norm(d))
+        if r0_nm is not None:
+            r0 = float(r0_nm)
+        elif reference is not None:
+            there = np.asarray(reference.positions, float) / 10.0
+            ends = [(there[reference_atoms(s, reference, g.tolist())] * mass[g, None]).sum(axis=0)
+                    / mass[g].sum() for g in groups]  # fmt: skip
+            r0 = float(np.linalg.norm(ends[1] - ends[0]))
+        else:
+            r0 = r
+        g = [force.addGroup(ids.tolist()) for ids in groups]  # weighted by mass, the default
+        force.addBond(g, [r0, float(k_kj), float(flat_nm)])
+        one = [_atom_label(s, int(g[0])) if len(g) == 1 else sel
+               for g, sel in zip(groups, (first, second), strict=True)]  # fmt: skip
+        records.append({"atom1": int(groups[0][0]), "label1": one[0], "atoms1": len(groups[0]),
+                        "atom2": int(groups[1][0]), "label2": one[1], "atoms2": len(groups[1]),
+                        "start_nm": round(r, 4), "r0_nm": round(r0, 4), unit_k: float(k_kj),
+                        "shape": shape, "flat_nm": float(flat_nm), "between": "com"})  # fmt: skip
     force.setName("DistanceRestraints")
     omm_system.addForce(force)
     return records

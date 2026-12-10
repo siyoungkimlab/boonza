@@ -402,6 +402,111 @@ def test_distance_restraints_tie_one_selection_to_another():
     assert not _particles(s.natoms).getNumForces()
 
 
+def test_a_distance_restraint_can_be_flat_bottomed_and_linear():
+    """Nothing within the flat bottom of r0; past it k/2 d^2, or with the linear shape
+    k d -- a constant pull back however far the pair has gone, which a spring's is not.
+    The pull comes on over 0.01 nm, so the force has no step at the edge."""
+    import openmm as mm
+
+    s = boonza.from_smiles("[Na+]", name="NA")
+    s.append(boonza.from_smiles("[Cl-]", name="CL"))
+    pair = [["resname NA", "resname CL"]]
+
+    def energy(r_nm, **kw):
+        s.positions = np.array([[0.0, 0.0, 0.0], [10.0 * r_nm, 0.0, 0.0]])
+        system = _particles(2)
+        start = s.positions.copy()
+        s.positions = np.array([[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]])  # built 1 nm apart
+        records = restraints.add_distance_restraints(system, s, pair, 20.0, r0_nm=1.0, **kw)
+        return _energy(system, start), records[0], system
+
+    # linear, flat within 0.5 nm of 1 nm: free from 0.5 to 1.5 nm
+    kw = {"shape": "linear", "flat_nm": 0.5}
+    for r in (0.6, 1.0, 1.5):
+        assert energy(r, **kw)[0] == pytest.approx(0.0, abs=1e-9)
+    s0 = restraints.LINEAR_ONSET
+    e, rec, system = energy(2.5, **kw)
+    assert e == pytest.approx(20.0 * (1.0 - s0 / 2), rel=1e-6)  # k d, less the rounded corner
+    assert energy(3.5, **kw)[0] - e == pytest.approx(20.0, rel=1e-6)  # 20 kJ/mol each nm: constant
+    assert energy(0.2, **kw)[0] == pytest.approx(20.0 * (0.3 - s0 / 2), rel=1e-6)  # both sides
+    assert energy(1.5 + s0 / 2, **kw)[0] == pytest.approx(20.0 * s0 / 8, rel=1e-6)  # the onset
+    assert rec["shape"] == "linear" and rec["flat_nm"] == 0.5 and rec["k_kJ_per_nm"] == 20.0
+    (force,) = [f for f in system.getForces() if isinstance(f, mm.CustomBondForce)]
+    assert force.getName() == "DistanceRestraints"
+
+    # harmonic with a flat bottom: k/2 d^2 of what is past it
+    assert energy(2.5, flat_nm=0.5)[0] == pytest.approx(10.0, rel=1e-6)
+    assert energy(1.4, flat_nm=0.5)[0] == pytest.approx(0.0, abs=1e-9)
+    # with neither it is OpenMM's own harmonic bond, as it has always been
+    _, rec, system = energy(2.5)
+    assert any(isinstance(f, mm.HarmonicBondForce) for f in system.getForces())
+    assert "shape" not in rec and rec["k_kJ_per_nm2"] == 20.0
+    with pytest.raises(ValueError, match="a shape is one of"):
+        energy(2.0, shape="cubic")
+
+
+def test_a_distance_restraint_of_several_atoms_is_between_centres_of_mass():
+    """A selection of several atoms is held by its centre of mass: one restraint a set,
+    the pull shared among the group's atoms by their masses -- not a spring from every
+    atom of one to every atom of the other, which --distance-restraint-between atoms is."""
+    import openmm as mm
+
+    s = boonza.peptide("AAAAA")
+    pair = [["resid 1 and noh", "resid 5 and noh"]]
+    system = _particles(s.natoms)
+    for i, name in enumerate(s.atoms["name"].tolist()):
+        system.setParticleMass(i, {"H": 1.008, "C": 12.011, "N": 14.007, "O": 15.999}[str(name)[0]])
+    (rec,) = restraints.add_distance_restraints(system, s, pair, 20.0, r0_nm=0.3, shape="linear",
+                                                flat_nm=0.1, between="com")  # fmt: skip
+    (force,) = [f for f in system.getForces() if isinstance(f, mm.CustomCentroidBondForce)]
+    assert force.getNumBonds() == 1 and force.getNumGroups() == 2
+    mass = np.array([system.getParticleMass(i)._value for i in range(s.natoms)])
+
+    def centre(sel):
+        ids = s.select(sel).ids
+        return (s.positions[ids] * mass[ids, None]).sum(axis=0) / mass[ids].sum() / 10.0
+
+    r = float(np.linalg.norm(centre(pair[0][1]) - centre(pair[0][0])))
+    assert rec["start_nm"] == pytest.approx(r, abs=1e-4) and r > 0.5
+    assert rec["atoms1"] == len(s.select(pair[0][0]).ids) > 1 and rec["between"] == "com"
+    want = 20.0 * (r - 0.3 - 0.1 - restraints.LINEAR_ONSET / 2)
+    assert _energy(system, s.positions) == pytest.approx(want, rel=1e-5)
+
+    # by default r0 is where the centres start, and a fresh system feels nothing
+    fresh = _particles(s.natoms)
+    for i in range(s.natoms):
+        fresh.setParticleMass(i, float(mass[i]))
+    (rec,) = restraints.add_distance_restraints(fresh, s, pair, 1000.0, between="com")
+    assert rec["r0_nm"] == rec["start_nm"] and rec["k_kJ_per_nm2"] == 1000.0
+    assert _energy(fresh, s.positions) == pytest.approx(0.0, abs=1e-6)
+    # every atom to every atom is still there to ask for, and is what the function does unasked
+    each = restraints.add_distance_restraints(_particles(s.natoms), s, pair, 1000.0)
+    assert len(each) == len(s.select(pair[0][0]).ids) * len(s.select(pair[0][1]).ids)
+    with pytest.raises(ValueError, match="pick the same atoms"):
+        same = [["resid 1", "resid 1"]]
+        restraints.add_distance_restraints(_particles(s.natoms), s, same, 1.0, between="com")
+    # the command's default is the centre of mass
+    assert config.DEFAULTS["distance_restraint_between"] == "com"
+    args = parse_arguments(["x.pdb", "--distance-restraint", "resid 1", "resid 5",
+                            "--distance-restraint-between", "atoms"])  # fmt: skip
+    assert args.distance_restraint_between == "atoms"
+
+
+def test_a_linear_distance_restraint_is_asked_its_pull(capsys):
+    """Its k is a force, kJ/mol/nm: the default is a spring's stiffness and would be a
+    pull of 1000, so the linear shape has to be given one."""
+    held = ["--distance-restraint", "resid 1 and name CA", "resid 5 and name CA"]
+    with pytest.raises(SystemExit):
+        parse_arguments(["x.pdb", *held, "--distance-restraint-shape", "linear"])
+    assert "needs distance_restraint_kJ" in capsys.readouterr().err
+    args = parse_arguments(["x.pdb", *held, "--distance-restraint-shape", "linear",
+                            "--distance-restraint-kJ", "10", "--distance-restraint-flat-nm",
+                            "0.8", "--distance-restraint-nm", "1.0"])  # fmt: skip
+    assert args.distance_restraint_shape == "linear" and args.distance_restraint_flat_nm == 0.8
+    assert config.DEFAULTS["distance_restraint_shape"] == "harmonic"
+    assert config.DEFAULTS["distance_restraint_flat_nm"] == 0.0
+
+
 def test_distance_restraints_take_their_lengths_from_a_reference():
     helix = boonza.peptide("AAAAAAAAAAAA", conformation="helix")
     s = boonza.peptide("AAAAAAAAAAAA", conformation="extended")
