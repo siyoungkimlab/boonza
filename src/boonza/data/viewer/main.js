@@ -102,13 +102,39 @@ async function post(url, body = {}) {
 // at once with a job, asked after until it is done -- a browser gives one request about a
 // minute before it reports that loading failed.  ``progress`` hears how far it is (0..1).
 async function job(url, body = {}, progress = null) {
-  const { job: id } = await post(url, body);
-  for (;;) {
-    await new Promise(r => setTimeout(r, 500));
-    const s = await getJSON(`api/job?id=${id}`);
-    if ("done" in s) return s.done;
-    if (progress) progress(s.progress || 0);
+  const began = Date.now();
+  showProgress(0, began);  // at once: that it is running is the first thing to be sure of
+  try {
+    const { job: id } = await post(url, body);
+    for (;;) {
+      await new Promise(r => setTimeout(r, 500));
+      const s = await getJSON(`api/job?id=${id}`);
+      if ("done" in s) {  // the page still has it to load and draw: said, not left at 98%
+        showProgress(1, began, "done: loading it");
+        return s.done;
+      }
+      showProgress(s.progress || 0, began);
+      if (progress) progress(s.progress || 0);
+    }
+  } catch (e) {
+    $("progress").hidden = true;
+    throw e;
   }
+}
+
+// What a job is doing, in the view's top right corner: its name, how far it is, how long
+// it has run and about how long it has to go.  Before its first step is counted (a run
+// minimizes and warms up first) the bar moves from side to side: running, nothing to count.
+const clock = s => s < 60 ? `${Math.round(s)} s` : `${Math.floor(s / 60)} min ${String(Math.round(s % 60)).padStart(2, "0")} s`;
+function showProgress(f, began, said = null) {
+  const box = $("progress"), spent = (Date.now() - began) / 1000;
+  box.hidden = false;
+  box.querySelector(".what").textContent = state.doing || "working";
+  box.querySelector(".bar").classList.toggle("waiting", !(f > 0));
+  box.querySelector(".bar i").style.width = f > 0 ? `${(100 * f).toFixed(1)}%` : "";
+  box.querySelector(".how").textContent = said ? `${said} · ${clock(spent)}` : f > 0
+    ? `${Math.round(100 * f)}% · ${clock(spent)}${f < 1 && spent > 3 ? ` · about ${clock(spent * (1 - f) / f)} left` : ""}`
+    : `starting · ${clock(spent)}`;
 }
 
 async function getFrame(model, i) {
@@ -146,12 +172,14 @@ async function drawnFrame(model, i, nframes = model.topo.nframes) {
 // a long call (minimize, a profile): the Cancel button lights while it runs
 async function busy(what, call) {
   state.busy++;
+  state.doing = what;
   $("btn-cancel").disabled = false;
   message(`${what}…`);
   try {
     return await call();
   } finally {
     state.busy--;
+    $("progress").hidden = true;
     $("btn-cancel").disabled = state.busy === 0;
   }
 }

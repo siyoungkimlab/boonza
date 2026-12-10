@@ -578,3 +578,23 @@ def test_lysops_is_one_arm_of_bmp_under_the_head_of_ps():
     n = sum(leaf["lipids"]["OPS"] for leaf in m.membrane["leaflets"])
     assert n > 0 and len(s.tables["angle_quartic"]) == n
     assert float(np.asarray(s.atoms["charge"]).sum()) == pytest.approx(0, abs=1e-6)
+
+
+@pytest.mark.parametrize("version", [2, 3])
+def test_both_tails_of_a_lipid_end_at_the_midplane(version):
+    """POPC's second tail hangs from a bead a level above the first one's and has as
+    many beads, so laid out a level at a time it ended 3.3 Å short: half the tail ends
+    of each leaflet stood off the midplane, a gap to see between the leaflets."""
+    import sys
+
+    from boonza import martini as mt
+
+    core = sys.modules["boonza.martini.membrane"].CORE
+    assert core == 2.0
+    m = mt.bilayer(mt.lipid_files(version), {"POPC": 1}, size=50.0, martini=version)
+    s = m.system()
+    z = np.asarray(s.positions)[:, 2] - m.cell[2, 2] / 2
+    names = np.asarray(s.atoms["name"])
+    for tail in ("C4A", "C4B"):
+        ends = z[names == tail]
+        assert np.allclose(np.abs(ends), core, atol=0.6), tail

@@ -6219,9 +6219,15 @@ export function setupUI(app) {
       if (!m) return;
       const body = { m: m.index, nanoseconds: +mb.ns, temperature: +mb.T, pressure: mb.npt, path: true };
       try {
-        const out = await app.busy(`running ${body.nanoseconds} ns of ${m.name}`, () => app.job("api/membrane_run", body,
-          f => { if (f > 0) app.message(`running ${m.name}: ${(f * body.nanoseconds).toFixed(2)} of ${body.nanoseconds} ns…`); }));
-        await app.reloadModel(m, false);
+        // the whole of it is the job: the run, then loading what it left -- the corner's box
+        // stays until the membrane is drawn as it is now
+        const out = await app.busy(`running ${body.nanoseconds} ns of ${m.name}`, async () => {
+          const ran = await app.job("api/membrane_run", body,
+            f => { if (f > 0) app.message(`running ${m.name}: ${(f * body.nanoseconds).toFixed(2)} of ${body.nanoseconds} ns…`); });
+          app.message(`${m.name}: the run is done, loading it…`);
+          await app.reloadModel(m, false);
+          return ran;
+        });
         app.message(`${m.name}: ${out.nanoseconds} ns at ${out.temperature} K (${out.steps} steps of 20 fs), `
           + `E ${out.energy_before} → ${out.energy_after} kJ/mol, box ${out.box.join(" × ")} nm`
           + (out.folder ? `; ${out.folder} is written again as it is now, for boonza md to go on from` : ""));

@@ -119,14 +119,25 @@ def _straight(adj) -> np.ndarray:
             parent[k] = 0
             order.append(k)
     children = {k: [j for j in order if parent.get(j) == k] for k in range(n)}
-    zig = np.sqrt(BEAD**2 - LEVEL**2)
+    # Every branch ends at the same depth: a tail that hangs from a bead nearer the
+    # head (the one on GL1, where GL2 is bonded below it) has as many beads as the
+    # other and would end a level short of it, leaving half the tails of a leaflet
+    # that far from the midplane.  So a branch with fewer beads to go than the longest
+    # takes longer steps, as long as a bond allows.
+    below = np.zeros(n, int)  # beads under each one, down its longest branch
+    for i in reversed(order):
+        if parent[i] is not None:
+            below[parent[i]] = max(below[parent[i]], below[i] + 1)
+    bottom = -LEVEL * below[0]
     xyz, level = np.zeros((n, 3)), np.zeros(n, int)
     for i in order[1:]:
         p = parent[i]
         sibs = children[p]
         level[i] = level[p] + 1
+        step = min(max((xyz[p][2] - bottom) / (below[i] + 1), LEVEL), 0.95 * BEAD)
+        zig = np.sqrt(BEAD**2 - step**2)
         offset = (sibs.index(i) - (len(sibs) - 1) / 2) * SPREAD
-        xyz[i] = xyz[p] + [offset, zig * (1 if level[i] % 2 else -1) / 2, -LEVEL]
+        xyz[i] = xyz[p] + [offset, zig * (1 if level[i] % 2 else -1) / 2, -step]
     return xyz
 
 

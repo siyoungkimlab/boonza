@@ -5604,3 +5604,19 @@ def test_a_run_writes_the_membranes_folder_again(shape, tmp_path):
     # and a membrane built without a folder writes none
     (j,), _ = v.build_membrane("bilayer", "martini3", {"POPC": 1}, size=[4.0])
     assert "folder" not in v.run_membrane(j, nanoseconds=0.004, path=False)
+
+
+def test_a_long_job_shows_how_far_it_is_in_the_views_corner():
+    """A run of a membrane takes minutes, and a line of small text was all that said it
+    was running: every job has a box at the view's top right with its name, a bar, the
+    time spent and about how long is left -- there from the click, before a step is counted."""
+    data = Path(boonza.__file__).parent / "data/viewer"
+    main = (data / "main.js").read_text(encoding="utf-8")
+    assert '<div id="progress" hidden>' in (data / "index.html").read_text(encoding="utf-8")
+    assert "#progress { position: absolute; top: 8px; right: 10px;" in (
+        data / "style.css").read_text(encoding="utf-8")  # fmt: skip
+    work = main[main.index("async function job(") : main.index("function showProgress")]
+    assert work.index("showProgress(0, began)") < work.index("await post(url, body)")
+    assert 'showProgress(1, began, "done: loading it")' in work and "about ${clock(" in main
+    busy = main[main.index("async function busy(") : main.index("// --- messages")]
+    assert '$("progress").hidden = true' in busy  # it goes when the whole of it is done

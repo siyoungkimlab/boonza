@@ -198,6 +198,16 @@ body.dark .label.meter { color: #ffd34d; }
 #message { position: absolute; left: 10px; top: calc(8px + var(--cli-h, 0px)); right: 10px; font: 12px system-ui, sans-serif;
   pointer-events: none; white-space: pre-wrap; }
 #message .err { color: var(--red); }
+#progress { position: absolute; top: 8px; right: 10px; z-index: 6; width: 230px; padding: 7px 10px; font: 12px system-ui, sans-serif;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px; pointer-events: none; }
+#progress[hidden] { display: none; }
+#progress .what { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#progress .bar { height: 6px; margin: 6px 0 4px; border-radius: 3px; background: var(--line); overflow: hidden; }
+#progress .bar i { display: block; height: 100%; width: 0; border-radius: 3px; background: var(--accent, #4a90d9); transition: width 0.4s linear; }
+#progress .bar.waiting i { width: 30%; animation: progress-wait 1.2s ease-in-out infinite alternate; }
+@keyframes progress-wait { from { margin-left: 0; } to { margin-left: 70%; } }
+#progress .how { color: var(--muted); font-variant-numeric: tabular-nums; }
+#progress:not([hidden]) ~ #summary { top: 74px; }
 #summary { position: absolute; top: 8px; right: 10px; z-index: 5; display: grid; grid-template-columns: auto auto;
   gap: 1px 10px; padding: 6px 9px; font: 12px system-ui, sans-serif; background: var(--panel); opacity: 0.9;
   border: 1px solid var(--line); border-radius: 8px; }
