@@ -283,6 +283,7 @@ class _Terms:
         self.stretch, self.angle, self.dihedral, self.improper = [], [], [], []
         self.pair, self.hoh, self.posre = [], [], []
         self.angle_cosine, self.angle_restricted = [], []  # GROMACS types 2 and 10
+        self.angle_quartic = []  # and 6
         self.dihedral_periodic = []  # one term of a multiplicity dihedral_trig cannot hold
         self.virtual: dict[str, list] = {}  # table -> (site, *parents, *params)
         self.constraint = []  # [ constraints ]: a fixed distance, not only a bond
@@ -313,12 +314,17 @@ def _molecule_terms(top: _Topology, mol: _Molecule, types, charge, mass=None) ->
         i, j, k = local(t, 3)
         funct = int(t[3])
         params = t[4:] or top.angletypes.get((bt[i], bt[j], bt[k], funct))
-        if funct not in (1, 2, 5, 10):
-            names = {3: "cross bond-bond", 4: "cross bond-angle", 6: "quartic",
-                     8: "tabulated"}  # fmt: skip
+        if funct not in (1, 2, 5, 6, 10):
+            names = {3: "cross bond-bond", 4: "cross bond-angle", 8: "tabulated"}
             raise _unsupported("angle", funct, names.get(funct, "not harmonic"))
         if params is None:
             raise GromacsError(f"no [ angletypes ] entry for {bt[i]}-{bt[j]}-{bt[k]}")
+        if funct == 6:  # sum of C_n (theta - theta0)^n, n = 0..4, in kJ/mol/rad^n
+            c = [float(x) / KJ for x in params[1:6]]
+            if len(c) != 5:
+                raise GromacsError("a quartic angle takes theta0 and five coefficients")
+            out.angle_quartic.append((i, j, k, float(params[0]), *c))
+            continue
         term = (i, j, k, float(params[0]), float(params[1]) / 2 / KJ)  # 1/2 k, in kcal
         if funct == 2:  # 1/2 k (cos theta - cos theta0)^2
             out.angle_cosine.append(term)
@@ -643,6 +649,7 @@ def _force_field(s: System, top: _Topology, per_mol: dict, types: np.ndarray) ->
             ("angle", "angle_harm", 3, ["theta0", "fc"]),
             ("angle_cosine", "angle_cosine_harm", 3, ["theta0", "fc"]),
             ("angle_restricted", "angle_restricted", 3, ["theta0", "fc"]),
+            ("angle_quartic", "angle_quartic", 3, ["theta0"] + [f"c{n}" for n in range(5)]),
             ("dihedral", "dihedral_trig", 4, ["phi0"] + [f"fc{k}" for k in range(7)]),
             ("dihedral_periodic", "dihedral_periodic", 4, ["phi0", "fc", "n"]),
             ("improper", "improper_harm", 4, ["phi0", "fc"]),

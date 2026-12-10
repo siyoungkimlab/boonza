@@ -191,6 +191,28 @@ def test_martini_angles(tmp_path, funct, table, form):
     assert e[table] == pytest.approx(form(theta), rel=1e-5)
 
 
+def test_a_quartic_angle(tmp_path):
+    """GROMACS's type 6, a polynomial in theta - theta0 to the fourth power: the Martini 3
+    lipidome's angle at the hydroxyl of 3,3'-BMP, a double well with these numbers."""
+    top = ANGLES.replace("{funct} 120.0 25.0", "6 130.0 1.5 0.0 -4.0 0.0 0.5")
+    for deg in (95.0, 130.0, 170.0):
+        gro, theta = _bent(deg)
+        s = _load(tmp_path, top, gro)
+        assert len(s.tables["angle_quartic"]) == 1
+        d = theta - math.radians(130.0)
+        e, _, _ = _energies(s, **MARTINI)
+        assert e["angle_quartic"] == pytest.approx(1.5 - 4.0 * d**2 + 0.5 * d**4, abs=1e-4)
+
+
+def test_the_lipidomes_bmp_with_its_quartic_angle_is_built(tmp_path):
+    from boonza.martini import LIPIDS, bilayer, parameters
+
+    m = bilayer(parameters(*LIPIDS), {"POPC": 3, "DO3B": 1}, size=40.0)
+    s = m.system()
+    n = m.membrane["leaflets"][0]["lipids"]["DO3B"] + m.membrane["leaflets"][1]["lipids"]["DO3B"]
+    assert len(s.tables["angle_quartic"]) == 2 * n  # one at each of its two hydroxyls
+
+
 def test_restricted_bending_resists_straightening(tmp_path):
     """Why Martini uses it: the energy grows without bound toward 180 degrees."""
 
@@ -518,3 +540,21 @@ def test_martini_2_membrane_and_solvent_against_gromacs(tmp_path):
     coulomb = e["nonbonded"] + e["nonbonded_rf_exclusions"] + e["nonbonded_rf_self"]
     assert coulomb == pytest.approx(-960.358, abs=0.01)
     assert e["total"] == pytest.approx(-67283.4, abs=0.1)
+
+
+def test_every_lipid_of_the_lipidome_has_a_force_field_boonza_reads(tmp_path):
+    """One of each in one topology: no bond, angle or dihedral type among some 690
+    lipids that boonza has no table for (3,3'-BMP's quartic angle was one)."""
+    from boonza.martini import LIPIDS, NONBONDED, lipid_templates, parameters
+
+    files = parameters(*LIPIDS)
+    names = list(lipid_templates(files))
+    top = tmp_path / "all.top"
+    top.write_text(
+        "".join(f'#include "{f}"\n' for f in [*parameters(NONBONDED), *files])
+        + "[ system ]\nall\n[ molecules ]\n"
+        + "".join(f"{n} 1\n" for n in names),
+        encoding="utf-8",
+    )
+    s = load_top(top)
+    assert len(names) > 600 and s.natoms > 8000 and "angle_quartic" in s.tables

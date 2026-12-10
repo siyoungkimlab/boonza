@@ -40,7 +40,8 @@ _KNOWN = {
     "pair_12_6_es",
     "stretch_anharm", "angle_anharm", "angle_linear", "stretchbend_harm", "wilson_harm",
     "pair_buf14_7_es",
-    "angle_cosine_harm", "angle_restricted", *[f"virtual_lc{n}" for n in range(4, 8)],
+    "angle_cosine_harm", "angle_restricted", "angle_quartic",
+    *[f"virtual_lc{n}" for n in range(4, 8)],
     "nonbonded", "exclusion", "constraint_hoh", "virtual_lc1", "virtual_lc2", "virtual_lc3",
     "virtual_out3",
     "virtual_midpoint", "virtual_fdat3", "posre_harm", "torsiontorsion_cmap",
@@ -165,6 +166,17 @@ def to_openmm(system, nonbonded_method: str = "NoCutoff", cutoff: float = 9.0,
                                          t.values("fc").tolist(), strict=True):  # fmt: skip
                 f.addAngle(i, j, k, [math.radians(th), fc * KCAL])
             add(f, name)
+    if "angle_quartic" in tables:
+        t = tables["angle_quartic"]
+        f = mm.CustomAngleForce("c0+d*(c1+d*(c2+d*(c3+d*c4))); d=theta-theta0")
+        f.addPerAngleParameter("theta0")
+        for n in range(5):
+            f.addPerAngleParameter(f"c{n}")
+        cs = np.column_stack([t.values(f"c{n}") for n in range(5)]) * KCAL
+        for (i, j, k), th, c in zip(t.atoms.tolist(), t.values("theta0").tolist(),
+                                    cs.tolist(), strict=True):  # fmt: skip
+            f.addAngle(i, j, k, [math.radians(th), *c])
+        add(f, "angle_quartic")
     if "dihedral_trig" in tables:
         t = tables["dihedral_trig"]
         f = mm.PeriodicTorsionForce()
