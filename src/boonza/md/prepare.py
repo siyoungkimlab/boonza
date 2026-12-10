@@ -781,7 +781,7 @@ def build_martini_system(args, workdir: Path, log=print, check=None) -> tuple[Sy
         m = mt.bilayer(lipid_itps, upper, lower, size=size[0] if len(size) == 1 else tuple(size),
                        martini=version, area_per_lipid=args.area_per_lipid,
                        water=10.0 * args.water_nm, salt=args.saltM, protein=protein,
-                       protein_origin=bool(args.opm), protein_shift=10.0 * args.shift_nm,
+                       protein_shift=10.0 * args.shift_nm,
                        seed=args.seed)  # fmt: skip
         total: dict[str, int] = {}  # m.lipids is per leaflet; the log wants the system
         for name, count, _ in m.lipids:

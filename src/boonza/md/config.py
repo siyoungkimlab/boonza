@@ -149,11 +149,15 @@ ALL_ATOM_ONLY = ("forcefields", "ligand_mode", "ligandff", "charge_model", "char
 #: Settings that only a SIRAH run has.
 SIRAH_ONLY = ("termini", "strict_mapping")
 #: Settings that only a Martini run has.
+#: Settings boonza md had and has not: --opm put the protein's own z = 0 at the
+#: midplane, which --shift-nm does for any depth.  A configuration that names one is
+#: read without it.
+RETIRED = ("opm",)
 MARTINI_ONLY = ("elastic_selection", "trust_connectivity",
                 "structure_bias", "go_map", "go_eps", "go_low", "go_up", "go_res_dist",
                 "upper", "lower", "area_per_lipid",
                 "size_nm", "water_nm",
-                "opm", "shift_nm", "neutral_termini", "lipid_itp",
+                "shift_nm", "neutral_termini", "lipid_itp",
                 "martini_itp")  # fmt: skip
 #: Settings that any coarse-grained run has, Martini's and SIRAH's alike.
 #: ``elastic_kJ``, ``elastic_nm`` and ``elastic_lower_nm`` are here rather than
@@ -265,7 +269,6 @@ DEFAULTS: dict = {
     "area_per_lipid": 60.0,
     "size_nm": None,
     "water_nm": 2.5,
-    "opm": False,
     "shift_nm": 0.0,
     "cg_selection": "protein",
     "gromacs": False,
@@ -321,7 +324,7 @@ _NUMBERS = {
     "shift_nm",
 }
 _INTEGERS = {"seed", "confirmation_checks"}
-_BOOLEANS = {"hmr", "rem", "early_stop", "elastic", "opm", "neutral_termini", "gromacs",
+_BOOLEANS = {"hmr", "rem", "early_stop", "elastic", "neutral_termini", "gromacs",
              "dispersion_correction",
              "cofactors", "cofactor_anchors", "cofactor_side_chains", "strict_mapping",
              "trust_connectivity"}  # fmt: skip
@@ -454,6 +457,8 @@ def check_settings(values: dict, where: str) -> dict:
             'forcefields instead, e.g. forcefields = ["amber19/protein.ff19SB.xml", '
             '"amber19/opc.xml"]'
         )
+    # settings there once were: a run written with one of them still reads
+    values = {k: v for k, v in values.items() if k not in RETIRED}
     unknown = set(values) - set(DEFAULTS)
     if unknown:
         raise ValueError(f"{where}: unknown setting(s): {', '.join(sorted(unknown))}")
@@ -614,8 +619,6 @@ def build_parser(prog: str = "boonza md") -> argparse.ArgumentParser:
                          "one came out 40%% less mobile, in every replicate.  Worth asking for "
                          "when the ligand has to stay put, and worth leaving off when "
                          "the pocket is the measurement")  # fmt: skip
-    cg.add_argument("--opm", action="store_true",
-                    help="the protein's z = 0 is the midplane, as OPM orients it")  # fmt: skip
     cg.add_argument("--lipid-itp", dest="lipid_itp", nargs="+", metavar="ITP",
                     help="lipid and sterol topologies (default: the carried ones); "
                     "martini3.lipidome stands for the Martini 3 lipidome's")  # fmt: skip

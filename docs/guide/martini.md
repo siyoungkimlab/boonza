@@ -556,7 +556,7 @@ From the command line the same membrane is built and run by `boonza md`
 
 ```bash
 boonza md receptor_opm.pdb --model martini3 --solvate membrane \
-    --upper POPC:7,CHOL:3 --opm --barostat membrane --workdir run
+    --upper POPC:7,CHOL:3 --barostat membrane --workdir run
 ```
 
 - **Lipids.** Any molecule type in the lipid files works: phospholipids,
@@ -573,8 +573,10 @@ boonza md receptor_opm.pdb --model martini3 --solvate membrane \
   filled in; then Na⁺ and Cl⁻ neutralize the system and
   add `salt`.
 - **Proteins** come from `martinize`, with the membrane normal along z.
-  With `protein_origin` (`--opm`), the protein's z = 0 is the midplane, as
-  OPM orients structures; otherwise its centre is. No lipid is placed within 3 Å of a
+  Its centre goes to the midplane, and `protein_shift` (`--shift-nm`) moves
+  it along z from there; with `protein_origin` in Python its own z = 0 is the
+  midplane, which is how the Membrane Builder keeps a protein where it was
+  put against the guides. No lipid is placed within 3 Å of a
   protein bead (see below for where it goes instead), and the box is tall
   enough for the whole protein.
 

@@ -313,7 +313,7 @@ def prepare(args, sequences=None, types: int = 10, copies: int = 5,
         # what built the system, and what only an all-atom run has, are not its
         # settings; nor is the other model's.  'elastic' goes with it: it is
         # answered here, by martinize's bands or by the springs written below
-        for key in ("upper", "lower", "size_nm", "opm", "shift_nm", "elastic",
+        for key in ("upper", "lower", "size_nm", "shift_nm", "elastic",
                     "elastic_selection", "cg_selection", "termini",
                     "neutral_termini", "lipid_itp", *GO_SETTINGS, *ALL_ATOM_ONLY,
                     *(MARTINI_ONLY if sirah else ())):  # fmt: skip

@@ -811,6 +811,20 @@ function membraneGuides(models, g) {
       }
     }
   }
+  // which side is up: an arrow from the origin out through the +z plane, a "+z" at its
+  // tip.  The two planes are alike, and a protein goes in one way round
+  const top = levels[0][1], tip = top + 8, head = 4, UP = [1.0, 0.35, 0.3];
+  const stroke = (...p) => { line.push(...p); lc.push(...UP, ...UP); };
+  stroke(0, 0, 0, 0, 0, tip);
+  for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) stroke(0, 0, tip, x * head * 0.5, y * head * 0.5, tip - head);
+  for (const [ux, uy] of [[1, 0], [0, 1]]) {  // the letters, readable from the side either way
+    const at = (a, b) => [ux * a, uy * a, tip + 2 + b];
+    stroke(...at(3, 2.5), ...at(6, 2.5));          // +
+    stroke(...at(4.5, 1), ...at(4.5, 4));
+    stroke(...at(7.5, 4), ...at(10.5, 4));         // z
+    stroke(...at(10.5, 4), ...at(7.5, 1));
+    stroke(...at(7.5, 1), ...at(10.5, 1));
+  }
   wire.lines = { position: new Float32Array(line), color: new Float32Array(lc) };
   return [fill, wire];
 }

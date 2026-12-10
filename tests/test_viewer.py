@@ -5542,3 +5542,12 @@ def test_one_protein_in_a_built_membrane_is_asked_no_distance():
                          distance=5.0)  # fmt: skip
     ui = (Path(boonza.__file__).parent / "data/viewer/ui.js").read_text(encoding="utf-8")
     assert "distance: m && Math.round(+mb.copies || 1) > 1 ? +mb.distance || 0 : null" in ui
+
+
+def test_the_membrane_guides_say_which_way_is_up():
+    """The two planes are alike: an arrow from the origin through the +z one, with "+z"
+    at its tip, says which leaflet is the upper."""
+    main = (Path(boonza.__file__).parent / "data/viewer/main.js").read_text(encoding="utf-8")
+    body = main[main.index("function membraneGuides(models, g) {") :]
+    body = body[: body.index("\n}\n")]
+    assert "stroke(0, 0, 0, 0, 0, tip);" in body and "const top = levels[0][1]" in body

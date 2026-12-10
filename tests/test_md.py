@@ -1452,3 +1452,16 @@ def test_charge_geometry_reaches_gaff2(tmp_path, dipeptide, monkeypatch):
         parse_arguments(["x.pdb", "--model", "martini3", "--charge-geometry", "reference"])
     with pytest.raises(SystemExit):
         parse_arguments(["x.pdb", "--charge-geometry", "fast"])
+
+
+def test_the_opm_option_is_gone_and_old_configurations_still_read():
+    """--opm put the protein's own z = 0 at the midplane and did nothing else, under a
+    name that promised an orientation; --shift-nm sets the depth.  A run written while
+    it existed names it in its settings, and reads."""
+    from boonza.md import config
+
+    assert "opm" not in config.DEFAULTS and "opm" in config.RETIRED
+    kept = config.check_settings({"opm": False, "temperature": 310.0}, "run.toml")
+    assert "opm" not in kept and kept["temperature"] == 310.0
+    with pytest.raises(SystemExit):
+        config.build_parser().parse_args(["x.pdb", "--opm"])
