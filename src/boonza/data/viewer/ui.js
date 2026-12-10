@@ -5966,7 +5966,7 @@ export function setupUI(app) {
   const mb = { shape: "bilayer", model: "martini3", upper: [["POPC", 1]], lower: [["POPC", 1]], same: true,
                protein: "", copies: 1, distance: 3, x: "", y: "", radius: 8, length: 10, apl: 60, water: 2.5,
                salt: 0.15, elastic: true, folder: "", d: 30, query: "", shown: null, report: null, lipids: {},
-               made: [], ns: 1, T: 310, npt: true, between: [["TO", 1]], sep: 6, numbers: false };
+               made: [], ns: 1, T: 310, npt: true, between: [["TO", 1]], sep: 6, numbers: false, ekJ: 700, enm: 0.9 };
   // one lipid as its force field has it: the beads of its topology, laid out straight
   // with the head up, bonded as it bonds them, each named and coloured by its kind
   function drawLipid(canvas, lipid) {
@@ -6090,7 +6090,8 @@ export function setupUI(app) {
         const copies = number("copies", { min: 1, step: 1 });
         copies.addEventListener("change", () => { if ((Math.round(+mb.copies || 1) > 1) !== several) again(); });
         body.append(row(what("Copies"), copies, ...(several ? [" at least ", number("distance", { min: 0, step: 0.5 }), " nm apart"] : [])),
-                    row(what(""), el("label", {}, net, " elastic network")));
+                    row(what(""), el("label", {}, net, " elastic network"), " ",
+                        number("ekJ", { min: 0, step: 50 }), " kJ/mol/nm² within ", number("enm", { min: 0.3, step: 0.1 }), " nm"));
       }
       body.append(row(el("label", {}, on, " guides"), d, shown), note);
 
@@ -6238,7 +6239,7 @@ export function setupUI(app) {
                      frame: m && m === app.currentModel() ? state.frame : 0, copies: m ? Math.max(1, Math.round(+mb.copies || 1)) : 1,
                      distance: m && Math.round(+mb.copies || 1) > 1 ? +mb.distance || 0 : null, size: mb.x === "" ? null : [+mb.x, ...(mb.y === "" ? [] : [+mb.y])],
                      radius: +mb.radius, length: +mb.length, area_per_lipid: +mb.apl, water: +mb.water, salt: +mb.salt,
-                     elastic: mb.elastic, folder: mb.folder || null,
+                     elastic: mb.elastic, elastic_kJ: +mb.ekJ || 700, elastic_nm: +mb.enm || 0.9, folder: mb.folder || null,
                      between: oil ? shares(mb.between) : null, separation: oil ? +mb.sep : null,
                      numbers: flat && mb.numbers };
       if (body.numbers && [upper, lower || {}].some(l => Object.values(l).some(n => n !== Math.round(n)))) {

@@ -5477,7 +5477,7 @@ def test_a_run_draws_each_molecule_in_the_box():
     """A run leaves molecules wherever they wandered, out through the box's faces: drawn
     so, a membrane seems to leak.  Each is moved, whole, by box lengths to where its
     center is in the box, whose corner need not be the origin."""
-    from boonza.viewer.outputs import _in_the_box
+    from boonza.martini import in_the_box as _in_the_box
 
     xyz = np.array([[1.0, 1, 1], [3, 1, 1], [-4.0, 12, 5], [-2, 12, 5], [9.5, 0, 0], [11.5, 0, 0]])
     molecule = np.array([0, 0, 7, 7, 9, 9])
@@ -5487,7 +5487,7 @@ def test_a_run_draws_each_molecule_in_the_box():
     assert out[4:].tolist() == [[-0.5, 0, 0], [1.5, 0, 0]]  # by its center: not cut in two
     centered = _in_the_box(xyz, molecule, np.array([-5.0, -5, -5]), np.array([10.0, 10, 10]))
     assert centered[2:4].tolist() == [[-4, 2, -5], [-2, 2, -5]]
-    src = (Path(boonza.__file__).parent / "viewer/outputs.py").read_text(encoding="utf-8")
+    src = (Path(boonza.__file__).parent / "martini/md.py").read_text(encoding="utf-8")
     assert "xyz = boxed(xyz, np.diag(cell))" in src
 
 
@@ -5506,9 +5506,29 @@ def test_the_membrane_report_has_each_leaflets_areas():
 def test_a_built_membranes_run_tries_the_box_every_five_steps():
     """A membrane just built has its box to settle, and the barostat's usual try every
     25 steps takes twice the time over it that one every 5 does."""
+    from boonza.martini import md
+
+    src = (Path(boonza.__file__).parent / "martini/md.py").read_text(encoding="utf-8")
+    assert md.SETTLE_BAROSTAT == 5
+    assert src.count("SETTLE_BAROSTAT)") == 2  # the flat barostat and the isotropic one
+
+
+def test_the_viewer_builds_and_runs_a_membrane_with_the_librarys_engine():
+    """boonza view shows and asks; what builds a membrane and what runs it are the
+    library's (boonza.martini.membrane and settle), which boonza md builds with too --
+    so there is one builder, and nothing of an engine in the viewer."""
     src = (Path(boonza.__file__).parent / "viewer/outputs.py").read_text(encoding="utf-8")
-    assert viewer.Viewer.MEMBRANE_BAROSTAT == 5
-    assert src.count("self.MEMBRANE_BAROSTAT)") == 2  # the flat barostat and the isotropic one
+    assert "built = mt.membrane(itps, shape, upper, lower or None," in src
+    assert "ran = mt.settle(system, nanoseconds, temperature," in src
+    body = src[src.index("    def build_membrane") :]
+    body = body[: body.index("\n    def ", body.index("    def run_membrane") + 10)]
+    for engine in ("import openmm", "mt.bilayer(", "mt.vesicle(", "mt.tube(", "MonteCarlo"):
+        assert engine not in body, engine
+    prepare = (Path(boonza.__file__).parent / "md/prepare.py").read_text(encoding="utf-8")
+    assert "m = mt.membrane(lipid_itps, shape, upper, lower," in prepare
+    # the network of a protein in a built membrane: boonza md's --elastic-kJ and -nm
+    ui = (Path(boonza.__file__).parent / "data/viewer/ui.js").read_text(encoding="utf-8")
+    assert "elastic_kJ: +mb.ekJ || 700, elastic_nm: +mb.enm || 0.9" in ui
 
 
 def test_the_membrane_builder_takes_the_number_of_each_lipid():

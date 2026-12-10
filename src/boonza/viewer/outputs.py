@@ -393,8 +393,9 @@ class Viewer:
                        length: float = 10.0, area_per_lipid: float = 60.0,
                        water: float = 2.5, salt: float = 0.15, elastic: bool = True,
                        folder: str = "", seed: int = 0, between: dict | None = None,
-                       separation: float = 6.0,
-                       numbers: bool = False) -> tuple[list[int], dict]:  # fmt: skip
+                       separation: float = 6.0, numbers: bool = False,
+                       elastic_kJ: float = 700.0, elastic_nm: float = 0.9,
+                       elastic_lower_nm: float = 0.0) -> tuple[list[int], dict]:  # fmt: skip
         """A new model of a coarse-grained membrane in water: a flat bilayer, a vesicle
         or a tube (:data:`MEMBRANE_SHAPES`) of ``upper``/``lower`` (lipid -> share; the
         outer and inner leaflets of a curved one), as :func:`boonza.martini.bilayer`,
@@ -425,7 +426,10 @@ class Viewer:
                 raise ValueError(f"{self.models[int(protein)].name} is coarse-grained already: "
                                  "a membrane is built around the all-atom structure, which is "
                                  "coarse-grained for it")  # fmt: skip
+            # the network's strength and reach are boonza md's --elastic-kJ and -nm
             cg = mt.martinize(self._piece(int(protein), None, frame), elastic=bool(elastic),
+                              elastic_fc=float(elastic_kJ), elastic_upper=10 * float(elastic_nm),
+                              elastic_lower=10 * float(elastic_lower_nm),
                               forcefield=mt.FORCEFIELD_FOR[version])  # fmt: skip
         apart = cg is not None and int(copies) > 1 and distance is not None
         common = {
@@ -440,21 +444,11 @@ class Viewer:
             # between copies: one protein keeps no distance from its own images
             "protein_distance": 10 * float(distance) if apart else None,
         }
-        if shape in ("bilayer", "trilayer"):
-            xy = [10 * float(v) for v in (size or [])]
-            size = None if not xy else xy[0] if len(xy) == 1 else tuple(xy[:2])
-            if shape == "trilayer":  # a lipid droplet's surface: neutral lipids between
-                if not between:
-                    raise ValueError("a trilayer has neutral lipids between its leaflets: "
-                                     "give them, e.g. TO (triolein)")  # fmt: skip
-                common = {**common, "between": between, "separation": 10 * float(separation)}
-            if numbers:  # the lipids are counted out, and the size follows from them
-                common, size = {**common, "numbers": True}, None
-            built = mt.bilayer(itps, upper, lower or None, size=size, **common)
-        elif shape == "vesicle":
-            built = mt.vesicle(itps, upper, lower or None, radius=10 * float(radius), **common)
-        else:
-            built = mt.tube(itps, upper, lower or None, radius=10 * float(radius),
+        xy = [10 * float(v) for v in (size or [])]
+        built = mt.membrane(itps, shape, upper, lower or None,
+                            size=None if not xy else xy[0] if len(xy) == 1 else tuple(xy[:2]),
+                            numbers=bool(numbers), between=between if shape == "trilayer" else None,
+                            separation=10 * float(separation), radius=10 * float(radius),
                             length=10 * float(length), **common)  # fmt: skip
         system = built.system()
         viewing = built.for_viewing(system)
@@ -499,11 +493,6 @@ class Viewer:
 
     #: the most numbers a run sends the page to play back (beads x 3 x frames)
     MEMBRANE_PLAYBACK = 1_500_000
-    #: Steps between the barostat's tries at the box in a built membrane's run.  A
-    #: membrane just built has a box to settle -- a sixth of its height to lose -- and
-    #: with a try every 5 steps a POPC bilayer has its area in 5 ns where every 25
-    #: takes 9; every step is no sooner there and costs twice the time.
-    MEMBRANE_BAROSTAT = 5
 
     @staticmethod
     def _write_membrane(kept: dict, xyz, cell, session) -> str | None:
@@ -539,85 +528,37 @@ class Viewer:
         box stays as built.  The model is left at the last frame, its box with it, and
         with ``path`` the run comes back to play: every bead but the water, which is
         not drawn.  ``progress`` is called with the fraction of the run done."""
-        import openmm
-        import openmm.app as app
-        import openmm.unit as u
-
         from .. import martini as mt
-        from ..omm import to_openmm
 
         if not 0 <= m < len(self.models):
             raise IndexError(f"model {m} of {len(self.models)}")
         kept = getattr(self.models[m], "membrane", None)
         if kept is None:
             raise ValueError("not a membrane built here: Build | Membrane Builder builds one")
-        if nanoseconds <= 0:
-            raise ValueError("a run needs a length")
         session = self.session(m)
         session._editable()
         system = kept["system"]
         if session.system.natoms != system.natoms:
             raise ValueError("this membrane's beads were edited since it was built, so its "
                              "force field no longer describes it: build it again")  # fmt: skip
-        start = np.array(session.system.positions, float)
-        system.positions = start
-        top, omm, _ = to_openmm(system, **mt.OPENMM_OPTIONS)
-        if pressure and kept["shape"] in ("bilayer", "trilayer"):
-            flat = openmm.MonteCarloMembraneBarostat
-            omm.addForce(flat(1.0 * u.bar, 0.0 * u.bar * u.nanometer, temperature * u.kelvin,
-                              flat.XYIsotropic, flat.ZFree, self.MEMBRANE_BAROSTAT))  # fmt: skip
-        elif pressure:
-            omm.addForce(openmm.MonteCarloBarostat(1.0 * u.bar, temperature * u.kelvin,
-                                                   self.MEMBRANE_BAROSTAT))  # fmt: skip
-        integrator = openmm.LangevinMiddleIntegrator(temperature * u.kelvin, 1.0 / u.picosecond,
-                                                     0.020 * u.picosecond)  # fmt: skip
-        if seed:
-            integrator.setRandomNumberSeed(int(seed))
-        sim = app.Simulation(top, omm, integrator)
-        sim.context.setPeriodicBoxVectors(*(np.asarray(system.cell, float) / 10.0))
-        sim.context.setPositions(start / 10.0)
-        energy = lambda: (sim.context.getState(getEnergy=True).getPotentialEnergy()  # noqa: E731
-                          .value_in_unit(u.kilojoule_per_mole))  # fmt: skip
-        before = energy()
-        mt.equilibrate(sim, temperature=temperature, steps=500, seed=int(seed) or 1)
-        steps = max(1, int(round(nanoseconds * 1000.0 / 0.020)))
+        system.positions = np.array(session.system.positions, float)
+        flat = kept["shape"] in ("bilayer", "trilayer")
         drawn = np.setdiff1d(np.arange(system.natoms), system.select("resname W PW WF").ids)
-        frames = int(np.clip(self.MEMBRANE_PLAYBACK // max(1, 3 * len(drawn)), 5, 60))
-        every = max(1, steps // frames)
-        # A run leaves each molecule wherever it wandered, through the box's faces and on:
-        # true, and to look at it a membrane leaking lipids and ions into nothing.  So
-        # each molecule is drawn whole in the box, which the barostat scales about the
-        # origin, its corner with it.
-        was = np.diag(np.asarray(system.cell, float))
-        corner = np.asarray(getattr(session, "box_origin", None) or [0.0, 0.0, 0.0], float)
-        molecule = np.asarray(system.fragids)
-
-        def boxed(xyz, lengths):
-            return _in_the_box(xyz, molecule, corner * lengths / was, lengths)
-
-        shots, energies, done = [(0, boxed(start, was)[drawn])], [], 0
-        while done < steps:
-            n = min(every, steps - done)
-            sim.step(n)
-            done += n
-            state = sim.context.getState(getEnergy=True, getPositions=True)
-            cell = np.asarray(state.getPeriodicBoxVectors(asNumpy=True).value_in_unit(u.angstrom))
-            e = state.getPotentialEnergy().value_in_unit(u.kilojoule_per_mole)
-            if not np.isfinite(e):
-                raise ValueError(f"the run blew up after {done * 0.02:g} ps: the energy is "
-                                 "not a number")  # fmt: skip
-            energies.append((done, e))
-            if progress is not None:
-                progress(done / steps)
-            xyz = np.asarray(state.getPositions(asNumpy=True).value_in_unit(u.angstrom))
-            xyz = boxed(xyz, np.diag(cell))
-            shots.append((done, xyz[drawn]))
+        shown = int(np.clip(self.MEMBRANE_PLAYBACK // max(1, 3 * len(drawn)), 5, 60))
+        # the engine is the library's (boonza.martini.settle): this is what is asked of
+        # it, and what the page is given back
+        ran = mt.settle(system, nanoseconds, temperature,
+                        coupling=None if not pressure else "membrane" if flat else "isotropic",
+                        corner=getattr(session, "box_origin", None), keep=drawn,
+                        frames=shown,
+                        seed=seed, progress=progress)  # fmt: skip
+        xyz, cell, steps = ran["positions"], ran["cell"], ran["steps"]
+        before, energies, shots = ran["energy_before"], ran["energies"], ran["shots"]
         with session._lock:
             session._remember()
             session.system.positions = xyz
             if getattr(session, "box_origin", None) is not None:
-                grown = np.diag(cell) / was
-                session.box_origin = [round(float(v), 3) for v in session.box_origin * grown]
+                session.box_origin = [round(float(v), 3) for v in ran["corner"]]
             session.system.cell = cell
             system.cell = cell
             out = session._changed(topology=False)
@@ -1320,16 +1261,6 @@ def _membrane_frame(shape: str, built, protein=None):
     if shape in ("vesicle", "tube"):
         center[2] += float(built.membrane["radius"])
     return turn, -center
-
-
-def _in_the_box(xyz, molecule, corner, lengths) -> np.ndarray:
-    """``xyz`` with each molecule moved, whole, by box lengths until its center is in
-    the box at ``corner``: ``molecule`` numbers the molecule of each atom."""
-    _, index = np.unique(molecule, return_inverse=True)
-    count = np.bincount(index)
-    center = np.stack([np.bincount(index, xyz[:, d]) / count for d in range(3)], axis=1)
-    jump = np.floor((center - corner) / lengths) * lengths
-    return xyz - jump[index]
 
 
 def _split_path(path: dict, parts, n0: int = 0) -> dict:

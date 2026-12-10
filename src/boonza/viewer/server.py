@@ -357,7 +357,8 @@ class _Handler(BaseHTTPRequestHandler):
         if url.path == "/api/membrane":
             keys = ("shape", "model", "upper", "lower", "protein", "frame", "copies", "distance",
                     "size", "radius", "length", "area_per_lipid", "water", "salt", "elastic",
-                    "folder", "seed", "between", "separation", "numbers")  # fmt: skip
+                    "folder", "seed", "between", "separation", "numbers", "elastic_kJ",
+                    "elastic_nm", "elastic_lower_nm")  # fmt: skip
             given = {k: body[k] for k in keys if body.get(k) is not None}
 
             def build(progress):

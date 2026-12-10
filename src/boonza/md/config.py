@@ -153,10 +153,15 @@ SIRAH_ONLY = ("termini", "strict_mapping")
 #: midplane, which --shift-nm does for any depth.  A configuration that names one is
 #: read without it.
 RETIRED = ("opm",)
+#: What a membrane is beyond a flat bilayer of shares: the same things the viewer's
+#: Membrane Builder asks for, built by the same function (boonza.martini.membrane).
+MEMBRANE_SHAPES = ("bilayer", "trilayer", "vesicle", "tube")
+MEMBRANE_SETTINGS = ("membrane_shape", "lipid_numbers", "between", "between_nm", "radius_nm",
+                     "length_nm", "protein_copies", "protein_distance_nm")  # fmt: skip
 MARTINI_ONLY = ("elastic_selection", "trust_connectivity",
                 "structure_bias", "go_map", "go_eps", "go_low", "go_up", "go_res_dist",
                 "upper", "lower", "area_per_lipid",
-                "size_nm", "water_nm",
+                "size_nm", "water_nm", *MEMBRANE_SETTINGS,
                 "shift_nm", "neutral_termini", "lipid_itp",
                 "martini_itp")  # fmt: skip
 #: Settings that any coarse-grained run has, Martini's and SIRAH's alike.
@@ -268,6 +273,14 @@ DEFAULTS: dict = {
     "lower": None,
     "area_per_lipid": 60.0,
     "size_nm": None,
+    "membrane_shape": "bilayer",
+    "lipid_numbers": False,
+    "between": None,
+    "between_nm": 6.0,
+    "radius_nm": 8.0,
+    "length_nm": 10.0,
+    "protein_copies": 1,
+    "protein_distance_nm": 3.0,
     "water_nm": 2.5,
     "shift_nm": 0.0,
     "cg_selection": "protein",
@@ -322,9 +335,14 @@ _NUMBERS = {
     "area_per_lipid",
     "water_nm",
     "shift_nm",
+    "between_nm",
+    "radius_nm",
+    "length_nm",
+    "protein_distance_nm",
 }
-_INTEGERS = {"seed", "confirmation_checks"}
+_INTEGERS = {"seed", "confirmation_checks", "protein_copies"}
 _BOOLEANS = {"hmr", "rem", "early_stop", "elastic", "neutral_termini", "gromacs",
+             "lipid_numbers",
              "dispersion_correction",
              "cofactors", "cofactor_anchors", "cofactor_side_chains", "strict_mapping",
              "trust_connectivity"}  # fmt: skip
@@ -342,6 +360,7 @@ _CHOICES = {
     "precision": PRECISIONS,
     "platform": PLATFORMS,
     "barostat": BAROSTATS,
+    "membrane_shape": MEMBRANE_SHAPES,
     "position_restraint_scaling": POSITION_RESTRAINT_SCALINGS,
     "solvate": SOLVATE_MODES,
     "lj_switch": LJ_SWITCHES,
@@ -563,6 +582,24 @@ def build_parser(prog: str = "boonza md") -> argparse.ArgumentParser:
                     help="lower leaflet (default: as the upper)")  # fmt: skip
     cg.add_argument("--size-nm", dest="size_nm", type=float, nargs="+", metavar="NM",
                     help="the bilayer's x [y] (nm; default: 10)")  # fmt: skip
+    cg.add_argument("--membrane-shape", dest="membrane_shape", choices=MEMBRANE_SHAPES,
+                    help="bilayer (default); trilayer: two monolayers with the neutral lipids "
+                         "of --between between them (a lipid droplet's surface); vesicle or "
+                         "tube: a closed bilayer of --radius-nm, --upper its outer leaflet "
+                         "and --lower its inner one")  # fmt: skip
+    cg.add_argument("--lipid-numbers", dest="lipid_numbers", action="store_true",
+                    help="--upper and --lower are how many of each lipid a leaflet has "
+                         "(POPC:123,CHOL:12), not shares: the size then follows from them, so "
+                         "leave --size-nm out (a flat membrane only)")  # fmt: skip
+    cg.add_argument("--between", metavar="LIPIDS",
+                    help="what is between a trilayer's leaflets, in shares, e.g. TO:1 "
+                         "(triolein; with --lipid-itp martini3.lipidome)")  # fmt: skip
+    cg.add_argument(
+        "--protein-copies",  # not --copies: that is a swim's, how many of each probe
+        dest="protein_copies",
+        type=int,
+        help="how many of the protein go in the membrane (default: 1)",
+    )
     cg.add_argument("--elastic-selection", dest="elastic_selection", metavar="SEL",
                     help="hold only these residues with the network, e.g. 'chain A' to leave a "
                          "bound peptide free (default: every molecule)")  # fmt: skip
@@ -628,6 +665,11 @@ def build_parser(prog: str = "boonza md") -> argparse.ArgumentParser:
         ("--area-per-lipid", "area_per_lipid", "area per lipid (A^2)"),
         ("--water-nm", "water_nm", "water beyond the lipids on each side (nm)"),
         ("--shift-nm", "shift_nm", "move the protein along z (nm)"),
+        ("--between-nm", "between_nm", "how far apart a trilayer's leaflets are (nm)"),
+        ("--radius-nm", "radius_nm", "a vesicle's or a tube's radius, at its midsurface (nm)"),
+        ("--length-nm", "length_nm", "a tube's length (nm)"),
+        ("--protein-distance-nm", "protein_distance_nm",
+         "the least distance between copies of the protein (nm)"),
     ])  # fmt: skip
 
     ff = p.add_argument_group("force fields and ligands")
@@ -1172,6 +1214,23 @@ def finish(args) -> None:
             ):
                 raise ValueError("'size_nm' is the bilayer's x, or its x and y, both positive")
             args.size_nm = [float(v) for v in size]
+        flat = args.membrane_shape in ("bilayer", "trilayer")
+        if args.solvate == "membrane":
+            if args.lipid_numbers and not flat:
+                raise ValueError(f"a {args.membrane_shape} is the size of its radius: its "
+                                 "lipids are shares, not lipid_numbers")  # fmt: skip
+            if args.lipid_numbers and args.size_nm is not None:
+                raise ValueError("with lipid_numbers the size follows from the lipids: "
+                                 "leave size_nm out")  # fmt: skip
+            if (args.membrane_shape == "trilayer") != bool(args.between):
+                raise ValueError("membrane_shape = 'trilayer' and between = 'TO:1' go together: "
+                                 "the neutral lipids between two monolayers")  # fmt: skip
+            if args.protein_copies < 1:
+                raise ValueError("'protein_copies' is one protein at least")
+            if not flat and args.barostat == "membrane":
+                raise ValueError(f"barostat = 'membrane' couples x and y apart from z, which "
+                                 f"is a flat membrane's: a {args.membrane_shape} takes "
+                                 "'isotropic'")  # fmt: skip
     if args.cutoff_nm is None:
         args.cutoff_nm = default_cutoff_nm(args)
     resolve_lennard_jones(args, given)

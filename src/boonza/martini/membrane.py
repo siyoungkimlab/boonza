@@ -19,7 +19,7 @@ BEAD = 4.7  # Å between bonded beads in a template, about a Martini bond
 LEVEL = 3.3  # Å between bead levels in a template, as insane stacks them
 SPREAD = 4.0  # Å between a lipid's tails in a template
 ROTATIONS = 12  # turns tried for each lipid
-CORE = 2.5  # Å from the membrane's midplane to the ends of the lipids
+CORE = 2.0  # Å from the membrane's midplane to the ends of the lipids
 DISTANCE = 30.0  # Å kept between copies of a protein, unless told otherwise
 FOOTPRINT = 2.6  # Å, the radius a bead covers when a protein's area is measured
 LUMEN = 10.0  # Å of room the inner leaflet's heads must leave at a vesicle's centre
@@ -846,3 +846,40 @@ def tube(lipid_itps, outer: dict, inner: dict | None = None, radius: float = 50.
                  protein, placed, _areas(local, reach), salt, martini, lipid_clash, spacing,
                  seed, {"shape": "tube", "radius": float(radius),
                         "length": float(length)})  # fmt: skip
+
+
+#: The shapes a membrane is built in.
+SHAPES = ("bilayer", "trilayer", "vesicle", "tube")
+
+
+def membrane(lipid_itps, shape: str, upper: dict, lower: dict | None = None, *, size=None,
+             numbers: bool = False, between: dict | None = None, separation: float = 60.0,
+             radius: float = 80.0, length: float = 100.0, **common) -> Martinized:  # fmt: skip
+    """A membrane of ``shape`` (:data:`SHAPES`): what ``boonza md`` and the viewer's
+    Membrane Builder both build with, so that one cannot be asked for what the other
+    cannot.  ``upper``/``lower`` are the outer and inner leaflets of a curved one;
+    ``size`` and ``numbers`` are a flat membrane's, ``between``/``separation`` a
+    trilayer's, ``radius`` a vesicle's and a tube's and ``length`` a tube's.  The
+    rest goes to :func:`bilayer`, :func:`vesicle` or :func:`tube` as it is.  Å.
+    """
+    if shape not in SHAPES:
+        raise ValueError(f"a membrane is one of {', '.join(SHAPES)}, not {shape!r}")
+    flat = shape in ("bilayer", "trilayer")
+    if numbers and not flat:
+        raise ValueError(f"a {shape} is the size of its radius: its lipids are given as shares, "
+                         "not numbers")  # fmt: skip
+    if between and shape != "trilayer":
+        raise ValueError("lipids between the leaflets make a trilayer: shape = 'trilayer'")
+    if shape == "trilayer":
+        if not between:
+            raise ValueError("a trilayer has neutral lipids between its leaflets: "
+                             "give them, e.g. TO (triolein)")  # fmt: skip
+        common = {**common, "between": between, "separation": float(separation)}
+    if flat:
+        if numbers:  # the lipids are counted out, and the size follows from them
+            common, size = {**common, "numbers": True}, None
+        return bilayer(lipid_itps, upper, lower or None, size=size, **common)
+    if shape == "vesicle":
+        return vesicle(lipid_itps, upper, lower or None, radius=float(radius), **common)
+    return tube(lipid_itps, upper, lower or None, radius=float(radius), length=float(length),
+                **common)  # fmt: skip

@@ -555,9 +555,30 @@ From the command line the same membrane is built and run by `boonza md`
 ([MD](md.md#martini-runs)); there is no separate build command:
 
 ```bash
-boonza md receptor_opm.pdb --model martini3 --solvate membrane \
+boonza md receptor.pdb --model martini3 --solvate membrane \
     --upper POPC:7,CHOL:3 --barostat membrane --workdir run
 ```
+
+The command and the viewer's Membrane Builder build with one function,
+`boonza.martini.membrane`, so each takes what the other does:
+
+| | `boonza md` | Membrane Builder |
+|---|---|---|
+| shape | `--membrane-shape bilayer\|trilayer\|vesicle\|tube` | Shape |
+| lipids as shares | `--upper POPC:7,CHOL:3 --lower ...` | "shares of each" |
+| lipids as numbers | the same with `--lipid-numbers` | "the number of each" |
+| lipid set | `--lipid-itp martini3.lipidome` | Resolution |
+| size | `--size-nm X [Y]` | Size |
+| trilayer | `--between TO:1 --between-nm 6` | Between them, Between (nm) |
+| vesicle, tube | `--radius-nm 8 --length-nm 10` | Radius, length |
+| copies of the protein | `--protein-copies 4 --protein-distance-nm 3` | Copies |
+| elastic network | `--elastic-kJ 700 --elastic-nm 0.9` | elastic network |
+| area, water, salt | `--area-per-lipid --water-nm --saltM` | the same fields |
+
+They differ in one thing, where the protein goes: the builder leaves it where
+it was put against the guides, and the command puts its centre at the
+midplane, moved along z by `--shift-nm`. A vesicle or a tube runs with the
+default barostat, not `--barostat membrane`.
 
 - **Lipids.** Any molecule type in the lipid files works: phospholipids,
   sterols, or your own. boonza builds a straight template from the
