@@ -393,7 +393,8 @@ class Viewer:
                        length: float = 10.0, area_per_lipid: float = 60.0,
                        water: float = 2.5, salt: float = 0.15, elastic: bool = True,
                        folder: str = "", seed: int = 0, between: dict | None = None,
-                       separation: float = 6.0) -> tuple[list[int], dict]:  # fmt: skip
+                       separation: float = 6.0,
+                       numbers: bool = False) -> tuple[list[int], dict]:  # fmt: skip
         """A new model of a coarse-grained membrane in water: a flat bilayer, a vesicle
         or a tube (:data:`MEMBRANE_SHAPES`) of ``upper``/``lower`` (lipid -> share; the
         outer and inner leaflets of a curved one), as :func:`boonza.martini.bilayer`,
@@ -438,6 +439,8 @@ class Viewer:
                     raise ValueError("a trilayer has neutral lipids between its leaflets: "
                                      "give them, e.g. TO (triolein)")  # fmt: skip
                 common = {**common, "between": between, "separation": 10 * float(separation)}
+            if numbers:  # the lipids are counted out, and the size follows from them
+                common, size = {**common, "numbers": True}, None
             built = mt.bilayer(itps, upper, lower or None, size=size, **common)
         elif shape == "vesicle":
             built = mt.vesicle(itps, upper, lower or None, radius=10 * float(radius), **common)

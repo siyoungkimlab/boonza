@@ -1404,3 +1404,27 @@ def test_a_lipid_on_the_protein_is_moved_aside_not_left_out(toy_lipids):
     assert (np.isfinite(kept.positions).all()).all()
     with pytest.raises(ValueError, match="overlap is 'remove' or 'shift'"):
         bilayer([toy_lipids], {"TLP": 1}, size=60.0, overlap="grow")
+
+
+def test_a_bilayer_of_lipids_counted_out(toy_lipids):
+    """``numbers``: the leaflets are given as how many of each lipid, every one of which
+    is placed, and the box is what the larger leaflet and the protein in it cover."""
+    from boonza.martini import bilayer
+
+    m = bilayer(
+        [toy_lipids], {"TLP": 41, "STR": 9}, {"TLP": 37, "STR": 5}, numbers=True, water=10.0
+    )
+    upper, lower = m.membrane["leaflets"]
+    assert upper["lipids"] == {"TLP": 41, "STR": 9} and lower["lipids"] == {"TLP": 37, "STR": 5}
+    assert m.membrane["numbers"] and m.membrane["size"] == pytest.approx([np.sqrt(50 * 60.0)] * 2)
+    assert upper["area_per_lipid"] == pytest.approx(60.0) and lower["area_per_lipid"] > 70
+    p = _helix_across()
+    w = bilayer([toy_lipids], {"TLP": 50}, numbers=True, water=10.0, protein=p, protein_origin=True)
+    up, low = w.membrane["leaflets"]
+    assert up["lipids"] == low["lipids"] == {"TLP": 50}
+    most = max(up["protein_area"], low["protein_area"])
+    assert w.membrane["size"][0] ** 2 == pytest.approx(50 * 60.0 + most, abs=0.2)
+    with pytest.raises(ValueError, match="size follows from them"):
+        bilayer([toy_lipids], {"TLP": 50}, numbers=True, size=60.0)
+    with pytest.raises(ValueError, match="whole and not negative"):
+        bilayer([toy_lipids], {"TLP": 7.5}, numbers=True)

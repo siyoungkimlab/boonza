@@ -559,7 +559,8 @@ def bilayer(lipid_itps, upper: dict, lower: dict | None = None, size=None,
             protein_shift: float = 0.0, martini: int = 3,
             lipid_clash: float | None = None, seed: int = 0, copies: int = 1,
             protein_distance: float | None = None, between: dict | None = None,
-            separation: float = 0.0, overlap: str = "shift") -> Martinized:  # fmt: skip
+            separation: float = 0.0, overlap: str = "shift",
+            numbers: bool = False) -> Martinized:  # fmt: skip
     """A Martini lipid bilayer in water, optionally around proteins, as insane builds one.
 
     ``upper``/``lower``: lipid name -> share in each leaflet (``lower`` is
@@ -610,6 +611,13 @@ def bilayer(lipid_itps, upper: dict, lower: dict | None = None, size=None,
     fewer lipids, by that ring, and a gap around the protein for the run to
     close.
 
+    ``numbers``: ``upper`` and ``lower`` are then how many of each lipid a
+    leaflet has, not shares, and ``size`` is left out: the box is the square
+    that the larger leaflet covers, its lipids at ``area_per_lipid`` and the
+    protein's footprint beside them, so the other leaflet, given fewer than
+    that holds, starts with room to spare.  Every lipid asked for is placed,
+    on the lattice and, past its sites, where there is most room.
+
     ``between`` makes it a trilayer, the model of a lipid droplet's surface: the
     two leaflets ``separation`` Å apart, and the space between them filled with
     the molecules named, by share -- ``between={"TO": 1}, separation=60.0`` for
@@ -644,6 +652,20 @@ def bilayer(lipid_itps, upper: dict, lower: dict | None = None, size=None,
                                                       max(100.0, ny * need))  # fmt: skip
     else:
         lx, ly = np.broadcast_to(np.asarray(size, float), (2,))
+    areas = _areas(local, reach, lift)
+    wanted = None
+    if numbers:
+        # the lipids are counted out, and the box is what they and the protein cover
+        if size is not None:
+            raise ValueError("with numbers of lipids the size follows from them: leave it out")
+        wanted = []
+        for leaflet in (upper, lower):
+            if any(float(n) != int(n) or n < 0 for n in leaflet.values()):
+                raise ValueError("numbers of lipids are whole and not negative")
+            wanted.append(int(sum(leaflet.values())))
+        side = np.sqrt(max(n * area_per_lipid + copies * a
+                           for n, a in zip(wanted, areas, strict=True)))  # fmt: skip
+        lx = ly = float(side if need is None else max(side, nx * need, ny * need))
     if overlap not in ("remove", "shift"):
         raise ValueError(f"overlap is 'remove' or 'shift', not {overlap!r}")
     if lipid_clash is None:
@@ -673,14 +695,16 @@ def bilayer(lipid_itps, upper: dict, lower: dict | None = None, size=None,
         return sites, np.tile([0.0, 0.0, float(sign)], (len(sites), 1)), shares
 
     leaves = [leaf(per_row_x, per_row_y, 1, upper), leaf(per_row_x, per_row_y, -1, lower)]
-    areas = _areas(local, reach, lift)
     limits = None
-    if overlap == "shift" and local is not None:
+    if wanted is not None:
+        limits = list(wanted)
+    elif overlap == "shift" and local is not None:
         # what each leaflet holds is the area the protein leaves it
         limits = [round(per_row_x * per_row_y * max(0.0, 1 - copies * a / (lx * ly)))
                   for a in areas]  # fmt: skip
     filling = _between(templates, between, lx, ly, mid, separation) if between else []
-    shape = {"shape": "bilayer", "size": [float(lx), float(ly)], "overlap": overlap}
+    shape = {"shape": "bilayer", "size": [float(lx), float(ly)], "overlap": overlap,
+             "numbers": bool(numbers)}  # fmt: skip
     if limits is not None:
         limits = limits + [None] * len(filling)
     if between:

@@ -5509,3 +5509,19 @@ def test_a_built_membranes_run_tries_the_box_every_five_steps():
     src = (Path(boonza.__file__).parent / "viewer/outputs.py").read_text(encoding="utf-8")
     assert viewer.Viewer.MEMBRANE_BAROSTAT == 5
     assert src.count("self.MEMBRANE_BAROSTAT)") == 2  # the flat barostat and the isotropic one
+
+
+def test_the_membrane_builder_takes_the_number_of_each_lipid():
+    """Shares of a membrane of the size typed, or the lipids counted out: then the size is
+    theirs, and the report has exactly what was asked for."""
+    v = viewer.Viewer([])
+    _, report = v.build_membrane("bilayer", "martini3", {"POPC": 30, "POPS": 4},
+                                 {"POPC": 28, "CHOL": 3}, numbers=True, size=[9.0])  # fmt: skip
+    upper, lower = report["leaflets"]
+    assert upper["lipids"] == {"POPC": 30, "POPS": 4} and lower["lipids"] == {"POPC": 28, "CHOL": 3}
+    assert report["box"][0] == pytest.approx(np.sqrt(34 * 60.0) / 10, abs=0.01)  # not the 9 typed
+    ui = (Path(boonza.__file__).parent / "data/viewer/ui.js").read_text(encoding="utf-8")
+    assert '["numbers", "the number of each"]' in ui and "numbers: flat && mb.numbers" in ui
+    assert "function countedSide()" in ui
+    server = (Path(boonza.__file__).parent / "viewer/server.py").read_text(encoding="utf-8")
+    assert '"between", "separation", "numbers"' in server

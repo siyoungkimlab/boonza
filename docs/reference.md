@@ -859,7 +859,7 @@ to ``salt`` mol/L, counted against the waters as boonza's all-atom
 ``ion_distance`` Å from the proteins, picked in an order fixed by
 ``seed``.
 
-### `boonza.martini.bilayer(lipid_itps, upper: 'dict', lower: 'dict | None' = None, size=None, area_per_lipid: 'float' = 60.0, water: 'float' = 25.0, salt: 'float' = 0.15, protein: 'Martinized | None' = None, protein_origin: 'bool' = False, protein_shift: 'float' = 0.0, martini: 'int' = 3, lipid_clash: 'float | None' = None, seed: 'int' = 0, copies: 'int' = 1, protein_distance: 'float | None' = None, between: 'dict | None' = None, separation: 'float' = 0.0, overlap: 'str' = 'shift') -> 'Martinized'`
+### `boonza.martini.bilayer(lipid_itps, upper: 'dict', lower: 'dict | None' = None, size=None, area_per_lipid: 'float' = 60.0, water: 'float' = 25.0, salt: 'float' = 0.15, protein: 'Martinized | None' = None, protein_origin: 'bool' = False, protein_shift: 'float' = 0.0, martini: 'int' = 3, lipid_clash: 'float | None' = None, seed: 'int' = 0, copies: 'int' = 1, protein_distance: 'float | None' = None, between: 'dict | None' = None, separation: 'float' = 0.0, overlap: 'str' = 'shift', numbers: 'bool' = False) -> 'Martinized'`
 
 A Martini lipid bilayer in water, optionally around proteins, as insane builds one.
 
@@ -910,6 +910,13 @@ not use, as near it as ``lipid_clash``.  ``"remove"`` leaves those out and
 moves nothing, as insane does and as a vesicle or a tube always does:
 fewer lipids, by that ring, and a gap around the protein for the run to
 close.
+
+``numbers``: ``upper`` and ``lower`` are then how many of each lipid a
+leaflet has, not shares, and ``size`` is left out: the box is the square
+that the larger leaflet covers, its lipids at ``area_per_lipid`` and the
+protein's footprint beside them, so the other leaflet, given fewer than
+that holds, starts with room to spare.  Every lipid asked for is placed,
+on the lattice and, past its sites, where there is most room.
 
 ``between`` makes it a trilayer, the model of a lipid droplet's surface: the
 two leaflets ``separation`` Å apart, and the space between them filled with

@@ -5966,7 +5966,7 @@ export function setupUI(app) {
   const mb = { shape: "bilayer", model: "martini3", upper: [["POPC", 1]], lower: [["POPC", 1]], same: true,
                protein: "", copies: 1, distance: 3, x: "", y: "", radius: 8, length: 10, apl: 60, water: 2.5,
                salt: 0.15, elastic: true, folder: "", d: 30, query: "", shown: null, report: null, lipids: {},
-               made: [], ns: 1, T: 310, npt: true, between: [["TO", 1]], sep: 6 };
+               made: [], ns: 1, T: 310, npt: true, between: [["TO", 1]], sep: 6, numbers: false };
   // one lipid as its force field has it: the beads of its topology, laid out straight
   // with the head up, bonded as it bonds them, each named and coloured by its kind
   function drawLipid(canvas, lipid) {
@@ -6002,6 +6002,12 @@ export function setupUI(app) {
       g.textAlign = left ? "right" : "left";
       g.fillText(lipid.beads[k], px(k) + (left ? -r - 3 : r + 3), py(k));
     }
+  }
+  // the side (nm) of the square the lipids counted out cover, the larger leaflet's; the
+  // protein's own area is added when it is built
+  function countedSide() {
+    const sum = l => l.reduce((a, p) => a + (+p[1] || 0), 0);
+    return Math.sqrt(Math.max(sum(mb.upper), mb.same ? 0 : sum(mb.lower)) * (+mb.apl || 60)) / 10;
   }
   async function membranePanel(where = null) {
     if (mb.model !== "aa" && !mb.lipids[mb.model]) {
@@ -6043,7 +6049,8 @@ export function setupUI(app) {
           : Math.abs(near[0] - mb.d) <= 1 ? near[1]
           : "the guides are the hydrophobic boundary; the midsurface is z = 0 at the origin, +z the normal (the outside of a curved membrane)";
         // a bilayer's planes are the size asked for, and follow it as it is typed
-        const x = 5 * (+mb.x || 0), y = 5 * (+mb.y || 0) || x;
+        const counted = flat && mb.numbers;
+        const x = counted ? 5 * countedSide() : 5 * (+mb.x || 0), y = counted ? x : 5 * (+mb.y || 0) || x;
         state.membrane = !on.checked ? null : { d: mb.d, radius: null, span: x > 0 ? [x, y] : null, shape: mb.shape,
                                                 sep: oil ? 10 * (+mb.sep || 0) : 0,
                                                 R: 10 * (+mb.radius || 0), length: 10 * (+mb.length || 0) };
@@ -6055,8 +6062,10 @@ export function setupUI(app) {
                     if (v === "trilayer" && mb.model === "martini3") { mb.model = "martini3.lipidome"; mb.shown = null; } })),
                   row(what("Resolution"), pick(MEMBRANE_MODELS, mb.model, v => { mb.model = v; mb.report = null; mb.shown = null; })));
       if (flat) {
-        body.append(row(what("Size (nm)"), number("x", { placeholder: "fit", min: 3, step: 1 }), " × ",
-                        number("y", { placeholder: "= x", min: 3, step: 1 })));
+        if (mb.numbers) body.append(row(what("Size (nm)"), el("span", { className: "note" },
+          `about ${countedSide().toFixed(1)} × ${countedSide().toFixed(1)}: what the lipids counted out cover, and the protein beside them`)));
+        else body.append(row(what("Size (nm)"), number("x", { placeholder: "fit", min: 3, step: 1 }), " × ",
+                             number("y", { placeholder: "= x", min: 3, step: 1 })));
         if (oil) body.append(row(what("Between (nm)"), number("sep", { min: 2, step: 1 }),
                                  el("span", { className: "note" }, " of neutral lipids between the two leaflets")));
       } else {
@@ -6085,7 +6094,7 @@ export function setupUI(app) {
         const box = el("div", { className: "mb-leaflet" }, el("div", { className: "mb-what", style: "width:auto" }, title));
         mb[key].forEach(([name, share], k) => {
           const n = el("input", { type: "number", min: 0, step: 1, value: share, style: "width:48px" });
-          n.onchange = () => { mb[key][k][1] = Math.max(0, +n.value || 0); };
+          n.onchange = () => { mb[key][k][1] = Math.max(0, +n.value || 0); if (flat && mb.numbers && key !== "between") again(); };
           const tag = el("span", { className: "mb-lipid", title: "show this lipid" }, name);
           tag.onclick = () => { mb.shown = name; again(); };
           const x = el("button", { title: "take it out" }, "✕");
@@ -6100,7 +6109,13 @@ export function setupUI(app) {
       const leaves = el("div", { className: "mb-leaflets" }, leaflet("upper", mb.same ? "Both leaflets" : `${leafName[0]} leaflet`));
       if (!mb.same) leaves.append(leaflet("lower", `${leafName[1]} leaflet`));
       if (oil) leaves.append(leaflet("between", "Between them"));
-      right.append(el("div", { className: "mb-head", style: "margin-top:0" }, "Lipids — shares, in any unit"), leaves,
+      // shares of a membrane of the size typed, or the lipids counted out and the size theirs
+      const counting = pick([["shares", "shares of each, in any unit"], ["numbers", "the number of each"]],
+                            flat && mb.numbers ? "numbers" : "shares", v => { mb.numbers = v === "numbers"; mb.report = null; });
+      counting.disabled = !flat;
+      counting.title = flat ? "" : "a vesicle or a tube is the size of its radius: its lipids are given as shares";
+      right.append(el("div", { className: "mb-head", style: "margin-top:0" }, "Lipids — ", counting,
+                      flat && mb.numbers && oil ? " (between: shares)" : ""), leaves,
                   row(el("label", {}, same, ` ${leafName[1].toLowerCase()} leaflet as the ${leafName[0].toLowerCase()} one`)));
 
       // find a lipid: what the force field's files hold, by name as it is typed, and the
@@ -6181,7 +6196,8 @@ export function setupUI(app) {
       }
       const box = el("div", {}, t, el("div", { className: "note" },
         `${r.model}, ${r.beads} beads in ${r.box.join(" × ")} nm; ${r.solvent.W} water beads, ${r.solvent.NA} Na⁺, ${r.solvent.CL} Cl⁻.`
-        + (r.copies ? " A leaflet the protein takes more of holds fewer lipids, in the shares asked for." : "")
+        + (r.numbers ? " The lipids are the numbers asked for, and the box is what they cover."
+           : r.copies ? " A leaflet the protein takes more of holds fewer lipids, in the shares asked for." : "")
         + (r.folder ? ` Written to ${r.folder}: boonza md ${r.folder}/topol.top --model ${mb.model.split(".")[0]}`
                       + (r.shape === "bilayer" || r.shape === "trilayer" ? " --barostat membrane" : "") + " runs it." : "")));
       return box;
@@ -6217,7 +6233,11 @@ export function setupUI(app) {
                      distance: +mb.distance || 0, size: mb.x === "" ? null : [+mb.x, ...(mb.y === "" ? [] : [+mb.y])],
                      radius: +mb.radius, length: +mb.length, area_per_lipid: +mb.apl, water: +mb.water, salt: +mb.salt,
                      elastic: mb.elastic, folder: mb.folder || null,
-                     between: oil ? shares(mb.between) : null, separation: oil ? +mb.sep : null };
+                     between: oil ? shares(mb.between) : null, separation: oil ? +mb.sep : null,
+                     numbers: flat && mb.numbers };
+      if (body.numbers && [upper, lower || {}].some(l => Object.values(l).some(n => n !== Math.round(n)))) {
+        app.message("numbers of lipids are whole: 120 POPC, not 7.5", true); return;
+      }
       if (oil && !Object.keys(body.between).length) {
         app.message("a trilayer needs a neutral lipid between its leaflets: find one (TO is triolein) and add it between", true); return;
       }

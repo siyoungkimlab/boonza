@@ -662,6 +662,14 @@ protein's area in it; give a folder and the topology is written there, which
 `boonza md FOLDER/topol.top --model martini3 --barostat membrane` runs as it
 is (leave `--barostat membrane` out for a vesicle or a tube).
 
+To give the lipids by number, not by share, pass `numbers=True` and leave
+`size` out: `bilayer(lipids, {"POPC": 123, "OPS": 12}, {"POPC": 111, "OPS":
+11}, numbers=True)` has exactly those in each leaflet, in the square box that
+the larger leaflet covers at `area_per_lipid` with the protein's footprint
+beside it. In the Membrane Builder it is the choice above the lipid lists,
+"shares of each" or "the number of each"; a vesicle and a tube take shares
+only, their size being their radius.
+
 A **trilayer** is the model of a lipid droplet's surface: two monolayers with
 neutral lipids between them. `bilayer(lipids, {"POPC": 1}, between={"TO": 1},
 separation=60.0)` puts the leaflets 60 Å apart and fills that with triolein
