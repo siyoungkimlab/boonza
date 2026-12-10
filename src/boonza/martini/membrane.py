@@ -274,11 +274,12 @@ def _fill(templates, lipid_itps, leaves, labels, height, cell, protein, placed, 
             start += n
         if copies > 1:
             out.copies = [c * copies for c in protein.molecule_copies]
-    groups, report = [], []
+    groups, layers, report = [], [], []
     for name in dict.fromkeys(n for n, _ in bound):  # the bound lipids, one kind together
         same = [xyz for n, xyz in bound if n == name]
         blocks += same
         groups.append((name, len(same), templates[name].names))
+        layers.append("bound")
     held = {name: n for name, n, _ in groups}
     for label, leaflet, (sites, _, _), area in zip(labels, leaflets, leaves, areas, strict=True):
         counts: dict[str, int] = {}
@@ -286,6 +287,7 @@ def _fill(templates, lipid_itps, leaves, labels, height, cell, protein, placed, 
             same = [xyz for n, xyz in leaflet if n == name]
             blocks += same
             groups.append((name, len(same), templates[name].names))
+            layers.append(label)
             counts[name] = len(same)
         report.append({"leaflet": label, "lipids": counts, "sites": len(sites),
                        "protein_area": round(area * copies, 1)})  # fmt: skip
@@ -301,6 +303,7 @@ def _fill(templates, lipid_itps, leaves, labels, height, cell, protein, placed, 
     out.positions = np.vstack([*blocks, w, na, cl])
     out.cell = cell
     out.lipids = groups
+    out.lipid_layers = layers
     out.includes = [Path(p).resolve() for p in lipid_itps]
     out.solvent = [("W", len(w)), ("NA", len(na)), ("CL", len(cl))]
     out.martini = martini

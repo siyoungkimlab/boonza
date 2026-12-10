@@ -652,7 +652,8 @@ def test_the_built_system_keeps_its_chains_and_positions():
     assert np.array_equal(np.asarray(s.positions), np.asarray(m.positions))
 
     wet = solvate(m, padding=12.0, salt=0.15).system()
-    assert sorted({str(c) for c in wet.chains["name"]}) == ["", "A", "B"]  # solvent has none
+    # water and ions in chains of their own, named for what they are
+    assert sorted({str(c) for c in wet.chains["name"]}) == ["A", "B", "ION", "SOL"]
     assert len(wet.select("chain A").ids) == len(s.select("chain A").ids)
     assert len(wet.select("resname W ION").ids) > 100
 

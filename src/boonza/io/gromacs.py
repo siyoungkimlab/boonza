@@ -593,12 +593,62 @@ def load_top(path, coordinates=None, defines=None, include_dirs=None,
         s.positions = other.positions
         if other.cell.any():
             s.cell = other.cell
+        _keep_identity(s, other, coordinates)
         if "posre_harm" in s.tables:
             t = s.table("posre_harm")
             xyz = s.positions[t.atoms[:, 0]]
             for c, key in enumerate(("x0", "y0", "z0")):
                 t._t.set(key, xyz[:, c], np.arange(len(t)))
     return s
+
+
+def _keep_identity(s: System, other: System, coordinates) -> None:
+    """Give the residues of ``s`` the numbers, insertion codes and chain names
+    that ``other`` gives the same atoms, when ``other`` holds the same residues.
+
+    A topology numbers its residues its own way -- each molecule on from the
+    last number before it -- while the coordinates are what a reader opened and
+    picked residues in.  A selection written against that file (``resname PPS
+    and resid 576``, ``chain A``) is to pick the same atoms here, so its numbers
+    and chains are kept rather than overwritten.  The topology's stand when the
+    file says nothing about these residues: when it splits the atoms into other
+    residues or names them otherwise, when it has no chain names (a .gro has no
+    column for them), and, for the numbers, when they pass a .gro's 99999.
+    """
+    if s.nresidues != other.nresidues or not s.nresidues:
+        return
+    ours = np.asarray(s.atoms["residue"], np.int64)
+    theirs = np.asarray(other.atoms["residue"], np.int64)
+    of = np.full(s.nresidues, -1, np.int64)
+    of[ours] = theirs
+    # one residue of the file for each of the topology's, and none shared
+    if (of[ours] != theirs).any() or len(np.unique(of)) != s.nresidues:
+        return
+    names = np.strings.strip(np.asarray(s.residues["name"], STR))
+    if (names != np.strings.strip(np.asarray(other.residues["name"], STR)[of])).any():
+        return
+    gro = os.path.splitext(os.fspath(coordinates))[1].lower() == ".gro"
+    if not (gro and int(np.max(s.residues["resid"])) > 99999):
+        s._residues.set("resid", np.asarray(other.residues["resid"], np.int64)[of])
+        s._residues.set("insertion", np.asarray(other.residues["insertion"], STR)[of])
+    chain_names = np.asarray(other.chains["name"], STR)
+    named = chain_names[np.asarray(other.residues["chain"], np.int64)[of]]
+    if (np.strings.str_len(np.strings.strip(named)) > 0).any():
+        # each of the topology's chains (one a molecule) takes its residues' chain
+        # name, split where one molecule holds residues of several chains
+        chain_of = np.asarray(s.residues["chain"], np.int64).copy()
+        for c in range(s.nchains):
+            rs = np.flatnonzero(chain_of == c)
+            if not len(rs):
+                continue
+            wanted = list(dict.fromkeys(named[rs].tolist()))
+            s.chain(c).name = wanted[0]
+            for name in wanted[1:]:
+                extra = s.add_chain(ct=int(s.chains["ct"][c]), name=name,
+                                    segid=str(s.chains["segid"][c]))  # fmt: skip
+                chain_of[rs[named[rs] == name]] = extra.id
+        s._residues.set("chain", chain_of)
+    s._cache.clear()
 
 
 def _prepare(top: _Topology, mol: _Molecule, structure_only: bool) -> dict:
