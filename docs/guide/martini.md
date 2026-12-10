@@ -560,8 +560,9 @@ distance to its own image. Leave `size` out and the membrane is as large
 as the copies need.
 
 ```python
-m = bilayer(lipids, {"POPC": 7, "CHOL": 3}, {"POPC": 5, "POPS": 2, "CHOL": 3},
-            protein=helix, copies=4)  # a 24-residue helix across the membrane
+m = bilayer(
+    lipids, {"POPC": 7, "CHOL": 3}, {"POPC": 5, "POPS": 2, "CHOL": 3}, protein=helix, copies=4
+)  # a 24-residue helix across the membrane
 m.membrane["leaflets"]
 # [{'leaflet': 'upper', 'lipids': {'POPC': 104, 'CHOL': 45}, 'sites': 169, 'protein_area': 472.0},
 #  {'leaflet': 'lower', 'lipids': {'POPC': 74, 'CHOL': 44, 'POPS': 30}, 'sites': 169, 'protein_area': 504.0}]
@@ -585,8 +586,9 @@ the outer one holds more.
 from boonza.martini import tube, vesicle
 
 m = vesicle(lipids, {"POPC": 7, "CHOL": 3}, {"POPC": 5, "POPS": 2, "CHOL": 3}, radius=80.0)
-m = tube(lipids, {"POPC": 1}, radius=50.0, length=120.0, protein=protein,
-         protein_origin=True, copies=3)
+m = tube(
+    lipids, {"POPC": 1}, radius=50.0, length=120.0, protein=protein, protein_origin=True, copies=3
+)
 ```
 
 A protein keeps the convention it has in a bilayer: its z is the membrane
