@@ -141,6 +141,22 @@ for chunk in traj.chunks(500, atoms="protein"):  # memory-bounded blocks
   of an earlier one from its first time on, as in msys. DTRs that hold
   only energies or forces (no positions) are refused with an error.
 
+Several files of one system read as one, in the order given -- the frames of
+the first, then those of the second -- either with the structure or on their
+own:
+
+```python
+s = boonza.load("system.dms", "run1.xtc", "run2.xtc")
+s.trajectory  # ChainedTrajectory: len(), [i], [::10], read(), chunks(), as above
+traj = boonza.open_trajectory(["run1.xtc", "run2.xtc"], s)  # the same
+```
+
+Every file must have the system's atoms. Each frame keeps the time and step
+its own file gave it, so the times start again where a file does; nothing is
+dropped where two runs overlap (an STK is the way to have that). The
+system's positions stay those of the structure file. `format` is a keyword
+here, since what follows the structure is trajectories.
+
 Writing:
 
 ```python

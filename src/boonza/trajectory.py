@@ -1,6 +1,8 @@
 """Trajectories: lazy, random-access frames of positions and unit cell.
 
     traj = boonza.open_trajectory("run.xtc", system)
+    traj = boonza.open_trajectory(["run1.xtc", "run2.xtc"], system)  # read as one
+    s = boonza.load("system.dms", "run1.xtc", "run2.xtc")  # the same, as s.trajectory
     len(traj), traj[10].positions, traj[::10]         # frames, views
     for block in traj.chunks(500, atoms="protein"):   # (nframes, natoms, 3) blocks
         ...
@@ -148,6 +150,50 @@ class Trajectory:
         return f"<{type(self).__name__} {self.path!r}: {len(self)} frames, {self.natoms} atoms>"
 
 
+class ChainedTrajectory(Trajectory):
+    """Several trajectory files of one system read as one, in the order given: the
+    frames of the first, then those of the second, and so on.  Every file must have
+    the same atoms; each frame keeps the time and step its own file gave it, so the
+    times start again where a file does.  ``parts`` are the files, opened."""
+
+    format = "chained"
+
+    def __init__(self, paths, system=None, format: str | None = None):
+        paths = [os.fspath(p) for p in paths]
+        if not paths:
+            raise ValueError("no trajectory files to read")
+        super().__init__(paths[0], system)
+        self.paths = paths
+        self.parts = [open_trajectory(p, system, format) for p in paths]
+        if len({part.natoms for part in self.parts}) != 1:
+            held = ", ".join(f"{p.path} has {p.natoms}" for p in self.parts)
+            raise ValueError(f"the trajectories hold different atoms: {held}")
+        self._starts = np.cumsum([0, *[len(part) for part in self.parts]])
+        self._setup(self.parts[0].natoms, int(self._starts[-1]))
+
+    def _read(self, indices: np.ndarray) -> Frames:
+        k = len(indices)
+        out = Frames(indices.copy(), np.empty((k, self._natoms, 3), np.float32),
+                     np.empty((k, 3, 3)), np.empty(k), np.empty(k, np.int64))  # fmt: skip
+        part = np.searchsorted(self._starts, indices, side="right") - 1
+        for p in np.unique(part).tolist():
+            here = np.flatnonzero(part == p)
+            block = self.parts[p]._read(np.asarray(indices[here] - self._starts[p], np.int64))
+            out.positions[here] = block.positions
+            out.boxes[here] = block.boxes
+            out.times[here] = block.times
+            out.steps[here] = block.steps
+        return out
+
+    def close(self) -> None:
+        for part in self.parts:
+            part.close()
+
+    def __repr__(self) -> str:
+        return (f"<ChainedTrajectory of {len(self.paths)} files: {len(self)} frames, "
+                f"{self.natoms} atoms>")  # fmt: skip
+
+
 def _format(path, format: str | None) -> str:
     return (format or Path(path).suffix).lower().lstrip(".")
 
@@ -178,8 +224,13 @@ def is_trajectory(path, format: str | None = None) -> bool:
 def open_trajectory(path, system=None, format: str | None = None) -> Trajectory:
     """Open a trajectory: DCD, XTC, TRR, Amber NetCDF, or Desmond DTR/STK.
 
-    With ``system`` the atom counts must agree.
+    ``path`` may be a list of files, read as one in that order
+    (:class:`ChainedTrajectory`).  With ``system`` the atom counts must agree.
     """
+    if isinstance(path, list | tuple):
+        if len(path) == 1:
+            return open_trajectory(path[0], system, format)
+        return ChainedTrajectory(path, system, format)
     return _class(_READERS, _format(path, format), "read")(path, system)
 
 

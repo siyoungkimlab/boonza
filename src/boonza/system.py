@@ -197,6 +197,8 @@ class System:
         self._epochs = {"atom": 0, "bond": 0, "residue": 0, "chain": 0, "ct": 0}
         self._cache: dict = {}
         self._bond_index = None
+        # the trajectory boonza.load read with it, if any (a clone does not carry it)
+        self.trajectory = None
 
     # ---- sizes and views ------------------------------------------------
     @property

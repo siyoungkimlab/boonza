@@ -67,7 +67,9 @@ Implemented:
   gemmi; chain = `auth_asym_id`, segid = `label_asym_id`
 - Cell-list neighbor search: `boonza.spatial.pairs_within(pos, r, cell)`
 - Trajectories: `boonza.open_trajectory(path, system)` gives lazy, random-access
-  frames (`traj[i]`, `traj[::10]`, `traj.chunks(500, atoms="protein")`).
+  frames (`traj[i]`, `traj[::10]`, `traj.chunks(500, atoms="protein")`);
+  `boonza.load("system.dms", "run1.xtc", "run2.xtc")` reads several files as
+  one, in order, as `system.trajectory`.
   DCD is read natively via memory mapping (CHARMM/NAMD/X-PLOR, fixed atoms,
   both byte orders); XTC and TRR are read and written natively too (a numba
   port of GROMACS's xdrfile compression, byte-identical to GROMACS);
