@@ -1358,3 +1358,33 @@ def test_a_trilayer_is_two_monolayers_around_neutral_lipids():
         bilayer(files, {"POPC": 1}, size=60.0, separation=50.0)
     with pytest.raises(ValueError, match="is less than a"):
         bilayer(files, {"POPC": 1}, size=60.0, between={"TO": 1}, separation=10.0)
+
+
+def test_a_lipid_on_the_protein_is_moved_aside_not_left_out(toy_lipids):
+    """Each leaflet holds what the area the protein leaves it holds: its sites, less the
+    protein's share of the box.  ``overlap="remove"`` loses the ring around the protein
+    too, and ``"shift"`` (the default) draws the lattice closer until the lipids fit in
+    the same box, none of them on the protein."""
+    from boonza.martini import bilayer
+    from boonza.spatial import min_dist2
+
+    p = _helix_across()
+    free = bilayer([toy_lipids], {"TLP": 1}, size=60.0, water=10.0)
+    whole = sum(free.membrane["leaflets"][0]["lipids"].values())
+    kept = bilayer([toy_lipids], {"TLP": 1}, size=60.0, water=10.0, protein=p, protein_origin=True)
+    lost = bilayer([toy_lipids], {"TLP": 1}, size=60.0, water=10.0, protein=p, protein_origin=True,
+                   overlap="remove")  # fmt: skip
+    assert kept.membrane["overlap"] == "shift" and lost.membrane["overlap"] == "remove"
+    assert np.allclose(np.diag(kept.cell)[:2], 60.0) and np.allclose(np.diag(lost.cell)[:2], 60.0)
+    for a, b in zip(kept.membrane["leaflets"], lost.membrane["leaflets"], strict=True):
+        n = sum(a["lipids"].values())
+        assert n == round(whole * (1 - a["protein_area"] / 3600.0)) < whole
+        assert n >= sum(b["lipids"].values())
+    assert sum(c for _, c, _ in kept.lipids) > sum(c for _, c, _ in lost.lipids)
+    nlip = sum(c * len(b) for _, c, b in kept.lipids)
+    lipids = kept.positions[p.nbeads : p.nbeads + nlip]
+    assert (
+        min_dist2(lipids, kept.positions[: p.nbeads], 4.5, cell=kept.cell) >= 4.5**2 - 1e-3
+    ).all()
+    with pytest.raises(ValueError, match="overlap is 'remove' or 'shift'"):
+        bilayer([toy_lipids], {"TLP": 1}, size=60.0, overlap="grow")

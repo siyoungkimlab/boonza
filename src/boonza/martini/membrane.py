@@ -191,7 +191,7 @@ def _sphere_points(n: int) -> np.ndarray:
     return np.column_stack([r * np.cos(i * GOLDEN), r * np.sin(i * GOLDEN), z])
 
 
-def _lay(templates, leaves, prot, cell, spacing, lipid_clash, rng) -> list:
+def _lay(templates, leaves, prot, cell, spacing, lipid_clash, rng, limits=None) -> list:
     """The lipids of each leaflet, as (name, beads) lists.
 
     A leaflet is its lattice sites on the membrane's midsurface, the unit
@@ -202,7 +202,9 @@ def _lay(templates, leaves, prot, cell, spacing, lipid_clash, rng) -> list:
     site whose lipid would touch the protein is left empty and counts for
     nothing, so the lipids that are placed keep the shares asked for however
     much of a leaflet the protein takes -- and a protein wider on one side of
-    the membrane simply leaves that leaflet fewer lipids.
+    the membrane simply leaves that leaflet fewer lipids.  ``limits``: the most
+    lipids each leaflet takes (None: as many as fit), the sites past that left
+    empty wherever the random order happens to end.
     """
     from ..spatial import min_dist2, pairs_within
 
@@ -214,13 +216,16 @@ def _lay(templates, leaves, prot, cell, spacing, lipid_clash, rng) -> list:
         near[a].append(b)
         near[b].append(a)
     occupied, leaflets, start = {}, [], 0
-    for sites, normals, fractions in leaves:
+    for leaf, (sites, normals, fractions) in enumerate(leaves):
+        limit = None if limits is None else limits[leaf]
         names = list(fractions)
         share = np.array([float(fractions[k]) for k in names])
         share = share / share.sum()
         count = np.zeros(len(names))
         placed = []
         for k in rng.permutation(len(sites)).tolist():
+            if limit is not None and len(placed) >= limit:
+                break
             pick = int(np.argmax(share * (count.sum() + 1) - count))
             t = templates[names[pick]]
             up = (t.xyz + [0.0, 0.0, CORE]) @ _turn(normals[k]).T
@@ -310,7 +315,8 @@ def _apart(points, periods, need: float, copies: int, grow: str) -> None:
 
 
 def _fill(templates, lipid_itps, leaves, labels, height, cell, protein, placed, areas,
-          salt, martini, lipid_clash, spacing, seed, shape: dict) -> Martinized:  # fmt: skip
+          salt, martini, lipid_clash, spacing, seed, shape: dict,
+          limits=None) -> Martinized:  # fmt: skip
     """Lipids on ``leaves``, then water and ions: what the shapes have in common.
 
     ``height`` gives a point's distance from the midsurface, positive on the
@@ -321,7 +327,7 @@ def _fill(templates, lipid_itps, leaves, labels, height, cell, protein, placed, 
 
     rng = np.random.default_rng(seed)
     prot = np.vstack(placed) if placed else None
-    leaflets = _lay(templates, leaves, prot, cell, spacing, lipid_clash, rng)
+    leaflets = _lay(templates, leaves, prot, cell, spacing, lipid_clash, rng, limits)
     lipids = [xyz for leaflet in leaflets for _, xyz in leaflet]
     if not lipids:
         raise ValueError("no lipid fits: the membrane is too small for what is put in it")
@@ -467,7 +473,7 @@ def bilayer(lipid_itps, upper: dict, lower: dict | None = None, size=None,
             protein_shift: float = 0.0, martini: int = 3,
             lipid_clash: float = 4.5, seed: int = 0, copies: int = 1,
             protein_distance: float | None = None, between: dict | None = None,
-            separation: float = 0.0) -> Martinized:  # fmt: skip
+            separation: float = 0.0, overlap: str = "shift") -> Martinized:  # fmt: skip
     """A Martini lipid bilayer in water, optionally around proteins, as insane builds one.
 
     ``upper``/``lower``: lipid name -> share in each leaflet (``lower`` is
@@ -500,6 +506,19 @@ def bilayer(lipid_itps, upper: dict, lower: dict | None = None, size=None,
     ``size`` the membrane is as large as the copies need (100 Å at least); a
     ``size`` too small for them is an error.  For one protein the distance is
     asked for only when ``protein_distance`` is given.
+
+    ``overlap``: what becomes of a lipid that would touch the protein.
+    ``"shift"`` (the default) moves it aside, as mstool's builder does.  Each
+    leaflet holds what the area the protein leaves it holds -- the box's, less
+    the protein's footprint in that leaflet, over ``area_per_lipid`` -- so a
+    protein wider on one side leaves that leaflet fewer lipids, by its area and
+    no more.  The leaflet's lattice is drawn closer, a row at a time, until
+    that many sites are clear of the protein: the lipids stand a little closer
+    than ``area_per_lipid`` at first, and a run spreads them into the ring a
+    lattice cannot reach.  ``"remove"`` leaves out the lipids of the sites the
+    protein touches and moves nothing, as insane does and as a vesicle or a
+    tube always does: fewer lipids, by that ring, and a gap around the protein
+    for the run to close.
 
     ``between`` makes it a trilayer, the model of a lipid droplet's surface: the
     two leaflets ``separation`` Å apart, and the space between them filled with
@@ -535,19 +554,16 @@ def bilayer(lipid_itps, upper: dict, lower: dict | None = None, size=None,
                                                       max(100.0, ny * need))  # fmt: skip
     else:
         lx, ly = np.broadcast_to(np.asarray(size, float), (2,))
+    if overlap not in ("remove", "shift"):
+        raise ValueError(f"overlap is 'remove' or 'shift', not {overlap!r}")
     per_row_x = max(1, round(lx / np.sqrt(area_per_lipid)))
     per_row_y = max(1, round(lx * ly / area_per_lipid / per_row_x))
     gx, gy = lx / per_row_x, ly / per_row_y
     beyond = 0.0 if local is None else float(np.abs(local[:, 2]).max())
     height = 2 * (max(reach + lift, beyond) + water)
     mid = height / 2
+
     cell = np.diag([lx, ly, height])
-    sites = np.array([((i + 0.5) * gx, (j + 0.25 + 0.5 * (i % 2)) * gy, mid)
-                      for i in range(per_row_x) for j in range(per_row_y)])  # fmt: skip
-    up = np.tile([0.0, 0.0, 1.0], (len(sites), 1))
-    rise = np.array([0.0, 0.0, lift])
-    leaves = [(sites + rise, up, upper), (sites - rise, -up, lower)]
-    filling = _between(templates, between, lx, ly, mid, separation) if between else []
     placed = []
     if local is not None:
         centers = [np.array([(k % nx + 0.5) * lx / nx, (k // nx + 0.5) * ly / ny, mid])
@@ -556,13 +572,46 @@ def bilayer(lipid_itps, upper: dict, lower: dict | None = None, size=None,
             fits = f"{nx * need / 10:.1f} x {ny * need / 10:.1f} nm"
             _apart(centers, [lx, ly, 0.0], need, copies, f"make the membrane {fits} at least")
         placed = [local + c for c in centers]
-    shape = {"shape": "bilayer", "size": [float(lx), float(ly)]}
+
+    def leaf(rows_x, rows_y, sign, shares):
+        """A leaflet's lattice of that many rows across the box."""
+        sx, sy = lx / rows_x, ly / rows_y
+        sites = np.array([((i + 0.5) * sx, (j + 0.25 + 0.5 * (i % 2)) * sy, mid + sign * lift)
+                          for i in range(rows_x) for j in range(rows_y)])  # fmt: skip
+        return sites, np.tile([0.0, 0.0, float(sign)], (len(sites), 1)), shares
+
+    leaves = [leaf(per_row_x, per_row_y, 1, upper), leaf(per_row_x, per_row_y, -1, lower)]
+    areas = _areas(local, reach, lift)
+    limits = None
+    if overlap == "shift" and local is not None:
+        # what each leaflet holds is the area the protein leaves it; the lattice is
+        # drawn closer, a row at a time, until that many sites are clear of the protein
+        limits, prot = [], np.vstack(placed)
+        for k, (sign, shares) in enumerate(((1, upper), (-1, lower))):
+            free = max(0.0, 1 - copies * areas[k] / (lx * ly))  # of the leaflet
+            want = round(per_row_x * per_row_y * free)
+            rows_x, rows_y = per_row_x, per_row_y
+            for _ in range(40):
+                leaves[k] = leaf(rows_x, rows_y, sign, shares)
+                got = _lay(templates, [leaves[k]], prot, cell, max(gx, gy), lipid_clash,
+                           np.random.default_rng(seed), [want])  # fmt: skip
+                if len(got[0]) >= want:
+                    break
+                if lx / rows_x >= ly / rows_y:
+                    rows_x += 1
+                else:
+                    rows_y += 1
+            limits.append(want)
+    filling = _between(templates, between, lx, ly, mid, separation) if between else []
+    shape = {"shape": "bilayer", "size": [float(lx), float(ly)], "overlap": overlap}
+    if limits is not None:
+        limits = limits + [None] * len(filling)
     if between:
         shape = {**shape, "shape": "trilayer", "separation": float(separation)}
     out = _fill(templates, lipid_itps, leaves + filling,
                 ("upper", "lower", *["between"] * len(filling)), lambda x: x[:, 2] - mid,
-                cell, protein, placed, _areas(local, reach, lift) + [0.0] * len(filling),
-                salt, martini, lipid_clash, max(gx, gy), seed, shape)  # fmt: skip
+                cell, protein, placed, areas + [0.0] * len(filling),
+                salt, martini, lipid_clash, max(gx, gy), seed, shape, limits)  # fmt: skip
     if between:  # the layers were a way to fill it: one entry for what is between
         layers = [x for x in out.membrane["leaflets"] if x["leaflet"] == "between"]
         counts: dict[str, int] = {}

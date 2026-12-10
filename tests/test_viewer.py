@@ -5467,3 +5467,21 @@ def test_hydrogens_move_with_the_atoms_they_are_on():
     assert "moving = { model: m, ids: withHydrogens(m, picked), start: m.pos.slice() };" in main
     body = main[main.index("function withHydrogens(m, ids) {") :][:700]
     assert 'el[h] === "H" && el[heavy] !== "H" && on[heavy] && !on[h]' in body
+
+
+def test_a_run_draws_each_molecule_in_the_box():
+    """A run leaves molecules wherever they wandered, out through the box's faces: drawn
+    so, a membrane seems to leak.  Each is moved, whole, by box lengths to where its
+    center is in the box, whose corner need not be the origin."""
+    from boonza.viewer.outputs import _in_the_box
+
+    xyz = np.array([[1.0, 1, 1], [3, 1, 1], [-4.0, 12, 5], [-2, 12, 5], [9.5, 0, 0], [11.5, 0, 0]])
+    molecule = np.array([0, 0, 7, 7, 9, 9])
+    out = _in_the_box(xyz, molecule, np.array([0.0, 0, 0]), np.array([10.0, 10, 10]))
+    assert out[:2].tolist() == xyz[:2].tolist()  # inside: left alone
+    assert out[2:4].tolist() == [[6, 2, 5], [8, 2, 5]]  # brought back whole
+    assert out[4:].tolist() == [[-0.5, 0, 0], [1.5, 0, 0]]  # by its center: not cut in two
+    centered = _in_the_box(xyz, molecule, np.array([-5.0, -5, -5]), np.array([10.0, 10, 10]))
+    assert centered[2:4].tolist() == [[-4, 2, -5], [-2, 2, -5]]
+    src = (Path(boonza.__file__).parent / "viewer/outputs.py").read_text(encoding="utf-8")
+    assert "xyz = boxed(xyz, np.diag(cell))" in src

@@ -534,12 +534,24 @@ class Viewer:
         drawn = np.setdiff1d(np.arange(system.natoms), system.select("resname W PW WF").ids)
         frames = int(np.clip(self.MEMBRANE_PLAYBACK // max(1, 3 * len(drawn)), 5, 60))
         every = max(1, steps // frames)
-        shots, energies, done = [(0, start[drawn])], [], 0
+        # A run leaves each molecule wherever it wandered, through the box's faces and on:
+        # true, and to look at it a membrane leaking lipids and ions into nothing.  So
+        # each molecule is drawn whole in the box, which the barostat scales about the
+        # origin, its corner with it.
+        was = np.diag(np.asarray(system.cell, float))
+        corner = np.asarray(getattr(session, "box_origin", None) or [0.0, 0.0, 0.0], float)
+        molecule = np.asarray(system.fragids)
+
+        def boxed(xyz, lengths):
+            return _in_the_box(xyz, molecule, corner * lengths / was, lengths)
+
+        shots, energies, done = [(0, boxed(start, was)[drawn])], [], 0
         while done < steps:
             n = min(every, steps - done)
             sim.step(n)
             done += n
             state = sim.context.getState(getEnergy=True, getPositions=True)
+            cell = np.asarray(state.getPeriodicBoxVectors(asNumpy=True).value_in_unit(u.angstrom))
             e = state.getPotentialEnergy().value_in_unit(u.kilojoule_per_mole)
             if not np.isfinite(e):
                 raise ValueError(f"the run blew up after {done * 0.02:g} ps: the energy is "
@@ -548,13 +560,11 @@ class Viewer:
             if progress is not None:
                 progress(done / steps)
             xyz = np.asarray(state.getPositions(asNumpy=True).value_in_unit(u.angstrom))
+            xyz = boxed(xyz, np.diag(cell))
             shots.append((done, xyz[drawn]))
-        cell = np.asarray(state.getPeriodicBoxVectors(asNumpy=True).value_in_unit(u.angstrom))
         with session._lock:
             session._remember()
             session.system.positions = xyz
-            # the barostat scales about the origin, and the box's corner with it
-            was = np.diag(np.asarray(system.cell, float))
             if getattr(session, "box_origin", None) is not None:
                 grown = np.diag(cell) / was
                 session.box_origin = [round(float(v), 3) for v in session.box_origin * grown]
@@ -1257,6 +1267,16 @@ def _membrane_frame(shape: str, built, protein=None):
     if shape in ("vesicle", "tube"):
         center[2] += float(built.membrane["radius"])
     return turn, -center
+
+
+def _in_the_box(xyz, molecule, corner, lengths) -> np.ndarray:
+    """``xyz`` with each molecule moved, whole, by box lengths until its center is in
+    the box at ``corner``: ``molecule`` numbers the molecule of each atom."""
+    _, index = np.unique(molecule, return_inverse=True)
+    count = np.bincount(index)
+    center = np.stack([np.bincount(index, xyz[:, d]) / count for d in range(3)], axis=1)
+    jump = np.floor((center - corner) / lengths) * lengths
+    return xyz - jump[index]
 
 
 def _split_path(path: dict, parts, n0: int = 0) -> dict:

@@ -566,9 +566,9 @@ boonza md receptor_opm.pdb --model martini3 --solvate membrane \
   add `salt`.
 - **Proteins** come from `martinize`, with the membrane normal along z.
   With `protein_origin` (`--opm`), the protein's z = 0 is the midplane, as
-  OPM orients structures; otherwise its centre is. Lipids within 4.5 Å of a
-  protein bead are left out, and the box is tall enough for the whole
-  protein.
+  OPM orients structures; otherwise its centre is. No lipid is placed within 4.5 Å of a
+  protein bead (see below for where it goes instead), and the box is tall
+  enough for the whole protein.
 
 Run membranes with semi-isotropic pressure: OpenMM's
 `MonteCarloMembraneBarostat` with `XYIsotropic` and `ZFree`, as
@@ -588,15 +588,27 @@ m = bilayer(
     lipids, {"POPC": 7, "CHOL": 3}, {"POPC": 5, "POPS": 2, "CHOL": 3}, protein=helix, copies=4
 )  # a 24-residue helix across the membrane
 m.membrane["leaflets"]
-# [{'leaflet': 'upper', 'lipids': {'POPC': 104, 'CHOL': 45}, 'sites': 169, 'protein_area': 472.0},
-#  {'leaflet': 'lower', 'lipids': {'POPC': 74, 'CHOL': 44, 'POPS': 30}, 'sites': 169, 'protein_area': 504.0}]
+# [{'leaflet': 'upper', 'lipids': {'POPC': 113, 'CHOL': 48}, 'sites': 196, 'protein_area': 472.0},
+#  {'leaflet': 'lower', 'lipids': {'POPC': 79, 'CHOL': 47, 'POPS': 32}, 'sites': 182, 'protein_area': 504.0}]
 ```
 
-A lattice site whose lipid would touch the protein is left empty before the
-lipids are counted, so each leaflet keeps the shares asked for among the
-lipids it does get, and a protein that is wider on one side leaves that
-leaflet fewer of them. `protein_area` is the area (Å²) the protein covers in
-that leaflet's slab, seen along the normal, pores included.
+`protein_area` is the area (Å²) the protein covers in that leaflet's slab,
+seen along the normal, pores included, and it is what decides how many lipids
+the leaflet holds: its lattice's sites, less the protein's share of the box.
+Here that is 169 × (1 − 472 / 10000) = 161 above and 158 below, so a protein
+that is wider on one side leaves that leaflet fewer lipids, by its area. A
+lipid that would touch the protein is moved aside, not left out
+(`overlap="shift"`, as mstool's builder does): the leaflet's lattice is drawn
+closer, a row at a time, until that many sites are clear of the protein
+(`sites`), in the same box. The lipids start a little closer than
+`area_per_lipid`, and a run spreads them into the ring around the protein
+that a lattice cannot reach. Each leaflet keeps the shares asked for among
+its lipids.
+
+`overlap="remove"` leaves out the lipids of the sites the protein touches
+and moves nothing, as insane does: the leaflet then lacks the lipids of that
+ring too (150 and 149 here), and starts with a gap around each protein. A
+vesicle and a tube always do this.
 
 ### Vesicles and tubes
 
@@ -662,7 +674,8 @@ with its center below, and the protein exactly where it was placed (the files
 in the folder are in the box, as `boonza md` runs them). **Run** then runs
 it there and then: coarse-grained dynamics from where the beads are, minimized
 and stepped up to 20 fs, at 1 bar unless that is turned off (a bilayer's x and
-y together and its z free), and played back when it ends. It is for seeing
+y together and its z free), and played back when it ends, each molecule drawn
+whole in the box however far it wandered through its faces. It is for seeing
 that a membrane holds together and letting it settle for a nanosecond or so;
 a real run is `boonza md`'s.
 

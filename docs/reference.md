@@ -859,7 +859,7 @@ to ``salt`` mol/L, counted against the waters as boonza's all-atom
 ``ion_distance`` Å from the proteins, picked in an order fixed by
 ``seed``.
 
-### `boonza.martini.bilayer(lipid_itps, upper: 'dict', lower: 'dict | None' = None, size=None, area_per_lipid: 'float' = 60.0, water: 'float' = 25.0, salt: 'float' = 0.15, protein: 'Martinized | None' = None, protein_origin: 'bool' = False, protein_shift: 'float' = 0.0, martini: 'int' = 3, lipid_clash: 'float' = 4.5, seed: 'int' = 0, copies: 'int' = 1, protein_distance: 'float | None' = None, between: 'dict | None' = None, separation: 'float' = 0.0) -> 'Martinized'`
+### `boonza.martini.bilayer(lipid_itps, upper: 'dict', lower: 'dict | None' = None, size=None, area_per_lipid: 'float' = 60.0, water: 'float' = 25.0, salt: 'float' = 0.15, protein: 'Martinized | None' = None, protein_origin: 'bool' = False, protein_shift: 'float' = 0.0, martini: 'int' = 3, lipid_clash: 'float' = 4.5, seed: 'int' = 0, copies: 'int' = 1, protein_distance: 'float | None' = None, between: 'dict | None' = None, separation: 'float' = 0.0, overlap: 'str' = 'shift') -> 'Martinized'`
 
 A Martini lipid bilayer in water, optionally around proteins, as insane builds one.
 
@@ -893,6 +893,19 @@ circle around it, so the distance holds however the copies turn.  Without
 ``size`` the membrane is as large as the copies need (100 Å at least); a
 ``size`` too small for them is an error.  For one protein the distance is
 asked for only when ``protein_distance`` is given.
+
+``overlap``: what becomes of a lipid that would touch the protein.
+``"shift"`` (the default) moves it aside, as mstool's builder does.  Each
+leaflet holds what the area the protein leaves it holds -- the box's, less
+the protein's footprint in that leaflet, over ``area_per_lipid`` -- so a
+protein wider on one side leaves that leaflet fewer lipids, by its area and
+no more.  The leaflet's lattice is drawn closer, a row at a time, until
+that many sites are clear of the protein: the lipids stand a little closer
+than ``area_per_lipid`` at first, and a run spreads them into the ring a
+lattice cannot reach.  ``"remove"`` leaves out the lipids of the sites the
+protein touches and moves nothing, as insane does and as a vesicle or a
+tube always does: fewer lipids, by that ring, and a gap around the protein
+for the run to close.
 
 ``between`` makes it a trilayer, the model of a lipid droplet's surface: the
 two leaflets ``separation`` Å apart, and the space between them filled with
