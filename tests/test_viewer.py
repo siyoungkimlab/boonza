@@ -4379,12 +4379,17 @@ def test_the_membrane_guides_are_three_nanometres_apart_about_z_equals_zero():
     assert "if (state.membrane) scene.layers.push(...membraneGuides(" in main
     # the default, and the number that is not the one to use, are both written down
     assert "[30, " in ui and "hydrophobic" in ui and "phosphate" in ui
-    # the guides are part of the builder they place a protein for, under Build
-    assert '{ label: "Membrane Guides' not in ui
+    # the guides are part of the builder they place a protein for, under Build; View
+    # keeps the bilayer's alone, planes and sphere, for seeing where a structure lies
+    assert '{ label: "Membrane Guides…", run: () => guidesPanel()' in ui
+    assert 'panel("guides", "Membrane Guides"' in ui and "sphere inscribed" in ui
+    # a bilayer's planes are the size typed, x and y each, and follow it as it is typed
+    assert "span: x > 0 ? [x, y] : null" in ui and "i.onchange = i.oninput = " in ui
+    assert "const [sx, sy] = Array.isArray(fit) ? fit : [fit, fit];" in main
     assert '{ label: "Membrane Builder…", run: () => membranePanel()' in ui
     build = ui[ui.index("    Build: () => [") :][:900]
     assert "Membrane Builder" in build
-    assert "Membrane" not in ui[ui.index("const viewItems") :][:3500]
+    assert "Membrane Builder" not in ui[ui.index("const viewItems") :][:3500]
 
 
 def test_a_curved_membrane_has_guides_of_its_own_shape():

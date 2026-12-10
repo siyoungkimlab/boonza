@@ -614,6 +614,11 @@ protein's area in it; give a folder and the topology is written there, which
 `boonza md FOLDER/topol.top --model martini3 --barostat membrane` runs as it
 is (leave `--barostat membrane` out for a vesicle or a tube).
 
+A bilayer's guides are the size typed for it, and follow it as it changes.
+View | Membrane Guides shows the bilayer's alone, two planes about z = 0 and
+a sphere at the origin, for seeing where a structure lies without building
+anything.
+
 The model is built where the guides were, not in the corner of its box: a
 bilayer's midplane at z = 0, a vesicle's or a tube's wall through the origin
 with its center below, and the protein exactly where it was placed (the files

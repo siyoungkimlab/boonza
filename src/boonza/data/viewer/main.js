@@ -765,12 +765,14 @@ function curvedGuides(models, g) {
 }
 function membraneGuides(models, g) {
   if (g.shape === "vesicle" || g.shape === "tube") return curvedGuides(models, g);
-  const half = g.d / 2, span = g.span || membraneSpan(models);
+  // the planes reach past what is shown, or to the size asked for (g.span: half of x and y)
+  const half = g.d / 2, fit = g.span || membraneSpan(models);
+  const [sx, sy] = Array.isArray(fit) ? fit : [fit, fit];
   const radius = g.radius ?? half;
   const fill = emptyLayer(0.1, 0, true), wire = emptyLayer(0.8, 1, true);
   const pos = [], nrm = [], col = [], idx = [], line = [], lc = [];
   const PLANE = [0.35, 0.62, 1.0], BALL = [1.0, 0.72, 0.2];
-  const corners = [[-span, -span], [span, -span], [span, span], [-span, span]];
+  const corners = [[-sx, -sy], [sx, -sy], [sx, sy], [-sx, sy]];
   for (const side of [1, -1]) {
     const z = side * half, base = pos.length / 3;
     for (const [x, y] of corners) { pos.push(x, y, z); nrm.push(0, 0, side); col.push(...PLANE); }
@@ -781,9 +783,13 @@ function membraneGuides(models, g) {
     }
     // and a grid across it, which is what makes the plane read as a surface face-on
     const step = MEMBRANE_GRID;
-    for (let t = -Math.floor(span / step) * step; t <= span; t += step) {
-      line.push(t, -span, z, t, span, z, -span, t, z, span, t, z);
-      for (let k = 0; k < 4; k++) lc.push(...PLANE);
+    for (let t = -Math.floor(sx / step) * step; t <= sx; t += step) {
+      line.push(t, -sy, z, t, sy, z);
+      lc.push(...PLANE, ...PLANE);
+    }
+    for (let t = -Math.floor(sy / step) * step; t <= sy; t += step) {
+      line.push(-sx, t, z, sx, t, z);
+      lc.push(...PLANE, ...PLANE);
     }
   }
   fill.mesh = { position: new Float32Array(pos), normal: new Float32Array(nrm),

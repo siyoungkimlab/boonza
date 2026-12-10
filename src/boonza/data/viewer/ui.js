@@ -423,6 +423,7 @@ export function setupUI(app) {
       checked: () => !!state.ssEachFrame },
     { label: "2D Ligand", run: toggle2D, checked: () => !$("lig2d").hidden },
     { label: "Ligand Numbers", run: toggleLigProps, checked: () => state.ligProps !== false },
+    { label: "Membrane Guides…", run: () => guidesPanel(), checked: () => !!state.membrane },
     { label: "Trackball", run: toggleTrackball, checked: () => !$("trackball").hidden },
     "-",
     { label: "Fog…", run: fogPanel },
@@ -6021,7 +6022,7 @@ export function setupUI(app) {
       };
       const number = (key, props = {}) => {
         const i = el("input", { type: "number", value: mb[key], style: "width:62px", ...props });
-        i.onchange = () => { mb[key] = i.value === "" ? "" : +i.value; guides(); };
+        i.onchange = i.oninput = () => { mb[key] = i.value === "" ? "" : +i.value; guides(); };
         return i;
       };
       const what = text => el("span", { className: "mb-what" }, text);
@@ -6038,7 +6039,9 @@ export function setupUI(app) {
         const near = MEMBRANE_PRESETS.reduce((a, b) => Math.abs(b[0] - mb.d) < Math.abs(a[0] - mb.d) ? b : a);
         note.textContent = Math.abs(near[0] - mb.d) <= 1 ? near[1]
           : "the guides are the hydrophobic boundary; the midsurface is z = 0 at the origin, +z the normal (the outside of a curved membrane)";
-        state.membrane = !on.checked ? null : { d: mb.d, radius: null, span: null, shape: mb.shape,
+        // a bilayer's planes are the size asked for, and follow it as it is typed
+        const x = 5 * (+mb.x || 0), y = 5 * (+mb.y || 0) || x;
+        state.membrane = !on.checked ? null : { d: mb.d, radius: null, span: x > 0 ? [x, y] : null, shape: mb.shape,
                                                 R: 10 * (+mb.radius || 0), length: 10 * (+mb.length || 0) };
         app.rebuild();
       };
@@ -6212,6 +6215,42 @@ export function setupUI(app) {
         app.message(`${state.models[out.added[0]].name}: ${n} lipids, ${out.report.beads} beads`);
       } catch (e) { app.message(e.message, true); }
     }
+  }
+  // View | Membrane Guides: the bilayer's planes and the sphere alone, for looking at where
+  // a structure lies; the builder (below) has them too, for each shape it builds
+  function guidesPanel() {
+    panel("guides", "Membrane Guides", body => {
+      const g = state.membrane || { d: 30, radius: null, span: null };
+      const on = el("input", { type: "checkbox", checked: true });
+      const d = el("input", { type: "range", min: 20, max: 45, step: 0.5, value: g.d });
+      const shown = el("output", {}, `${(g.d / 10).toFixed(1)} nm`);
+      const tied = el("input", { type: "checkbox", checked: g.radius == null,
+                                 title: "the sphere inscribed between the planes, touching both" });
+      const r = el("input", { type: "range", min: 2, max: 30, step: 0.5, value: g.radius ?? g.d / 2 });
+      const note = el("div", { className: "note" }, "");
+      const say = () => {
+        const near = MEMBRANE_PRESETS.reduce((a, b) => Math.abs(b[0] - +d.value) < Math.abs(a[0] - +d.value) ? b : a);
+        note.textContent = Math.abs(near[0] - +d.value) <= 1 ? near[1]
+          : "the planes are the hydrophobic boundary, the midplane is z = 0 (what boonza's bilayer builder expects)";
+      };
+      const apply = () => {
+        r.disabled = tied.checked;
+        if (tied.checked) r.value = +d.value / 2;
+        shown.textContent = `${(+d.value / 10).toFixed(1)} nm`;
+        say();
+        state.membrane = on.checked ? { d: +d.value, radius: tied.checked ? null : +r.value, span: null } : null;
+        app.rebuild();
+      };
+      on.onchange = tied.onchange = apply;
+      d.oninput = r.oninput = apply;
+      apply();  // opening it shows them
+      body.append(el("p", { className: "help" }, "Two planes about z = 0 and a sphere at the origin (0, 0, 0): where a bilayer "
+        + "is, to see where a structure lies in x, y and z. Build | Membrane Builder has the guides of a vesicle and a tube, and sizes these to the membrane it will build."));
+      body.append(row(el("label", {}, on, " show the guides")),
+                  row(el("span", { className: "what" }, "Apart"), d, shown),
+                  row(el("label", {}, tied, " sphere inscribed"), r),
+                  note);
+    }, [innerWidth - 700, innerHeight - 300]);
   }
   // Density maps (main.js: mapLayers): each one's level, and how its surface is drawn.
   // The slider runs faster at the top of a map that is all positive (a density: most of
