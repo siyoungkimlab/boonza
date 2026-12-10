@@ -253,7 +253,7 @@ from somewhere else; its residue numbers are read as the structure's own, so a
 map computed for another numbering of the same protein is an error and not a
 silent half of a model.
 
-The wells land in `go_nbparams.itp` between one virtual site per backbone
+The wells land in `topol/go_nbparams.itp` between one virtual site per backbone
 bead, and the numbers are martinize2's: `--go-eps` 9.414 kJ/mol, `--go-low`
 0.3 nm, `--go-up` 1.1 nm, `--go-res-dist` 3. A Go model holds a complex's
 interface too, which means its chains come out as one moleculetype, and it is

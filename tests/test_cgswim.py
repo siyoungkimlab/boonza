@@ -110,7 +110,7 @@ def test_a_prepared_simulation(tmp_path):
         # the molecule is prefixed, the residue is not: one would clash with
         # Martini's own water, the other is what selects the probe
         assert f"{PROBE_PREFIX}{name} 2" in top  # two copies of each probe
-        assert f'#include "{PROBE_PREFIX}{name}.itp"' in top
+        assert f'#include "topol/{PROBE_PREFIX}{name}.itp"' in top
     settings = parse_arguments(["--config", str(d / "md.toml")])
     assert settings.model == "martini3" and settings.solvate == "none"
     # the probes have a chain of their own, as an all-atom swim's ligands do
@@ -549,7 +549,7 @@ def test_an_all_atom_run_still_refuses_an_elastic_network(capsys):
 
 
 def _bonds_of(directory):
-    itp = next((directory / "martini").glob("molecule_*.itp")).read_text(encoding="utf-8")
+    itp = next((directory / "martini" / "topol").glob("molecule_*.itp")).read_text(encoding="utf-8")
     section = itp.split("[ bonds ]")[1].split("[", 1)[0]
     return [ln for ln in section.splitlines() if ln.strip()]
 
@@ -791,7 +791,7 @@ def test_a_run_holds_only_what_it_is_told_to(tmp_path):
                                 "--gromacs", "--workdir", str(where / "run")])  # fmt: skip
         build_martini_system(args, where, log=lambda *_: None)
         counts[label] = [
-            len(_bonds_of_itp(where / "martini" / f"molecule_{k}.itp")) for k in (0, 1)
+            len(_bonds_of_itp(where / "martini" / "topol" / f"molecule_{k}.itp")) for k in (0, 1)
         ]
     assert counts["all"][0] == counts["receptor"][0] > 300  # receptor held either way
     assert counts["all"][1] > counts["receptor"][1]  # the peptide only in the first
@@ -1499,7 +1499,7 @@ def test_the_rubber_bands_take_a_stiffness_and_a_reach(tmp_path):
         args = parse_arguments([str(DATA / "1TEN.pdb"), "--model", "martini3", *flags,
                                 "--gromacs", "--workdir", str(where / "run")])  # fmt: skip
         build_martini_system(args, where, log=lambda *_: None)
-        itp = next((where / "martini").glob("molecule_*.itp")).read_text(encoding="utf-8")
+        itp = next((where / "martini" / "topol").glob("molecule_*.itp")).read_text(encoding="utf-8")
         rows = [ln.split() for ln in itp.split("[ bonds ]")[1].split("[", 1)[0].splitlines()
                 if ln.strip() and not ln.startswith(";")]  # fmt: skip
         # a rubber band is the force constant martinize was told to use

@@ -317,7 +317,9 @@ def test_a_swim_carries_the_go_model(tmp_path):
     assert "#define GO_VIRT" in top
     assert '#include "go_atomtypes.itp"' in top and '#include "go_nbparams.itp"' in top
     whole.save(tmp_path, martini_itp="martini.itp")
-    assert (tmp_path / "go_nbparams.itp").read_text(encoding="utf-8") == protein.go.nbparams
+    assert (tmp_path / "topol" / "go_nbparams.itp").read_text(
+        encoding="utf-8"
+    ) == protein.go.nbparams
     # and the probes are their own molecules, with no site of their own to hold
     assert len(whole.molecules) == 1 + len(probes)
     assert sum(1 for n in whole.molecules[1].nodes if n.get("go_site")) == 0
@@ -379,10 +381,14 @@ def test_the_topology_switches_the_virtual_sites_on(built):
     assert top.index('#include "go_nbparams.itp"') < top.index('#include "molecule_0.itp"')
 
 
-def test_the_go_files_are_written_beside_the_topology(built, tmp_path):
+def test_the_go_files_are_written_with_the_topologys_other_files(built, tmp_path):
     built.save(tmp_path, martini_itp="martini.itp")
-    assert (tmp_path / "go_atomtypes.itp").read_text(encoding="utf-8") == built.go.atomtypes
-    assert (tmp_path / "go_nbparams.itp").read_text(encoding="utf-8") == built.go.nbparams
+    d = tmp_path / "topol"
+    assert (d / "go_atomtypes.itp").read_text(encoding="utf-8") == built.go.atomtypes
+    assert (d / "go_nbparams.itp").read_text(encoding="utf-8") == built.go.nbparams
+    top = (tmp_path / "topol.top").read_text(encoding="utf-8")
+    # a parameter file that is only a name is left as it was given, to be found elsewhere
+    assert '#include "martini.itp"' in top and '#include "topol/go_nbparams.itp"' in top
 
 
 # ---------------------------------------------------------------------------

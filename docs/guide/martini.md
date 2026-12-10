@@ -12,7 +12,7 @@ from boonza.martini import OPENMM_OPTIONS, solvate
 s = boonza.load("protein.pdb")
 m = boonza.martinize(s, elastic=True)  # beads, topology, bead positions (Å)
 m = solvate(m, salt=0.15)  # Martini water and NaCl around it
-m.save("cg")  # topol.top, molecule_N.itp, solvent.itp, cg.gro
+m.save("cg")  # topol.top, cg.gro, cg.dms, and topol/: every file the topology includes
 cg = m.system()  # a boonza System with Martini parameters
 topology, system, positions = boonza.to_openmm(cg, **OPENMM_OPTIONS)
 ```
@@ -25,8 +25,15 @@ boonza martinize protein.pdb cg --go-map contacts.out # a fold held by native co
 The bead types' nonbonded parameters come from the Martini release file
 `martini_v3.0.0.itp`, and the lipids and sterols from theirs. boonza carries
 the Martini 3.0.0 release (cgmartini.nl, 2021-03-29) in
-`boonza/data/martini/params`, so nothing needs downloading and `topol.top`
-`#include`s them by a path GROMACS can resolve as written:
+`boonza/data/martini/params`, so nothing needs downloading. A saved folder
+is whole: beside `topol.top` it has `topol/`, with the molecules' `.itp`
+files, `solvent.itp` and a copy of each parameter file the topology includes
+(Martini's own, 16 MB for Martini 3, and the lipids'), all named as
+`topol/NAME`. Set up on a laptop and copied to a cluster, it runs there with
+boonza or GROMACS, whatever boonza the cluster has. (A topology from before
+this, which names boonza's files by where the laptop had them, still loads
+elsewhere: boonza reads a `…/boonza/data/…` file it cannot find from its own
+copy.) The files themselves:
 
 ```python
 from boonza.martini import parameters, NONBONDED, LIPIDS
@@ -320,14 +327,14 @@ and is `go_eps` deep (9.414 kJ/mol). The wells are nonbonded terms between
 Martini's own interactions: the site carries the Go interaction and the bead
 carries Martini's. Every residue gets a site whether a well reaches it or not,
 as martinize2 does; a type with no pair simply never interacts. The topology
-is written as martinize2 writes it:
+is written as martinize2 writes it, with the files it includes in `topol/`:
 
 ```
 #define GO_VIRT                  ; as martinize2 writes it
-#include "martini_v3.0.0.itp"
-#include "go_atomtypes.itp"      ; one zero-interaction type per site
-#include "go_nbparams.itp"       ; [ nonbond_params ]: one line per well
-#include "molecule_0.itp"
+#include "topol/martini_v3.0.0.itp"
+#include "topol/go_atomtypes.itp"      ; one zero-interaction type per site
+#include "topol/go_nbparams.itp"       ; [ nonbond_params ]: one line per well
+#include "topol/molecule_0.itp"
 ```
 
 **A Go model is Martini 3's.** `martinize(..., forcefield="martini22", go=...)`
@@ -550,7 +557,7 @@ m = bilayer(lipids, {"POPC": 7, "CHOL": 3}, size=100.0)  # a 100 Å square membr
 m = bilayer(lipids, {"POPC": 7, "CHOL": 3}, {"POPC": 5, "POPS": 2, "CHOL": 3})  # asymmetric
 protein = boonza.martinize(boonza.load("receptor_opm.pdb"), elastic=True)
 m = bilayer(lipids, {"POPC": 7, "CHOL": 3}, protein=protein, protein_origin=True)
-m.save("membrane")  # topol.top (including the lipid files), .itp files, cg.gro
+m.save("membrane")  # topol.top, cg.gro, cg.dms, and topol/ with the lipid files it includes
 ```
 
 From the command line the same membrane is built and run by `boonza md`
