@@ -452,6 +452,8 @@ class Viewer:
                             length=10 * float(length), **common)  # fmt: skip
         system = built.system()
         viewing = built.for_viewing(system)
+        if protein is not None:
+            built.membrane["left_out"] = self._left_out(int(protein))
         report = {**built.membrane, "model": f"Martini {version}", "beads": int(built.nbeads),
                   "box": [round(float(v) / 10, 2) for v in np.diag(built.cell)],
                   "solvent": dict(built.solvent)}  # fmt: skip
@@ -524,7 +526,27 @@ class Viewer:
                       protein_distance=10 * float(distance) if apart else None)  # fmt: skip
         if "size" in out:
             out["size"] = [round(float(v) / 10, 2) for v in out["size"]]  # nm, as it was asked
+        if protein is not None:
+            out["left_out"] = self._left_out(int(protein))
         return out
+
+    def _left_out(self, m: int) -> list[dict]:
+        """What of model ``m`` a membrane is built without: the residues that are not
+        protein, which coarse-graining the protein leaves behind -- a bound lipid, a
+        ligand, an ion, the waters.  [{"name", "residues", "atoms"}], the largest first;
+        nothing says so otherwise, and a holo structure is then run as an apo one."""
+        s = self.session(m).system
+        kept = np.zeros(s.natoms, bool)
+        kept[s.select("protein").ids] = True
+        of = np.asarray(s.atoms["residue"])
+        names = np.asarray(s.residues["name"])
+        gone: dict[str, list] = {}
+        for r in np.unique(of[~kept]).tolist():
+            entry = gone.setdefault(str(names[r]), [0, 0])
+            entry[0] += 1
+            entry[1] += int(((of == r) & ~kept).sum())
+        largest = sorted(gone.items(), key=lambda kv: -kv[1][1] / kv[1][0])
+        return [{"name": k, "residues": n, "atoms": a} for k, (n, a) in largest]
 
     def _beads(self, m: int, frame: int, version: int) -> np.ndarray:
         """Where model ``m``'s beads would be, coarse-grained as it stands in ``frame``.

@@ -624,3 +624,29 @@ def test_where_lipids_go_is_no_force_fields():
         (leaf,) = neutral.lay({"X": lipid}, leaves, np.zeros((0, 3)), cell, 8.0, 3.0,
                               np.random.default_rng(0), core=core)  # fmt: skip
         assert leaf[0][1][:, 2].min() == pytest.approx(20.0 + core)
+
+
+def test_the_saturated_lysops_has_the_palmitoyl_tail_of_dpps():
+    """PPS, 16:0 lysoPS: OPS with the tail the lipidome gives a 16-carbon chain -- a
+    small bead and three regular ones, saturated, with DPPS's own bonds and angles."""
+    from boonza.martini import LIPIDOME_LIPIDS, bilayer, lipid_files, lipid_templates, parameters
+
+    files = parameters(*LIPIDOME_LIPIDS)
+    t = lipid_templates(files, {"PPS", "OPS", "DPPS"})
+    pps, ops, dpps = t["PPS"], t["OPS"], t["DPPS"]
+    assert pps.names == ["CNO", "PO4", "OH1", "GL1", "C1A", "C2A", "C3A", "C4A"]
+    assert pps.types[:4] == ops.types[:4]  # the head and the glycerol are OPS's
+    assert pps.types[4:] == dpps.types[4:8] == ["SC1", "C1", "C1", "C1"]  # the tail is DPPS's
+    assert pps.charge == -1 and len(pps.bonds) == 7
+    text = parameters("boonza_martini3_lysolipids.itp")[0].read_text(encoding="utf-8")
+    mine = text[text.index("  PPS           1") :]
+    for term in ("b_GL_SC1_glyc", "b_SC1_C1_mid", "b_C1_C1_mid", "b_C1_C1_end",
+                 "a_GL_C1_C1_glyc", "a_C1_C1_C1_def"):  # fmt: skip
+        assert term in mine
+    assert "C4h" not in mine and "D2A" not in mine  # no double bond in it
+    m = bilayer(files, {"POPC": 9, "PPS": 1}, size=50.0)
+    s = m.system()
+    n = sum(leaf["lipids"]["PPS"] for leaf in m.membrane["leaflets"])
+    assert n > 0 and float(np.asarray(s.atoms["charge"]).sum()) == pytest.approx(0, abs=1e-6)
+    # it is the lipidome's: the 2021 lipids have no parameters by those names
+    assert "PPS" not in lipid_templates(lipid_files("martini3"))

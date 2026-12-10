@@ -1428,3 +1428,43 @@ def test_a_bilayer_of_lipids_counted_out(toy_lipids):
         bilayer([toy_lipids], {"TLP": 50}, numbers=True, size=60.0)
     with pytest.raises(ValueError, match="whole and not negative"):
         bilayer([toy_lipids], {"TLP": 7.5}, numbers=True)
+
+
+def test_a_lipid_bound_to_the_protein_is_built_in_where_it_is():
+    """A lipid already in the protein's binding site is given by its beads, in the
+    protein's coordinates: it keeps its place against the protein, is a lipid like any
+    other in the topology, and the membrane's own lipids and the water go around it."""
+    from boonza import martini as mt
+    from boonza.spatial import min_dist2
+
+    cg = mt.martinize(boonza.peptide("L" * 26, conformation="helix"))
+    x = np.asarray(cg.positions, float)
+    cg.positions = x - x.mean(0)  # the helix through the membrane, z = 0 its middle
+    files = mt.lipid_files(3)
+    names = mt.lipid_templates(files, {"POPC"})["POPC"].names
+    # a POPC standing beside the helix, 8 Å from its axis, head up
+    beside = mt.lipid_templates(files, {"POPC"})["POPC"].xyz + [8.0, 0.0, 2.0]
+    built = mt.bilayer(files, {"POPC": 1}, size=60.0, protein=cg, protein_origin=True,
+                       bound={"POPC": [beside]})  # fmt: skip
+    assert built.membrane["bound"] == {"POPC": 1}
+    assert built.lipids[0] == ("POPC", 1, names)  # first among the lipids
+    s = built.system()
+    nprot = len(cg.positions)
+    there = np.asarray(s.positions)[nprot : nprot + len(names)]
+    prot = np.asarray(s.positions)[:nprot]
+    # where it was against the protein, to the rounding of a .gro
+    assert np.allclose(there - prot[0], beside - np.asarray(cg.positions)[0], atol=0.03)
+    rest = np.asarray(s.positions)[nprot + len(names) :]
+    assert np.sqrt(min_dist2(there, rest, 6.0, cell=np.asarray(s.cell)).min()) >= 2.9
+    # one more lipid in the system than the leaflets hold, and its area counted with the protein's
+    without = mt.bilayer(files, {"POPC": 1}, size=60.0, protein=cg, protein_origin=True)
+    assert (
+        built.membrane["leaflets"][0]["protein_area"]
+        > without.membrane["leaflets"][0]["protein_area"]
+    )
+    with pytest.raises(ValueError, match="has 12 beads"):
+        mt.bilayer(files, {"POPC": 1}, size=60.0, protein=cg, bound={"POPC": [beside[:5]]})
+    with pytest.raises(ValueError, match="bound to the protein"):
+        mt.bilayer(files, {"POPC": 1}, size=60.0, bound={"POPC": [beside]})
+    with pytest.raises(ValueError, match="flat membrane"):
+        mt.membrane(files, "vesicle", {"POPC": 1}, protein=cg, bound={"POPC": [beside]})

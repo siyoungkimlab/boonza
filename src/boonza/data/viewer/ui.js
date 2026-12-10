@@ -6212,7 +6212,7 @@ export function setupUI(app) {
           el("td", {}, nm2(leaf.lipid_area)), el("td", {}, nm2(leaf.total_area)),
           el("td", {}, leaf.area_per_lipid ? `${leaf.area_per_lipid.toFixed(1)} Å²` : "—")));
       }
-      const box = el("div", {}, t, el("div", { className: "note" },
+      const box = el("div", {}, leftOut(r.left_out), t, el("div", { className: "note" },
         `${r.model}, ${r.beads} beads in ${r.box.join(" × ")} nm; ${r.solvent.W} water beads, ${r.solvent.NA} Na⁺, ${r.solvent.CL} Cl⁻.`
         + (r.numbers ? " The lipids are the numbers asked for, and the box is what they cover."
            : r.copies ? " A leaflet the protein takes more of holds fewer lipids, in the shares asked for." : "")
@@ -6308,10 +6308,18 @@ export function setupUI(app) {
           el("td", {}, leaf.area_per_lipid ? `${leaf.area_per_lipid.toFixed(1)} Å²` : "—")));
       }
       const size = p.size ? `${p.size.map(v => v.toFixed(2)).join(" × ")} nm` : p.shape === "tube" ? `radius ${p.radius / 10} nm, ${p.length / 10} nm long` : `radius ${p.radius / 10} nm`;
-      return el("div", {}, el("div", { className: "mb-what", style: "margin-top:8px;width:auto" }, `Before building: ${size}`), t,
+      return el("div", {}, leftOut(p.left_out), el("div", { className: "mb-what", style: "margin-top:8px;width:auto" }, `Before building: ${size}`), t,
         el("div", { className: "note" }, p.exact
           ? "What Build will make of the fields as they are and the protein where it is now; it follows both."
           : "About what Build will make: on a curved membrane a lipid that would touch the protein is left out, which only placing them tells."));
+    }
+    // what of the protein's model the membrane is built without: said, since nothing else
+    // says it and a holo structure would be run as an apo one
+    function leftOut(list) {
+      if (!list || !list.length) return "";
+      const each = list.map(x => `${x.name} (${x.residues > 1 ? `${x.residues} residues` : `${x.atoms} atoms`})`).join(", ");
+      return el("div", { className: "note mb-warn" },
+        `Not coarse-grained, and left out of the membrane: ${each}. Only the protein is built; a bound lipid or a ligand is not in it.`);
     }
     async function build() {
       const asked = request();

@@ -5712,3 +5712,24 @@ def test_a_membrane_is_planned_before_it_is_built(tmp_path):
     assert 'app.post("api/membrane_plan", asked.body)' in ui
     assert "app.afterReload = showPlan;" in ui and "app.afterReload?.(m);" in ui
     assert "showPlan();  // every field that is typed in comes through here" in ui
+
+
+def test_the_membrane_builder_says_what_it_leaves_out(tmp_path):
+    """Only the protein is coarse-grained: a bound lipid or a ligand in its model is not
+    in the membrane that is built, and nothing said so -- a holo structure was run as
+    an apo one.  The plan and the build's report now name what is left out."""
+    s = boonza.peptide("L" * 26, conformation="helix")
+    s.append(boonza.from_smiles("CCCCCCCC(=O)O", name="LIG"))
+    path = tmp_path / "holo.mae"
+    boonza.save(s, path)
+    v = viewer.from_paths([str(path)])
+    asked = {"shape": "bilayer", "model": "martini3", "upper": {"POPC": 1}, "protein": 0,
+             "size": [6.0]}  # fmt: skip
+    plan = v.plan_membrane(**asked)
+    (gone,) = plan["left_out"]
+    assert gone["name"] == "LIG" and gone["residues"] == 1 and gone["atoms"] > 20
+    _, report = v.build_membrane(**asked)
+    assert report["left_out"] == plan["left_out"]
+    assert "left_out" not in v.plan_membrane(shape="bilayer", model="martini3", upper={"POPC": 1})
+    ui = (Path(boonza.__file__).parent / "data/viewer/ui.js").read_text(encoding="utf-8")
+    assert "leftOut(p.left_out)" in ui and "leftOut(r.left_out)" in ui

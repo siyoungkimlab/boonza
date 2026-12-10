@@ -859,7 +859,7 @@ to ``salt`` mol/L, counted against the waters as boonza's all-atom
 ``ion_distance`` Å from the proteins, picked in an order fixed by
 ``seed``.
 
-### `boonza.martini.bilayer(lipid_itps, upper: 'dict', lower: 'dict | None' = None, size=None, area_per_lipid: 'float' = 60.0, water: 'float' = 25.0, salt: 'float' = 0.15, protein: 'Martinized | None' = None, protein_origin: 'bool' = False, protein_shift: 'float' = 0.0, martini: 'int' = 3, lipid_clash: 'float | None' = None, seed: 'int' = 0, copies: 'int' = 1, protein_distance: 'float | None' = None, between: 'dict | None' = None, separation: 'float' = 0.0, overlap: 'str' = 'shift', numbers: 'bool' = False) -> 'Martinized'`
+### `boonza.martini.bilayer(lipid_itps, upper: 'dict', lower: 'dict | None' = None, size=None, area_per_lipid: 'float' = 60.0, water: 'float' = 25.0, salt: 'float' = 0.15, protein: 'Martinized | None' = None, protein_origin: 'bool' = False, protein_shift: 'float' = 0.0, martini: 'int' = 3, lipid_clash: 'float | None' = None, seed: 'int' = 0, copies: 'int' = 1, protein_distance: 'float | None' = None, between: 'dict | None' = None, separation: 'float' = 0.0, overlap: 'str' = 'shift', numbers: 'bool' = False, bound: 'dict | None' = None) -> 'Martinized'`
 
 A Martini lipid bilayer in water, optionally around proteins, as insane builds one.
 
@@ -926,6 +926,14 @@ that volume holds (counted from their beads, so roughly: let the pressure
 settle it), in layers on lattices, straight as the lipids are; a run melts
 them.  z = 0 is still the middle of it all, so a protein meant for one
 monolayer is put there with ``protein_shift`` or by its own coordinates.
+
+``bound``: lipids that are already where they belong -- one in the protein's
+binding site, say -- as {lipid name: [beads, ...]}, each an array of that
+lipid's beads (Å, in its topology's order) in the coordinates ``protein`` has.
+They go where the protein goes, keep their places, and are a lipid like any
+other in the topology and in the run: nothing holds them.  The membrane's own
+lipids and the water are put around them as around the protein, whose area in
+a leaflet they add to.
 
 ``martini``: which Martini the lipid topologies are, 3 or 2.  It picks
 the water and ions written beside them and the parameter file the

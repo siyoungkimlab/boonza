@@ -57,3 +57,60 @@
    4  5  6 	a_GL_C1_C4_glyc
    5  6  7 	a_C1_C4_C1_def
    6  7  8 	a_C4_C1_C1_def
+
+
+
+;;;;;; Martini 3 topology for 1-palmitoyl-2-hydroxy-sn-glycero-3-phospho-L-serine (16:0 lysoPS), PPS
+;
+; Named as Martini 2 names its lysoPC (PPC: one palmitoyl tail).  OPS above with the
+; palmitoyl tail of the lipidome's DPPS (martini_v3.0.0_phospholipids_PS_v2.itp) in
+; place of the oleoyl one: the lipidome maps a 16-carbon chain to a small bead and
+; three regular ones (SC1-C1-C1-C1), all saturated, where an 18-carbon chain takes four
+; regular ones.
+;
+;   CNO-PO4            the PS head of DPPS
+;   PO4-OH1-GL1        one arm of 3,3'-BMP, as in OPS: a glycerol whose middle carbon
+;                      keeps a free hydroxyl (OH1, TN6) next to the one ester (GL1, SN4a)
+;   GL1-C1A-C2A-C3A-C4A   the palmitoyl tail of DPPS, its bonds and angles DPPS's own
+;
+; Every term is one a lipidome lipid has between the same kinds of beads, except the
+; two OPS also borrows: the angle CNO-PO4-OH1 (given DPPS's at CNO-PO4-GL1) and the
+; angle OH1-GL1-C1A (3,3'-BMP's a_OH_GL_C_33_bmp, there to a regular C1 bead and here
+; to the small SC1).  Not validated against all-atom simulation or experiment.
+;
+; CNO-PO4-OH1-GL1-C1A-C2A-C3A-C4A
+;  1 - 2 - 3 - 4 - 5 - 6 - 7 - 8
+
+[moleculetype]
+; molname      nrexcl
+  PPS           1
+
+[atoms]
+; id 	type 	resnr 	residu 	atom 	cgnr 	charge
+   1     P6   1  PPS   CNO   1 	0.0
+   2     Q5   1  PPS   PO4   2 	-1.0
+   3    TN6   1  PPS   OH1   3 	0
+   4   SN4a   1  PPS   GL1   4 	0
+   5    SC1   1  PPS   C1A   5 	0
+   6     C1   1  PPS   C2A   6 	0
+   7     C1   1  PPS   C3A   7 	0
+   8     C1   1  PPS   C4A   8 	0
+
+[bonds]
+;  i  j 	name
+   1  2 	b_CNO_PO4_def
+   2  3 	b_PO4_OH_33_bmp
+   3  4 	b_OH_GL_33_bmp
+   4  5 	b_GL_SC1_glyc
+   5  6 	b_SC1_C1_mid
+   6  7 	b_C1_C1_mid
+   7  8 	b_C1_C1_end
+
+[angles]
+;  i  j  k 	name
+   1  2  3 	a_CNO_PO4_GL_def      ; as in OPS: the angle DPPS has at CNO-PO4-GL1, reused for CNO-PO4-OH1
+   2  3  4 	a_PO4_OH_GL_33_bmp
+   3  4  5 	a_OH_GL_C_33_bmp
+   4  5  6 	a_GL_C1_C1_glyc
+   5  6  7 	a_C1_C1_C1_def
+   6  7  8 	a_C1_C1_C1_def

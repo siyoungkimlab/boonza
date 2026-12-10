@@ -57,12 +57,14 @@ likewise, so check a lipid's tails (the Membrane Builder draws them) before
 carrying a composition over. 27 of the 2021 names are in the lipidome under
 no name at all.
 
-The lipidome has no lysolipid. boonza adds one of its own, in
+The lipidome has no lysolipid. boonza adds two of its own, in
 `boonza_martini3_lysolipids.itp`: `OPS`, 18:1 lysoPS, made of the PS head of
 the lipidome's DOPS and one arm of its 3,3'-BMP (a glycerol with a free
-hydroxyl and one oleoyl ester), with the lipidome's parameters for both. It
-runs and stays in a bilayer as a minor component, and it is **not validated**
-against all-atom simulation or experiment: use it for a qualitative picture,
+hydroxyl and one oleoyl ester), with the lipidome's parameters for both; and
+`PPS`, 16:0 lysoPS, the same with the palmitoyl tail of the lipidome's DPPS (a
+small bead and three regular ones, all saturated). `OPS`
+runs and stays in a bilayer as a minor component; both are **not validated**
+against all-atom simulation or experiment: use them for a qualitative picture,
 a few percent in a bilayer, not as a leaflet of its own (lysolipids form
 micelles).
 

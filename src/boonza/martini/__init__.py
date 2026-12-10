@@ -18,8 +18,8 @@ LIPIDS = ("martini_v3.0.0_phospholipids_v1.itp", "martini_v3.0_sterols_v1.0.itp"
 #: with other parameters (a POPC of 61 A^2 a lipid where the 2021 one has 64 or more),
 #: and 43 of those name another molecule: DLPC is dilauroyl there and dilinoleoyl
 #: here.  The file naming the bonded parameters comes first, since the others use its
-#: names; boonza's own additions come last for the same reason -- lysoPS (OPS), built
-#: from the lipidome's blocks and not validated.
+#: names; boonza's own additions come last for the same reason -- lysoPS (OPS 18:1,
+#: PPS 16:0), built from the lipidome's blocks and not validated.
 LIPIDOME = PARAMETERS / "lipidome"
 _NAMED = "martini_v3.0.0_ffbonded_v2.itp"
 LYSOLIPIDS = "boonza_martini3_lysolipids.itp"
