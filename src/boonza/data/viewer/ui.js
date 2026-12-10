@@ -1544,6 +1544,7 @@ export function setupUI(app) {
     // where each model is now (after the minimization), and what playback last drew
     const base = parts.map(x => x.model.pos), drawn = parts.map(x => x.model.pos);
     const last = path.iterations.length - 1;
+    const ran = (path.stages || [])[0]?.[0] === "dynamics";  // a run, not a minimization
     const E = path.energy, eMin = Math.min(...E.map(([, e]) => e)), eMax = Math.max(...E.map(([, e]) => e));
     const energyAt = it => { let e = E[0][1]; for (const [k, v] of E) { if (k > it) break; e = v; } return e; };
     const pb = { frame: last, timer: null };
@@ -1561,7 +1562,7 @@ export function setupUI(app) {
     const div = el("div", { className: "plot" });
     div.innerHTML = `<svg viewBox="0 0 ${W} ${H}"><text x="4" y="${T + 8}">${Math.round(eMax)}</text>`
       + `<text x="4" y="${H - B}">${Math.round(eMin)}</text><text x="${W - R}" y="${H - 8}" text-anchor="end">${itMax}</text>`
-      + `<text x="${L}" y="${H - 8}">0</text><text x="${(L + W) / 2}" y="${H - 8}" text-anchor="middle">iteration</text>`
+      + `<text x="${L}" y="${H - 8}">0</text><text x="${(L + W) / 2}" y="${H - 8}" text-anchor="middle">${ran ? "step" : "iteration"}</text>`
       + (path.stages || []).slice(1).map(([name, k]) => `<line x1="${x(k)}" x2="${x(k)}" y1="${T}" y2="${H - B}" `
         + `stroke="rgba(128,128,128,0.6)" stroke-dasharray="3,3"/><text x="${x(k) + 3}" y="${T + 18}">${name}</text>`).join("")
       + ((path.stages || []).length > 1 ? `<text x="${L + 3}" y="${T + 18}">${path.stages[0][0]}</text>` : "")
@@ -1590,7 +1591,7 @@ export function setupUI(app) {
       const it = path.iterations[f];
       now.setAttribute("x1", x(it)); now.setAttribute("x2", x(it));
       slider.value = f;
-      label.textContent = `iteration ${it} · E ${energyAt(it).toFixed(1)} kJ/mol`;
+      label.textContent = `${ran ? "step" : "iteration"} ${it} · E ${energyAt(it).toFixed(1)} kJ/mol`;
     }
     slider.oninput = () => show(+slider.value);
     svg.onclick = e => {  // the frame nearest the iteration clicked
@@ -1599,11 +1600,11 @@ export function setupUI(app) {
       path.iterations.forEach((k, i) => { if (Math.abs(k - it) < Math.abs(path.iterations[f] - it)) f = i; });
       show(f);
     };
-    const pn = panel("minpath", `Minimization of ${m.name}`, body => {
+    const pn = panel("minpath", `${ran ? "Dynamics" : "Minimization"} of ${m.name}`, body => {
       body.append(div, row(play, slider), row(label));
-      body.append(el("p", { className: "help" }, "Potential energy (kJ/mol, log scale above the lowest) by iteration "
-        + "of the minimizer; the atoms as they were at that point. Click the plot or drag the slider; "
-        + "closing this puts them where the minimization ended."
+      body.append(el("p", { className: "help" }, `Potential energy (kJ/mol, log scale above the lowest) by ${ran ? "step of the run" : "iteration of the minimizer"}; `
+        + "the atoms as they were at that point. Click the plot or drag the slider; "
+        + `closing this puts them where the ${ran ? "run" : "minimization"} ended.`
         + ((path.stages || []).length > 1 ? " With REM the first stage's energy is the soft one, not the force field's." : "")));
     });
     pn.querySelector(".title button").addEventListener("click", stopPath);
@@ -5962,7 +5963,8 @@ export function setupUI(app) {
   // it was left; the guides are state.membrane, which a saved session carries
   const mb = { shape: "bilayer", model: "martini3", upper: [["POPC", 1]], lower: [["POPC", 1]], same: true,
                protein: "", copies: 1, distance: 3, x: "", y: "", radius: 8, length: 10, apl: 60, water: 2.5,
-               salt: 0.15, elastic: true, folder: "", d: 30, query: "", shown: null, report: null, lipids: {} };
+               salt: 0.15, elastic: true, folder: "", d: 30, query: "", shown: null, report: null, lipids: {},
+               made: [], ns: 1, T: 310, npt: true };
   // one lipid as its force field has it: the beads of its topology, laid out straight
   // with the head up, bonded as it bonds them, each named and coloured by its kind
   function drawLipid(canvas, lipid) {
@@ -6138,6 +6140,17 @@ export function setupUI(app) {
                   row(what("Write to"), folder),
                   row(button("Build", build, "blue")));
       if (mb.report) body.append(reportTable(mb.report));
+      const made = builtModel();
+      if (made) {
+        const ns = number("ns", { min: 0.01, step: 0.5 }), T = number("T", { min: 1, step: 10 });
+        const npt = el("input", { type: "checkbox", checked: mb.npt });
+        npt.onchange = () => { mb.npt = npt.checked; };
+        body.append(row(what("Run"), ns, " ns at ", T, " K ",
+                        el("label", { title: "1 bar: a bilayer's x and y together and its z free, a vesicle's or a tube's box as one. Off: the box stays as built" }, npt, " 1 bar"),
+                        button("Run", run, "blue")),
+                    el("div", { className: "note" }, `Coarse-grained dynamics of ${made.name} from where it is now: minimized, stepped up to 20 fs, `
+                      + "then run here, on this machine. It plays back after; Edit | Undo takes the start back. A long run is boonza md's."));
+      }
       guides();
     }, where || [Math.max(10, innerWidth - 1120), 60]);
 
@@ -6157,6 +6170,25 @@ export function setupUI(app) {
                       + (r.shape === "bilayer" ? " --barostat membrane" : "") + " runs it." : "")));
       return box;
     }
+    // the membrane Run acts on: the current model if it was built here, else the last one built
+    function builtModel() {
+      const live = m => m && !m.closed && mb.made.includes(m.index);
+      const now = app.currentModel();
+      return live(now) ? now : state.models.filter(live).pop() || null;
+    }
+    async function run() {
+      const m = builtModel();
+      if (!m) return;
+      const body = { m: m.index, nanoseconds: +mb.ns, temperature: +mb.T, pressure: mb.npt, path: true };
+      try {
+        const out = await app.busy(`running ${body.nanoseconds} ns of ${m.name}`, () => app.job("api/membrane_run", body,
+          f => { if (f > 0) app.message(`running ${m.name}: ${(f * body.nanoseconds).toFixed(2)} of ${body.nanoseconds} ns…`); }));
+        await app.reloadModel(m, false);
+        app.message(`${m.name}: ${out.nanoseconds} ns at ${out.temperature} K (${out.steps} steps of 20 fs), `
+          + `E ${out.energy_before} → ${out.energy_after} kJ/mol, box ${out.box.join(" × ")} nm`);
+        if (out.path) showPath(out.path, m);
+      } catch (e) { app.message(e.message, true); }
+    }
     async function build() {
       const shares = pairs => Object.fromEntries(pairs.filter(p => p[1] > 0));
       const upper = shares(mb.upper), lower = mb.same ? null : shares(mb.lower);
@@ -6170,8 +6202,9 @@ export function setupUI(app) {
                      radius: +mb.radius, length: +mb.length, area_per_lipid: +mb.apl, water: +mb.water, salt: +mb.salt,
                      elastic: mb.elastic, folder: mb.folder || null };
       try {
-        const out = await app.busy(`building the ${mb.shape}${m ? ` around ${m.name}` : ""}`, () => app.post("api/membrane", body));
+        const out = await app.busy(`building the ${mb.shape}${m ? ` around ${m.name}` : ""}`, () => app.job("api/membrane", body));
         mb.report = out.report;
+        mb.made.push(...out.added);
         state.membrane = null;  // the guides are about the protein where it was, not the box that was built
         await addModels(out);
         membranePanel();

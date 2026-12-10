@@ -730,6 +730,9 @@ class Session:
             "q_source": "file" if has_charges else "template",
             "path": str(self.path) if getattr(self, "path", None) else "",
             "editable": self.trajectory is None and self.radii is None,
+            # the corner the box is drawn from, when it is not the origin (a membrane
+            # built about the origin, where its guides were)
+            "box_origin": getattr(self, "box_origin", None),
             "guessed_orders": self.guessed_orders,
             "version": self.version,
             "natoms": s.natoms,

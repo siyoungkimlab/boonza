@@ -614,6 +614,16 @@ protein's area in it; give a folder and the topology is written there, which
 `boonza md FOLDER/topol.top --model martini3 --barostat membrane` runs as it
 is (leave `--barostat membrane` out for a vesicle or a tube).
 
+The model is built where the guides were, not in the corner of its box: a
+bilayer's midplane at z = 0, a vesicle's or a tube's wall through the origin
+with its center below, and the protein exactly where it was placed (the files
+in the folder are in the box, as `boonza md` runs them). **Run** then runs
+it there and then: coarse-grained dynamics from where the beads are, minimized
+and stepped up to 20 fs, at 1 bar unless that is turned off (a bilayer's x and
+y together and its z free), and played back when it ends. It is for seeing
+that a membrane holds together and letting it settle for a nanosecond or so;
+a real run is `boonza md`'s.
+
 ## Probes
 
 `boonza swim --model martini3` maps a protein's surface with dipeptide

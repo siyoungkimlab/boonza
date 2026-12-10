@@ -98,6 +98,19 @@ async function post(url, body = {}) {
   return out;
 }
 
+// A request that may take minutes (building a membrane, running one): the server answers
+// at once with a job, asked after until it is done -- a browser gives one request about a
+// minute before it reports that loading failed.  ``progress`` hears how far it is (0..1).
+async function job(url, body = {}, progress = null) {
+  const { job: id } = await post(url, body);
+  for (;;) {
+    await new Promise(r => setTimeout(r, 500));
+    const s = await getJSON(`api/job?id=${id}`);
+    if ("done" in s) return s.done;
+    if (progress) progress(s.progress || 0);
+  }
+}
+
 async function getFrame(model, i) {
   if (model.frames.has(i)) return model.frames.get(i);
   const r = await fetch(apiURL(`api/frame?m=${model.index}&i=${i}`));
@@ -646,10 +659,10 @@ function draw() {
   requestAnimationFrame(() => { drawQueued = false; renderer.draw(camera); placeLabels(); });  // (placeLabels: app.onDraw too)
 }
 
-function cellLines(box) {
+function cellLines(box, origin = null) {
   if (!box || !box.flat().some(x => x)) return [];
-  const [a, b, c] = box, out = [];
-  const corner = (i, j, k) => [0, 1, 2].map(d => i * a[d] + j * b[d] + k * c[d]);
+  const [a, b, c] = box, out = [], o = origin || [0, 0, 0];
+  const corner = (i, j, k) => [0, 1, 2].map(d => o[d] + i * a[d] + j * b[d] + k * c[d]);
   for (const [i, j, k] of [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 0], [1, 0, 1], [0, 1, 1], [1, 1, 1]])
     for (const [di, dj, dk] of [[1, 0, 0], [0, 1, 0], [0, 0, 1]]) {
       if (i + di > 1 || j + dj > 1 || k + dk > 1) continue;
@@ -1031,7 +1044,7 @@ function rebuild() {
   const scene = buildScene(models.flatMap(modelItems));
   showSummary();
   if (state.cell) {
-    const extra = models.flatMap(m => cellLines(m.box));
+    const extra = models.flatMap(m => cellLines(m.box, m.topo?.box_origin));
     if (extra.length) {
       const base = scene.layers[0];  // opaque, plain
       const p = new Float32Array(base.lines.position.length + extra.length);
@@ -1739,7 +1752,7 @@ async function restorePage(page) {
 
 const app = {
   state, camera, renderer, canvas,
-  getJSON, post, busy, message, atomLabel, residueLabel, setColorBy,
+  getJSON, post, job, busy, message, atomLabel, residueLabel, setColorBy,
   live, shownModels, currentModel, load, show, solo, reloadModel, selectIds, newModel, applyReps,
   selected, selection, targets, select, clearSelection, visibleAtom, setNoClip, setSelectionColor, pocketSelection, pocketReps,
   rebuild, redraw, draw, flyTo, flyToView, cameraView, stopFlight, centerView, resetView, viewAll, bounds, measure, xyz,

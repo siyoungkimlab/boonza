@@ -441,6 +441,14 @@ class Viewer:
             built.save(d, system=system)
             save(viewing, d / "view.dms")
             report["folder"] = str(d)
+        # the files are in the box, as boonza md runs them; the model is where the
+        # guides were, so a protein placed against them is still where it was put
+        turn, shift = _membrane_frame(shape, built, cg if int(copies) == 1 else None)
+        for s in (system, viewing):
+            s.positions = np.asarray(s.positions, float) @ turn.T + shift
+            s.cell = np.diag(np.abs(turn) @ np.diag(np.asarray(built.cell, float)))
+        corners = np.array(list(np.ndindex(2, 2, 2)), float) * np.diag(built.cell)
+        origin = (corners @ turn.T + shift).min(0)
         base = shape if protein is None else f"{self.models[int(protein)].name} in a {shape}"
         # the lipids are the membrane, not ligands of the protein: drawn by kind, with
         # no binding site picked out around each of them
@@ -451,7 +459,107 @@ class Viewer:
                 for sel, style, color, label in reps if len(viewing.select(sel))]  # fmt: skip
         names = " ".join(dict.fromkeys(name for name, _, _ in built.lipids))
         ligand = f"not {CG_POLYMER} and not resname {CG_SOLVENT} {names}"
-        return [self._add_piece(viewing, base, "built", True, reps, ligand)], report
+        k = self._add_piece(viewing, base, "built", True, reps, ligand)
+        # what Membrane Builder's Run needs: the same beads with their force field
+        self.models[k].membrane = {"system": system, "shape": shape}
+        self.session(k).box_origin = [round(float(v), 3) for v in origin]
+        return [k], report
+
+    #: the most numbers a run sends the page to play back (beads x 3 x frames)
+    MEMBRANE_PLAYBACK = 1_500_000
+
+    def run_membrane(self, m: int, nanoseconds: float = 1.0, temperature: float = 310.0,
+                     pressure: bool = True, path: bool = True, seed: int = 0,
+                     progress=None) -> dict:  # fmt: skip
+        """Coarse-grained dynamics of a membrane :meth:`build_membrane` built, from
+        where its beads are now: minimized, stepped up to 20 fs and run
+        ``nanoseconds`` at ``temperature`` K.  ``pressure``: 1 bar, a bilayer's x and
+        y together and its z free, a vesicle's or a tube's box as one; without it the
+        box stays as built.  The model is left at the last frame, its box with it, and
+        with ``path`` the run comes back to play: every bead but the water, which is
+        not drawn.  ``progress`` is called with the fraction of the run done."""
+        import openmm
+        import openmm.app as app
+        import openmm.unit as u
+
+        from .. import martini as mt
+        from ..omm import to_openmm
+
+        if not 0 <= m < len(self.models):
+            raise IndexError(f"model {m} of {len(self.models)}")
+        kept = getattr(self.models[m], "membrane", None)
+        if kept is None:
+            raise ValueError("not a membrane built here: Build | Membrane Builder builds one")
+        if nanoseconds <= 0:
+            raise ValueError("a run needs a length")
+        session = self.session(m)
+        session._editable()
+        system = kept["system"]
+        if session.system.natoms != system.natoms:
+            raise ValueError("this membrane's beads were edited since it was built, so its "
+                             "force field no longer describes it: build it again")  # fmt: skip
+        start = np.array(session.system.positions, float)
+        system.positions = start
+        top, omm, _ = to_openmm(system, **mt.OPENMM_OPTIONS)
+        if pressure and kept["shape"] == "bilayer":
+            flat = openmm.MonteCarloMembraneBarostat
+            omm.addForce(flat(1.0 * u.bar, 0.0 * u.bar * u.nanometer, temperature * u.kelvin,
+                              flat.XYIsotropic, flat.ZFree, 25))  # fmt: skip
+        elif pressure:
+            omm.addForce(openmm.MonteCarloBarostat(1.0 * u.bar, temperature * u.kelvin, 25))
+        integrator = openmm.LangevinMiddleIntegrator(temperature * u.kelvin, 1.0 / u.picosecond,
+                                                     0.020 * u.picosecond)  # fmt: skip
+        if seed:
+            integrator.setRandomNumberSeed(int(seed))
+        sim = app.Simulation(top, omm, integrator)
+        sim.context.setPeriodicBoxVectors(*(np.asarray(system.cell, float) / 10.0))
+        sim.context.setPositions(start / 10.0)
+        energy = lambda: (sim.context.getState(getEnergy=True).getPotentialEnergy()  # noqa: E731
+                          .value_in_unit(u.kilojoule_per_mole))  # fmt: skip
+        before = energy()
+        mt.equilibrate(sim, temperature=temperature, steps=500, seed=int(seed) or 1)
+        steps = max(1, int(round(nanoseconds * 1000.0 / 0.020)))
+        drawn = np.setdiff1d(np.arange(system.natoms), system.select("resname W PW WF").ids)
+        frames = int(np.clip(self.MEMBRANE_PLAYBACK // max(1, 3 * len(drawn)), 5, 60))
+        every = max(1, steps // frames)
+        shots, energies, done = [(0, start[drawn])], [], 0
+        while done < steps:
+            n = min(every, steps - done)
+            sim.step(n)
+            done += n
+            state = sim.context.getState(getEnergy=True, getPositions=True)
+            e = state.getPotentialEnergy().value_in_unit(u.kilojoule_per_mole)
+            if not np.isfinite(e):
+                raise ValueError(f"the run blew up after {done * 0.02:g} ps: the energy is "
+                                 "not a number")  # fmt: skip
+            energies.append((done, e))
+            if progress is not None:
+                progress(done / steps)
+            xyz = np.asarray(state.getPositions(asNumpy=True).value_in_unit(u.angstrom))
+            shots.append((done, xyz[drawn]))
+        cell = np.asarray(state.getPeriodicBoxVectors(asNumpy=True).value_in_unit(u.angstrom))
+        with session._lock:
+            session._remember()
+            session.system.positions = xyz
+            # the barostat scales about the origin, and the box's corner with it
+            was = np.diag(np.asarray(system.cell, float))
+            if getattr(session, "box_origin", None) is not None:
+                grown = np.diag(cell) / was
+                session.box_origin = [round(float(v), 3) for v in session.box_origin * grown]
+            session.system.cell = cell
+            system.cell = cell
+            out = session._changed(topology=False)
+        report = {"nanoseconds": nanoseconds, "steps": steps, "temperature": temperature,
+                  "pressure": bool(pressure), "energy_before": round(before, 1),
+                  "energy_after": round(energies[-1][1], 1),
+                  "box": [round(float(v) / 10, 2) for v in np.diag(cell)]}  # fmt: skip
+        if path:
+            whole = {"atoms": drawn.tolist(), "iterations": [k for k, _ in shots],
+                     "frames": [np.round(x, 2).ravel().tolist() for _, x in shots],
+                     "energy": [[k, round(e, 1)] for k, e in energies],
+                     "stages": [["dynamics", 0]]}  # fmt: skip
+            report["path"] = _split_path(whole, [(m, None)])
+        return {**out, **report}
 
     def upload(self, name: str, data: bytes) -> list[int]:
         """A file the page sent (dropped or picked in the browser): written to a folder
@@ -863,6 +971,9 @@ class Viewer:
         if self.receptor(m) is not None and not constrained:
             raise ValueError("a design in a receptor cannot be run yet: minimize it, or "
                              "open the complex itself")  # fmt: skip
+        if getattr(self.models[m], "membrane", None) is not None:
+            raise ValueError("a built membrane is run where it was built: Build | Membrane "
+                             "Builder, Run")  # fmt: skip
         protonated = _protonate_if_bare(self.session(m), m)
         out = _merge_prepared(self.session(m).dynamics(mode=mode, path=path, **kw),
                               protonated, m)  # fmt: skip
@@ -1114,6 +1225,26 @@ def _merge_prepared(out: dict, protonated: dict | None, m: int) -> dict:
     if protonated or prepared:
         out["protonated"] = protonated or _prepared(prepared, m)
     return out
+
+
+def _membrane_frame(shape: str, built, protein=None):
+    """How a built membrane goes from its box to where Membrane Builder's guides
+    drew it, as (turn, shift) for ``x @ turn.T + shift``: a bilayer's midplane at
+    z = 0, a vesicle's or a tube's wall through the origin with its outside up
+    (+z), and a tube lying along x.  With ``protein`` (the beads that were put in,
+    one copy) it is exactly where that was: the builder only centers it in x and y."""
+    cell = np.diag(np.asarray(built.cell, float))
+    turn = np.eye(3)
+    if shape == "tube":  # built along z with its first protein out along +x
+        turn = np.array([[0.0, 0.0, 1.0], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0]])
+    if protein is not None:
+        n = len(protein.positions)
+        there = np.asarray(built.positions, float)[:n] @ turn.T
+        return turn, (np.asarray(protein.positions, float) - there).mean(0)
+    center = (cell / 2) @ turn.T
+    if shape != "bilayer":
+        center[2] += float(built.membrane["radius"])
+    return turn, -center
 
 
 def _split_path(path: dict, parts, n0: int = 0) -> dict:

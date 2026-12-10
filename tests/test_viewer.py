@@ -5323,3 +5323,94 @@ def test_the_sequence_shows_a_ligand_and_copies_only_the_chain():
     # and what is not freed is frozen unless the panel says springs
     assert 'localStorage.getItem("boonza.minRest") === "springs" ? "springs" : "frozen"' in ui
     assert ui.count("rest: restNow(),") == 2  # Minimize and Dynamics
+
+
+def test_a_built_membrane_is_run_where_it_was_built():
+    from boonza.viewer.outputs import Viewer
+
+    v = Viewer([])
+    (k,), _ = v.build_membrane("bilayer", "martini3", {"POPC": 1}, size=[4.0])
+    start = np.array(v.session(k).system.positions)
+    box = np.diag(np.asarray(v.session(k).system.cell)).copy()
+    out = v.run_membrane(k, nanoseconds=0.004, temperature=310.0)
+    after = np.array(v.session(k).system.positions)
+    assert np.isfinite(after).all() and np.abs(after - start).max() > 0.1
+    assert out["steps"] == 200 and out["energy_after"] < out["energy_before"]
+    # the barostat is the bilayer's: x and y move together, and the model's box follows
+    now = np.diag(np.asarray(v.session(k).system.cell))
+    assert now[0] == pytest.approx(now[1]) and not np.allclose(now, box)
+    # what plays back is the lipids and ions: no water bead among them
+    part = out["path"]["models"][0]
+    names = np.asarray(v.session(k).system.residues["name"])[
+        np.asarray(v.session(k).system.atoms["residue"])[part["atoms"]]
+    ]
+    assert part["m"] == k and "W" not in {str(n).strip() for n in names}
+    assert len(part["frames"][0]) == 3 * len(part["atoms"])
+    # the all-atom Dynamics has no force field for it, and says where to go
+    with pytest.raises(ValueError, match="Membrane Builder"):
+        v.dynamics(k)
+    with pytest.raises(ValueError, match="needs a length"):
+        v.run_membrane(k, nanoseconds=0)
+
+
+def test_building_and_running_a_membrane_are_jobs_the_page_asks_after(served):
+    """Either can take longer than the minute a browser gives one request, so each
+    answers at once with a job and /api/job says how far it is, then what it made."""
+    import time
+
+    get, post = served(viewer.Session(boonza.load(DATA / "1LYZ.cif")))
+
+    def finished(code, out):
+        assert code == 200 and set(out) == {"job"}
+        for _ in range(600):
+            code, _, raw = get(f"api/job?id={out['job']}")
+            state = json.loads(raw)
+            if code != 200 or "done" in state:
+                return code, state
+            assert 0.0 <= state["progress"] <= 1.0
+            time.sleep(0.2)
+        raise AssertionError("the job never ended")
+
+    body = {"shape": "bilayer", "model": "martini3", "upper": {"POPC": 1}, "size": [4.0]}
+    code, state = finished(*post("api/membrane", body))
+    assert code == 200
+    (k,) = state["done"]["added"]
+    assert state["done"]["report"]["shape"] == "bilayer" and len(state["done"]["models"]) == k + 1
+    # asked after once it has answered, a job is gone
+    assert get(f"api/job?id={'0' * 16}")[0] == 404
+    code, state = finished(*post("api/membrane_run", {"m": k, "nanoseconds": 0.004}))
+    assert code == 200 and state["done"]["steps"] == 200 and state["done"]["path"]["models"]
+    # what goes wrong in a job is its answer, as a request's would be
+    code, state = finished(*post("api/membrane_run", {"m": 0, "nanoseconds": 0.004}))
+    assert code == 400 and "not a membrane built here" in state["error"]
+
+
+@pytest.mark.parametrize("shape", ["bilayer", "vesicle", "tube"])
+def test_a_built_membrane_is_where_its_guides_were(shape):
+    """The files are in the box; the model is about the origin, where the protein was
+    placed against the guides: a bilayer's midplane at z = 0, a curved wall through the
+    origin with its center below, a tube along x.  The protein has not moved at all."""
+    from boonza import martini as mt
+    from boonza.viewer.outputs import Viewer
+
+    v = Viewer([])
+    v.build_peptide("L" * 22, "helix")
+    piece = v._piece(0, None, 0)
+    cg = mt.martinize(piece, elastic=True, forcefield=mt.FORCEFIELD_FOR[3])
+    for protein in (None, 0):
+        (k,), report = v.build_membrane(shape, "martini3", {"POPC": 1}, protein=protein,
+                                        radius=4.0, length=8.0)  # fmt: skip
+        s = v.session(k).system
+        x = np.asarray(s.positions)
+        center = x[s.select("resname POPC").ids].mean(0)
+        assert center[:2] == pytest.approx([0, 0], abs=1.5)
+        assert center[2] == pytest.approx(0 if shape == "bilayer" else -40, abs=2.0)
+        # the box is drawn around it, and for a tube its long axis is x
+        box = np.diag(np.asarray(s.cell))
+        origin = np.asarray(v.session(k).box_origin)
+        assert (x.min(0) > origin - 3).all() and (x.max(0) < origin + box + 3).all()
+        if shape == "tube":
+            assert box[0] == pytest.approx(80.0)
+        if protein is not None:
+            assert x[: len(cg.positions)] == pytest.approx(np.asarray(cg.positions), abs=1e-3)
+            assert v.session(k).topology()["box_origin"] == list(origin)
