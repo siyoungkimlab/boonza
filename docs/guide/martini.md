@@ -699,7 +699,9 @@ it there and then: coarse-grained dynamics from where the beads are, minimized
 and stepped up to 20 fs, at 1 bar unless that is turned off (a bilayer's x and
 y together and its z free, the box tried every 5 steps so that it settles in
 half the time the usual 25 take), and played back when it ends, each molecule drawn
-whole in the box however far it wandered through its faces. It is for seeing
+whole in the box however far it wandered through its faces. A membrane that was written to a
+folder is written there again as the run leaves it, so `boonza md
+FOLDER/topol.top` goes on from the settled membrane. It is for seeing
 that a membrane holds together and letting it settle for a nanosecond or so;
 a real run is `boonza md`'s.
 

@@ -5545,9 +5545,42 @@ def test_one_protein_in_a_built_membrane_is_asked_no_distance():
 
 
 def test_the_membrane_guides_say_which_way_is_up():
-    """The two planes are alike: an arrow from the origin through the +z one, with "+z"
-    at its tip, says which leaflet is the upper."""
+    """The two planes are alike: an arrow from the origin through the +z one says which
+    leaflet is the upper."""
     main = (Path(boonza.__file__).parent / "data/viewer/main.js").read_text(encoding="utf-8")
     body = main[main.index("function membraneGuides(models, g) {") :]
     body = body[: body.index("\n}\n")]
     assert "stroke(0, 0, 0, 0, 0, tip);" in body and "const top = levels[0][1]" in body
+
+
+@pytest.mark.parametrize("shape", ["bilayer", "tube"])
+def test_a_run_writes_the_membranes_folder_again(shape, tmp_path):
+    """A membrane written to a folder when it was built is written there again when a
+    run ends, so ``boonza md FOLDER/topol.top`` goes on from the settled membrane and
+    not from the lattice: the same beads, in the box (the model is where the guides
+    were), with the box the run left."""
+    from boonza.io import load
+
+    v = viewer.Viewer([])
+    kw = {"size": [5.0]} if shape == "bilayer" else {"radius": 4.0, "length": 5.0}
+    (k,), report = v.build_membrane(
+        shape, "martini3", {"POPC": 1}, folder=str(tmp_path / "m"), **kw
+    )
+    before = (tmp_path / "m" / "cg.gro").read_text()
+    out = v.run_membrane(k, nanoseconds=0.004, path=False)
+    assert (
+        out["folder"] == str(tmp_path / "m") and (tmp_path / "m" / "cg.gro").read_text() != before
+    )
+    s = load(tmp_path / "m" / "topol.top", coordinates=tmp_path / "m" / "cg.gro")
+    shown = v.session(k).system
+    box = np.diag(np.asarray(s.cell))
+    assert np.sort(box) == pytest.approx(np.sort(np.diag(np.asarray(shown.cell))), abs=0.02)
+    x = np.asarray(s.positions)
+    assert s.natoms == shown.natoms and x.min() > -15 and (x.max(0) < box + 15).all()
+    # the same structure, turned and moved: every distance within a lipid is kept
+    lipid = shown.select("resid 1 and resname POPC").ids
+    d = lambda p: np.linalg.norm(p[lipid][:, None] - p[lipid][None], axis=-1)  # noqa: E731
+    assert d(x) == pytest.approx(d(np.asarray(shown.positions)), abs=0.03)  # .gro: 0.01 A
+    # and a membrane built without a folder writes none
+    (j,), _ = v.build_membrane("bilayer", "martini3", {"POPC": 1}, size=[4.0])
+    assert "folder" not in v.run_membrane(j, nanoseconds=0.004, path=False)

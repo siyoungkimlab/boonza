@@ -486,7 +486,14 @@ class Viewer:
         ligand = f"not {CG_POLYMER} and not resname {CG_SOLVENT} {names}"
         k = self._add_piece(viewing, base, "built", True, reps, ligand)
         # what Membrane Builder's Run needs: the same beads with their force field
-        self.models[k].membrane = {"system": system, "shape": shape}
+        self.models[k].membrane = {
+            "system": system,
+            "shape": shape,
+            "built": built,
+            "viewing": viewing,
+            "turn": turn,
+            "folder": Path(folder).expanduser() if folder else None,
+        }
         self.session(k).box_origin = [round(float(v), 3) for v in origin]
         return [k], report
 
@@ -497,6 +504,30 @@ class Viewer:
     #: with a try every 5 steps a POPC bilayer has its area in 5 ns where every 25
     #: takes 9; every step is no sooner there and costs twice the time.
     MEMBRANE_BAROSTAT = 5
+
+    @staticmethod
+    def _write_membrane(kept: dict, xyz, cell, session) -> str | None:
+        """The folder a membrane was written to when it was built, written again as a
+        run left it: ``boonza md FOLDER/topol.top`` then goes on from there, not from
+        the lattice.  The model is where the guides were; the files are in the box."""
+        from ..io import save
+
+        folder, built = kept.get("folder"), kept.get("built")
+        if folder is None or built is None:
+            return None
+        turn = np.asarray(kept["turn"], float)
+        lengths = np.diag(np.asarray(cell, float))
+        corner = np.asarray(getattr(session, "box_origin", None) or [0.0, 0.0, 0.0], float)
+        corners = (corner + np.array(list(np.ndindex(2, 2, 2)), float) * lengths) @ turn
+        box = np.diag(np.abs(turn).T @ lengths)
+        inside = np.asarray(xyz, float) @ turn - corners.min(0)
+        system, viewing = kept["system"].clone(), kept["viewing"].clone()
+        for s in (system, viewing):
+            s.positions, s.cell = inside, box
+        built.positions, built.cell = inside.copy(), box
+        built.save(folder, system=system)
+        save(viewing, folder / "view.dms")
+        return str(folder)
 
     def run_membrane(self, m: int, nanoseconds: float = 1.0, temperature: float = 310.0,
                      pressure: bool = True, path: bool = True, seed: int = 0,
@@ -590,10 +621,13 @@ class Viewer:
             session.system.cell = cell
             system.cell = cell
             out = session._changed(topology=False)
+        written = self._write_membrane(kept, xyz, cell, session)
         report = {"nanoseconds": nanoseconds, "steps": steps, "temperature": temperature,
                   "pressure": bool(pressure), "energy_before": round(before, 1),
                   "energy_after": round(energies[-1][1], 1),
                   "box": [round(float(v) / 10, 2) for v in np.diag(cell)]}  # fmt: skip
+        if written:
+            report["folder"] = written
         if path:
             whole = {"atoms": drawn.tolist(), "iterations": [k for k, _ in shots],
                      "frames": [np.round(x, 2).ravel().tolist() for _, x in shots],

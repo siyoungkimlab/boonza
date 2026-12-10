@@ -6222,7 +6222,8 @@ export function setupUI(app) {
           f => { if (f > 0) app.message(`running ${m.name}: ${(f * body.nanoseconds).toFixed(2)} of ${body.nanoseconds} ns…`); }));
         await app.reloadModel(m, false);
         app.message(`${m.name}: ${out.nanoseconds} ns at ${out.temperature} K (${out.steps} steps of 20 fs), `
-          + `E ${out.energy_before} → ${out.energy_after} kJ/mol, box ${out.box.join(" × ")} nm`);
+          + `E ${out.energy_before} → ${out.energy_after} kJ/mol, box ${out.box.join(" × ")} nm`
+          + (out.folder ? `; ${out.folder} is written again as it is now, for boonza md to go on from` : ""));
         if (out.path) showPath(out.path, m);
       } catch (e) { app.message(e.message, true); }
     }
