@@ -5525,3 +5525,20 @@ def test_the_membrane_builder_takes_the_number_of_each_lipid():
     assert "function countedSide()" in ui
     server = (Path(boonza.__file__).parent / "viewer/server.py").read_text(encoding="utf-8")
     assert '"between", "separation", "numbers"' in server
+
+
+def test_one_protein_in_a_built_membrane_is_asked_no_distance():
+    """The distance is between copies.  A single protein is not held from its own images,
+    so the size typed stands, however small, and the panel shows the distance only when
+    there are several."""
+    from boonza.viewer.outputs import from_paths as open_paths
+
+    v = open_paths([str(Path(__file__).parent / "data" / "1LYZ.cif")])
+    _, report = v.build_membrane("bilayer", "martini3", {"POPC": 1}, protein=0, size=[6.0],
+                                 distance=5.0)  # fmt: skip
+    assert report["box"][:2] == [6.0, 6.0]
+    with pytest.raises(ValueError, match="make the membrane"):
+        v.build_membrane("bilayer", "martini3", {"POPC": 1}, protein=0, size=[6.0], copies=2,
+                         distance=5.0)  # fmt: skip
+    ui = (Path(boonza.__file__).parent / "data/viewer/ui.js").read_text(encoding="utf-8")
+    assert "distance: m && Math.round(+mb.copies || 1) > 1 ? +mb.distance || 0 : null" in ui

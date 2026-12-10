@@ -6084,7 +6084,12 @@ export function setupUI(app) {
       if (mb.protein !== "") {
         const net = el("input", { type: "checkbox", checked: mb.elastic, title: "an elastic network holds the fold of the coarse-grained protein" });
         net.onchange = () => { mb.elastic = net.checked; };
-        body.append(row(what("Copies"), number("copies", { min: 1, step: 1 }), " at least ", number("distance", { min: 0, step: 0.5 }), " nm apart"),
+        // a distance is between copies: one protein is asked to keep none (from its own
+        // images through the box), and the size typed or the lipids counted out stand
+        const several = Math.round(+mb.copies || 1) > 1;
+        const copies = number("copies", { min: 1, step: 1 });
+        copies.addEventListener("change", () => { if ((Math.round(+mb.copies || 1) > 1) !== several) again(); });
+        body.append(row(what("Copies"), copies, ...(several ? [" at least ", number("distance", { min: 0, step: 0.5 }), " nm apart"] : [])),
                     row(what(""), el("label", {}, net, " elastic network")));
       }
       body.append(row(el("label", {}, on, " guides"), d, shown), note);
@@ -6230,7 +6235,7 @@ export function setupUI(app) {
       const m = mb.protein === "" ? null : state.models[+mb.protein];
       const body = { shape: mb.shape, model: mb.model, upper, lower, protein: m ? m.index : null,
                      frame: m && m === app.currentModel() ? state.frame : 0, copies: m ? Math.max(1, Math.round(+mb.copies || 1)) : 1,
-                     distance: +mb.distance || 0, size: mb.x === "" ? null : [+mb.x, ...(mb.y === "" ? [] : [+mb.y])],
+                     distance: m && Math.round(+mb.copies || 1) > 1 ? +mb.distance || 0 : null, size: mb.x === "" ? null : [+mb.x, ...(mb.y === "" ? [] : [+mb.y])],
                      radius: +mb.radius, length: +mb.length, area_per_lipid: +mb.apl, water: +mb.water, salt: +mb.salt,
                      elastic: mb.elastic, folder: mb.folder || null,
                      between: oil ? shares(mb.between) : null, separation: oil ? +mb.sep : null,

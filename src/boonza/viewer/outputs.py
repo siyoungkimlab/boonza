@@ -427,10 +427,19 @@ class Viewer:
                                  "coarse-grained for it")  # fmt: skip
             cg = mt.martinize(self._piece(int(protein), None, frame), elastic=bool(elastic),
                               forcefield=mt.FORCEFIELD_FOR[version])  # fmt: skip
-        common = {"area_per_lipid": float(area_per_lipid), "water": 10 * float(water),
-                  "salt": float(salt), "protein": cg, "protein_origin": True,
-                  "martini": version, "seed": int(seed), "copies": int(copies),
-                  "protein_distance": 10 * float(distance) if cg is not None else None}  # fmt: skip
+        apart = cg is not None and int(copies) > 1 and distance is not None
+        common = {
+            "area_per_lipid": float(area_per_lipid),
+            "water": 10 * float(water),
+            "salt": float(salt),
+            "protein": cg,
+            "protein_origin": True,
+            "martini": version,
+            "seed": int(seed),
+            "copies": int(copies),
+            # between copies: one protein keeps no distance from its own images
+            "protein_distance": 10 * float(distance) if apart else None,
+        }
         if shape in ("bilayer", "trilayer"):
             xy = [10 * float(v) for v in (size or [])]
             size = None if not xy else xy[0] if len(xy) == 1 else tuple(xy[:2])
