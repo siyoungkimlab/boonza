@@ -195,17 +195,18 @@ def _local(protein: Martinized, protein_origin: bool, protein_shift: float) -> n
 
 def _fill(templates, lipid_itps, leaves, labels, height, cell, protein, placed, areas,
           salt, martini, lipid_clash, spacing, seed, shape: dict,
-          limits=None, surface=None, aside=False) -> Martinized:  # fmt: skip
+          limits=None, surface=None, aside=False, bound=()) -> Martinized:  # fmt: skip
     """Lipids on ``leaves``, then water and ions: what the shapes have in common.
 
     ``height`` gives a point's distance from the midsurface, positive on the
     first leaflet's side; ``placed`` is the protein's copies where they go,
-    each in the protein's own bead order.
+    each in the protein's own bead order.  ``bound``: (name, beads) of lipids that
+    are in place already; they come first among the lipids.
     """
     from ..spatial import min_dist2, pairs_within
 
     rng = np.random.default_rng(seed)
-    prot = np.vstack(placed) if placed else None
+    prot = np.vstack([*placed, *[xyz for _, xyz in bound]]) if placed else None
     leaflets = _lay(templates, leaves, prot, cell, spacing, lipid_clash, rng, limits, aside)
     lipids = [xyz for leaflet in leaflets for _, xyz in leaflet]
     if not lipids:
@@ -245,6 +246,7 @@ def _fill(templates, lipid_itps, leaves, labels, height, cell, protein, placed, 
         count * sum(float(n["charge"]) for n in mol.nodes)
         for mol, count in zip(protein.molecules, protein.molecule_copies, strict=True))  # fmt: skip
     charge += sum(templates[name].charge for leaflet in leaflets for name, _ in leaflet)
+    charge += sum(templates[name].charge for name, _ in bound)
     net = round(charge)
     if abs(charge - net) > 1e-6:
         raise ValueError(f"the system carries a charge of {charge:g}, not a whole number")
@@ -273,6 +275,11 @@ def _fill(templates, lipid_itps, leaves, labels, height, cell, protein, placed, 
         if copies > 1:
             out.copies = [c * copies for c in protein.molecule_copies]
     groups, report = [], []
+    for name in dict.fromkeys(n for n, _ in bound):  # the bound lipids, one kind together
+        same = [xyz for n, xyz in bound if n == name]
+        blocks += same
+        groups.append((name, len(same), templates[name].names))
+    held = {name: n for name, n, _ in groups}
     for label, leaflet, (sites, _, _), area in zip(labels, leaflets, leaves, areas, strict=True):
         counts: dict[str, int] = {}
         for name in dict.fromkeys(n for n, _ in leaflet):  # lipids of one kind together
@@ -298,6 +305,8 @@ def _fill(templates, lipid_itps, leaves, labels, height, cell, protein, placed, 
     out.solvent = [("W", len(w)), ("NA", len(na)), ("CL", len(cl))]
     out.martini = martini
     out.membrane = {**shape, "copies": copies, "leaflets": report}
+    if held:
+        out.membrane["bound"] = held
     return out
 
 
@@ -517,7 +526,7 @@ def bilayer(lipid_itps, upper: dict, lower: dict | None = None, size=None,
             lipid_clash: float | None = None, seed: int = 0, copies: int = 1,
             protein_distance: float | None = None, between: dict | None = None,
             separation: float = 0.0, overlap: str = "shift",
-            numbers: bool = False) -> Martinized:  # fmt: skip
+            numbers: bool = False, bound: dict | None = None) -> Martinized:  # fmt: skip
     """A Martini lipid bilayer in water, optionally around proteins, as insane builds one.
 
     ``upper``/``lower``: lipid name -> share in each leaflet (``lower`` is
@@ -584,28 +593,52 @@ def bilayer(lipid_itps, upper: dict, lower: dict | None = None, size=None,
     them.  z = 0 is still the middle of it all, so a protein meant for one
     monolayer is put there with ``protein_shift`` or by its own coordinates.
 
+    ``bound``: lipids that are already where they belong -- one in the protein's
+    binding site, say -- as {lipid name: [beads, ...]}, each an array of that
+    lipid's beads (Å, in its topology's order) in the coordinates ``protein`` has.
+    They go where the protein goes, keep their places, and are a lipid like any
+    other in the topology and in the run: nothing holds them.  The membrane's own
+    lipids and the water are put around them as around the protein, whose area in
+    a leaflet they add to.
+
     ``martini``: which Martini the lipid topologies are, 3 or 2.  It picks
     the water and ions written beside them and the parameter file the
     topology includes; it does not change how the bilayer is built, which
     reads every bead and bond from ``lipid_itps``.
     """
     between = between or {}
+    bound = {k: [np.asarray(x, float) for x in v] for k, v in (bound or {}).items() if len(v)}
+    if bound and protein is None:
+        raise ValueError("'bound' lipids are bound to the protein: give it")
     if not between and separation:
         raise ValueError("'separation' is what 'between' fills: give both, or neither")
     if between and separation <= 0:
         raise ValueError("'between' fills the 'separation' between the leaflets: give it, in Å")
     lower, templates, reach = _start(lipid_itps, upper, lower, protein, martini, copies,
-                                     between)  # fmt: skip
+                                     (*between, *bound))  # fmt: skip
     lift = separation / 2
     local = None if protein is None else _local(protein, protein_origin, protein_shift)
-    flat = _flat(local, upper, lower, size, numbers, area_per_lipid, copies, protein_distance,
+    # what takes room in the membrane: the protein, and the lipids bound to it, which
+    # are moved as it is
+    solid, held = local, []
+    if bound:
+        moved = local[0] - np.asarray(protein.positions, float)[0]
+        for name, each in bound.items():
+            for xyz in each:
+                if xyz.shape != templates[name].xyz.shape:
+                    beads = templates[name].names
+                    raise ValueError(f"a bound {name} has {len(beads)} beads "
+                                     f"({' '.join(beads)}), not {len(xyz)}")  # fmt: skip
+                held.append((name, xyz + moved))
+        solid = np.vstack([local, *[xyz for _, xyz in held]])
+    flat = _flat(solid, upper, lower, size, numbers, area_per_lipid, copies, protein_distance,
                  reach, lift, overlap)  # fmt: skip
     lx, ly, nx, ny, need = flat["lx"], flat["ly"], flat["nx"], flat["ny"], flat["need"]
     areas, per_row_x, per_row_y = flat["areas"], flat["per_row_x"], flat["per_row_y"]
     if lipid_clash is None:
         lipid_clash = CLOSE if overlap == "shift" else 4.5
     gx, gy = lx / per_row_x, ly / per_row_y
-    beyond = 0.0 if local is None else float(np.abs(local[:, 2]).max())
+    beyond = 0.0 if solid is None else float(np.abs(solid[:, 2]).max())
     height = 2 * (max(reach + lift, beyond) + water)
     mid = height / 2
 
@@ -618,6 +651,7 @@ def bilayer(lipid_itps, upper: dict, lower: dict | None = None, size=None,
             fits = f"{nx * need / 10:.1f} x {ny * need / 10:.1f} nm"
             _apart(centers, [lx, ly, 0.0], need, copies, f"make the membrane {fits} at least")
         placed = [local + c for c in centers]
+        held = [(name, xyz + c) for c in centers for name, xyz in held]
 
     def leaf(rows_x, rows_y, sign, shares):
         """A leaflet's lattice of that many rows across the box."""
@@ -639,7 +673,7 @@ def bilayer(lipid_itps, upper: dict, lower: dict | None = None, size=None,
                 ("upper", "lower", *["between"] * len(filling)), lambda x: x[:, 2] - mid,
                 cell, protein, placed, areas + [0.0] * len(filling),
                 salt, martini, lipid_clash, max(gx, gy), seed, shape, limits,
-                surface=float(lx * ly), aside=limits is not None)  # fmt: skip
+                surface=float(lx * ly), aside=limits is not None, bound=held)  # fmt: skip
     if between:  # the layers were a way to fill it: one entry for what is between
         layers = [x for x in out.membrane["leaflets"] if x["leaflet"] == "between"]
         counts: dict[str, int] = {}
@@ -800,6 +834,9 @@ def membrane(lipid_itps, shape: str, upper: dict, lower: dict | None = None, *, 
             raise ValueError("a trilayer has neutral lipids between its leaflets: "
                              "give them, e.g. TO (triolein)")  # fmt: skip
         common = {**common, "between": between, "separation": float(separation)}
+    if common.get("bound") and not flat:
+        raise ValueError(f"lipids bound to the protein are built into a flat membrane, not a "
+                         f"{shape}")  # fmt: skip
     if flat:
         if numbers:  # the lipids are counted out, and the size follows from them
             common, size = {**common, "numbers": True}, None
