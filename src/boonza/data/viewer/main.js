@@ -113,7 +113,7 @@ async function job(url, body = {}, progress = null) {
         showProgress(1, began, "done: loading it");
         return s.done;
       }
-      showProgress(s.progress || 0, began);
+      showProgress(s.progress || 0, began, null, s.stage);
       if (progress) progress(s.progress || 0);
     }
   } catch (e) {
@@ -126,7 +126,7 @@ async function job(url, body = {}, progress = null) {
 // it has run and about how long it has to go.  Before its first step is counted (a run
 // minimizes and warms up first) the bar moves from side to side: running, nothing to count.
 const clock = s => s < 60 ? `${Math.round(s)} s` : `${Math.floor(s / 60)} min ${String(Math.round(s % 60)).padStart(2, "0")} s`;
-function showProgress(f, began, said = null) {
+function showProgress(f, began, said = null, stage = null) {
   const box = $("progress"), spent = (Date.now() - began) / 1000;
   box.hidden = false;
   box.querySelector(".what").textContent = state.doing || "working";
@@ -134,7 +134,7 @@ function showProgress(f, began, said = null) {
   box.querySelector(".bar i").style.width = f > 0 ? `${(100 * f).toFixed(1)}%` : "";
   box.querySelector(".how").textContent = said ? `${said} · ${clock(spent)}` : f > 0
     ? `${Math.round(100 * f)}% · ${clock(spent)}${f < 1 && spent > 3 ? ` · about ${clock(spent * (1 - f) / f)} left` : ""}`
-    : `starting · ${clock(spent)}`;
+    : `${stage || "starting"} · ${clock(spent)}`;
 }
 
 async function getFrame(model, i) {

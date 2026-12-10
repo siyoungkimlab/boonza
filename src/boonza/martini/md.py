@@ -8,7 +8,8 @@ WARM_UP = (0.002, 0.005, 0.010)  # ps
 
 
 def equilibrate(simulation, temperature: float = TEMPERATURE, timestep: float = 0.020,
-                steps: int = 2000, seed: int = 1) -> None:  # fmt: skip
+                steps: int = 2000, seed: int = 1, tolerance: float = 1.0,
+                iterations: int = 20000, stage=None) -> None:  # fmt: skip
     """Minimize, give velocities at ``temperature`` (K), and step up to ``timestep`` (ps).
 
     A 20 fs step straight from a minimum can blow up even where 20 fs is
@@ -17,13 +18,18 @@ def equilibrate(simulation, temperature: float = TEMPERATURE, timestep: float = 
     minimization (1 kJ/mol/nm) this runs ``steps`` steps at each of 2, 5 and
     10 fs before leaving the integrator at ``timestep``, as Martini
     tutorials do.  The integrator must have a step size to set (Langevin
-    middle, Verlet, ...).
+    middle, Verlet, ...).  ``tolerance`` (kJ/mol/nm) and ``iterations`` are the
+    minimizer's; ``stage`` is told "minimizing", then "warming up".
     """
     import openmm.unit as u
 
     ctx = simulation.context
     ctx.computeVirtualSites()
-    simulation.minimizeEnergy(tolerance=1.0, maxIterations=20000)
+    if stage is not None:
+        stage("minimizing")
+    simulation.minimizeEnergy(tolerance=tolerance, maxIterations=iterations)
+    if stage is not None:
+        stage("warming up")
     ctx.setVelocitiesToTemperature(temperature * u.kelvin, seed)
     integrator = simulation.integrator
     for dt in (d for d in WARM_UP if d < timestep):
@@ -40,6 +46,11 @@ SETTLE_BAROSTAT = 5
 #: The pressure couplings a membrane settles under: x and y together with z free (a
 #: flat one), the box as one (a vesicle, a tube), or none.
 SETTLE_COUPLINGS = ("membrane", "isotropic", None)
+#: The minimizer before a settling run: to 10 kJ/mol/nm, in 5000 iterations at most.
+#: To 1, as a production run's is, a 10 nm bilayer takes 38 s where this takes 4, and
+#: the steps at 2, 5 and 10 fs that follow take up what it leaves: after 0.1 ns the
+#: two are at one energy.
+SETTLE_MINIMIZE = (10.0, 5000)
 
 
 def in_the_box(xyz, molecule, corner, lengths):
@@ -56,7 +67,7 @@ def in_the_box(xyz, molecule, corner, lengths):
 
 def settle(system, nanoseconds: float = 1.0, temperature: float = TEMPERATURE,
            coupling="membrane", corner=None, keep=None, frames: int = 20, seed: int = 0,
-           progress=None) -> dict:  # fmt: skip
+           progress=None, stage=None) -> dict:  # fmt: skip
     """A short run of a built Martini ``system`` from where its beads are: minimized,
     stepped up to 20 fs (:func:`equilibrate`) and run ``nanoseconds`` at
     ``temperature`` K, at 1 bar under ``coupling`` (:data:`SETTLE_COUPLINGS`), the
@@ -69,7 +80,8 @@ def settle(system, nanoseconds: float = 1.0, temperature: float = TEMPERATURE,
     the end (Å), ``corner`` as it is then, ``steps``, ``energy_before`` and
     ``energies`` ([(step, kJ/mol)]), and ``shots``: ``frames`` of them through the
     run, [(step, positions of the atoms ``keep``)] (all of them when None), the
-    start first.  ``progress`` is called with the fraction of the run done.
+    start first.  ``progress`` is called with the fraction of the run done, and
+    ``stage`` with what it is at: "minimizing", "warming up", "running".
     """
     import numpy as np
     import openmm
@@ -101,7 +113,17 @@ def settle(system, nanoseconds: float = 1.0, temperature: float = TEMPERATURE,
     sim.context.setPositions(start / 10.0)
     before = (sim.context.getState(getEnergy=True).getPotentialEnergy()
               .value_in_unit(u.kilojoule_per_mole))  # fmt: skip
-    equilibrate(sim, temperature=temperature, steps=500, seed=int(seed) or 1)
+    equilibrate(
+        sim,
+        temperature=temperature,
+        steps=500,
+        seed=int(seed) or 1,
+        tolerance=SETTLE_MINIMIZE[0],
+        iterations=SETTLE_MINIMIZE[1],
+        stage=stage,
+    )
+    if stage is not None:
+        stage("running")
     steps = max(1, int(round(nanoseconds * 1000.0 / 0.020)))
     every = max(1, steps // max(1, int(frames)))
     was = np.diag(np.asarray(system.cell, float))

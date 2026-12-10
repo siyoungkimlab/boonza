@@ -5620,3 +5620,31 @@ def test_a_long_job_shows_how_far_it_is_in_the_views_corner():
     assert 'showProgress(1, began, "done: loading it")' in work and "about ${clock(" in main
     busy = main[main.index("async function busy(") : main.index("// --- messages")]
     assert '$("progress").hidden = true' in busy  # it goes when the whole of it is done
+
+
+def test_a_settling_run_minimizes_quickly_and_says_what_it_is_at():
+    """To 1 kJ/mol/nm a 10 nm bilayer minimized for 38 s (minutes, with a protein) while
+    the page said "starting"; to 10, 4 s, and the small steps after take up the rest.
+    A production run's minimizer (boonza md's) is as it was."""
+    import inspect
+
+    from boonza.martini import md
+
+    assert md.SETTLE_MINIMIZE == (10.0, 5000)
+    sig = inspect.signature(md.equilibrate).parameters
+    assert sig["tolerance"].default == 1.0 and sig["iterations"].default == 20000
+    data = Path(boonza.__file__).parent
+    assert '"stage": job.get("stage")' in (data / "viewer/server.py").read_text(encoding="utf-8")
+    assert "showProgress(s.progress || 0, began, null, s.stage)" in (
+        data / "data/viewer/main.js").read_text(encoding="utf-8")  # fmt: skip
+    v = viewer.Viewer([])
+    (k,), _ = v.build_membrane("bilayer", "martini3", {"POPC": 1}, size=[4.0])
+    said = []
+
+    def progress(f):
+        pass
+
+    progress.stage = said.append
+    out = v.run_membrane(k, nanoseconds=0.01, path=False, progress=progress)
+    assert said == ["minimizing", "warming up", "running"]
+    assert np.isfinite(out["energy_after"])

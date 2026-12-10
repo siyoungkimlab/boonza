@@ -551,7 +551,8 @@ class Viewer:
                         coupling=None if not pressure else "membrane" if flat else "isotropic",
                         corner=getattr(session, "box_origin", None), keep=drawn,
                         frames=shown,
-                        seed=seed, progress=progress)  # fmt: skip
+                        seed=seed, progress=progress,
+                        stage=getattr(progress, "stage", None))  # fmt: skip
         xyz, cell, steps = ran["positions"], ran["cell"], ran["steps"]
         before, energies, shots = ran["energy_before"], ran["energies"], ran["shots"]
         with session._lock:

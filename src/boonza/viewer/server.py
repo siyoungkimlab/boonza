@@ -172,10 +172,15 @@ class _Handler(BaseHTTPRequestHandler):
         number = secrets.token_hex(8)
         job = JOBS[number] = {"progress": 0.0}
 
+        def report(f):
+            job.update(progress=float(f))
+
+        report.stage = lambda s: job.update(stage=str(s))  # what it is at, before a step counts
+
         def run():
             try:
                 with WORK:
-                    job["result"] = work(lambda f: job.update(progress=float(f)))
+                    job["result"] = work(report)
             except (ValueError, IndexError, KeyError, FileNotFoundError) as e:
                 job["error"] = str(e)
             except Exception as e:
@@ -196,7 +201,7 @@ class _Handler(BaseHTTPRequestHandler):
             del JOBS[number]
             self._json({"done": job["result"]})
         else:
-            self._json({"progress": job["progress"]})
+            self._json({"progress": job["progress"], "stage": job.get("stage")})
 
     def _where(self, e) -> dict:
         """The atoms an error is about and the model they are in, when it names them
