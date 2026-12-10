@@ -33,6 +33,12 @@ compute the same map.  Four names that file lists with no atoms at all -- CYM,
 CYX, HIE and HIP -- are left out, and `boonza.martini.rcsu.ALIASES` reads them
 as the residues they are.
 
+`params/boonza_martini3_lysolipids.itp` is boonza's own and part of no Martini
+release: 18:1 lysoPS (`OPS`), the PS head of the lipidome's DOPS on one arm of
+its 3,3'-BMP, which is a glycerol with one free hydroxyl and one oleoyl ester.
+It uses the lipidome's named parameters throughout; the angle at the phosphate
+toward the head is DOPS's, by analogy.  It has not been validated.
+
 `water.gro` is boonza's own: 1000 Martini 3 water beads equilibrated in
 OpenMM at 300 K and 1 bar (`tests/data/martini/make_water_box.py` remakes
 it).

@@ -1,0 +1,59 @@
+; Lysolipids for Martini 3: boonza's own file, NOT part of any Martini release.
+; The Martini 3 lipidome has no lysolipid, so these are assembled from its building
+; blocks.  They run, and stay in a bilayer as a minor component; none has been
+; validated against all-atom simulation or experiment, so read results as qualitative.
+;
+;;;;;; Martini 3 topology for 1-oleoyl-2-hydroxy-sn-glycero-3-phospho-L-serine (18:1 lysoPS), OPS
+;
+; Named as Martini 2 names its lysoPC (OPC: one oleoyl tail).  Assembled from building blocks of the
+; Martini 3 lipidome (K.B. Pedersen et al., ACS Cent. Sci. 2025,
+; doi:10.1021/acscentsci.5c00755), whose named bonded parameters it uses, so
+; martini_v3.0.0_ffbonded_v2.itp must be included before this file:
+;
+;   CNO-PO4            the PS head of DOPS (martini_v3.0.0_phospholipids_PS_v2.itp)
+;   PO4-OH1-GL1-tail   one arm of 3,3'-BMP, DO3B (martini_v3.0.0_phospholipids_3,3-BMP_v2.itp):
+;                      a glycerol whose middle carbon keeps a free hydroxyl (OH1, TN6)
+;                      between the phosphate and the one ester (GL1, SN4a)
+;   C1A-D2A-C3A-C4A    the oleoyl tail of DOPS and DO3B
+;
+; Every term is one a lipidome lipid has between the same kinds of beads, except
+; the angle CNO-PO4-OH1: no lipidome lipid has a serine head next to a hydroxyl
+; bead, so it is given the angle DOPS has at CNO-PO4-GL1 (a_CNO_PO4_GL_def:
+; harmonic, 115 degrees, 17.5 kJ/mol/rad^2).  It is a real potential, not a missing one.
+;
+; CNO-PO4-OH1-GL1-C1A-D2A-C3A-C4A
+;  1 - 2 - 3 - 4 - 5 - 6 - 7 - 8
+
+[moleculetype]
+; molname      nrexcl
+  OPS           1
+
+[atoms]
+; id 	type 	resnr 	residu 	atom 	cgnr 	charge
+   1     P6   1  OPS   CNO   1 	0.0
+   2     Q5   1  OPS   PO4   2 	-1.0
+   3    TN6   1  OPS   OH1   3 	0
+   4   SN4a   1  OPS   GL1   4 	0
+   5     C1   1  OPS   C1A   5 	0
+   6    C4h   1  OPS   D2A   6 	0
+   7     C1   1  OPS   C3A   7 	0
+   8     C1   1  OPS   C4A   8 	0
+
+[bonds]
+;  i  j 	name
+   1  2 	b_CNO_PO4_def
+   2  3 	b_PO4_OH_33_bmp
+   3  4 	b_OH_GL_33_bmp
+   4  5 	b_GL_C1_glyc_5long
+   5  6 	b_C1_C4_mid_5long
+   6  7 	b_C4_C1_mid
+   7  8 	b_C1_C1_end
+
+[angles]
+;  i  j  k 	name
+   1  2  3 	a_CNO_PO4_GL_def      ; harmonic, 115 deg, 17.5 kJ/mol/rad^2: the angle DOPS has at CNO-PO4-GL1, reused for CNO-PO4-OH1
+   2  3  4 	a_PO4_OH_GL_33_bmp
+   3  4  5 	a_OH_GL_C_33_bmp
+   4  5  6 	a_GL_C1_C4_glyc
+   5  6  7 	a_C1_C4_C1_def
+   6  7  8 	a_C4_C1_C1_def

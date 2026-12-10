@@ -51,6 +51,15 @@ in the lipidome, and 42 other names moved likewise, so check a lipid's tails
 (the Membrane Builder draws them) before carrying a composition over. 27 of
 the 2021 names are in the lipidome under no name at all.
 
+The lipidome has no lysolipid. boonza adds one of its own, in
+`boonza_martini3_lysolipids.itp`: `OPS`, 18:1 lysoPS, made of the PS head of
+the lipidome's DOPS and one arm of its 3,3'-BMP (a glycerol with a free
+hydroxyl and one oleoyl ester), with the lipidome's parameters for both. It
+runs and stays in a bilayer as a minor component, and it is **not validated**
+against all-atom simulation or experiment: use it for a qualitative picture,
+a few percent in a bilayer, not as a leaflet of its own (lysolipids form
+micelles).
+
 Give a path of your own wherever one is taken — `m.system("…/martini_v3.0.0.itp")`,
 `--martini-itp`, `--lipid-itp` — to use another version, or a lipid boonza does
 not carry. **Please cite** the parameters: PCT Souza et al., *Nature Methods*

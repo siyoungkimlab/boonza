@@ -558,3 +558,23 @@ def test_every_lipid_of_the_lipidome_has_a_force_field_boonza_reads(tmp_path):
     )
     s = load_top(top)
     assert len(names) > 600 and s.natoms > 8000 and "angle_quartic" in s.tables
+
+
+def test_lysops_is_one_arm_of_bmp_under_the_head_of_ps():
+    """boonza's own 18:1 lysoPS (OPS): no term of its own but the names of the
+    lipidome's, the glycerol and tail of 3,3'-BMP and the head of DOPS."""
+    from boonza.martini import LIPIDS, LYSOLIPIDS, bilayer, lipid_templates, parameters
+
+    assert LIPIDS[-1] == LYSOLIPIDS
+    text = parameters(LYSOLIPIDS)[0].read_text(encoding="utf-8")
+    assert "NOT part of any Martini release" in text and "validated" in text
+    t = lipid_templates(parameters(*LIPIDS), {"OPS", "DOPS", "DO3B"})
+    ops, dops, bmp = t["OPS"], t["DOPS"], t["DO3B"]
+    assert ops.names == ["CNO", "PO4", "OH1", "GL1", "C1A", "D2A", "C3A", "C4A"]
+    assert ops.charge == dops.charge == -1 and ops.types[:2] == dops.types[:2]
+    assert ops.types[2:] == bmp.types[1:7] and len(ops.bonds) == 7  # one chain
+    m = bilayer(parameters(*LIPIDS), {"POPC": 9, "OPS": 1}, size=50.0)
+    s = m.system()
+    n = sum(leaf["lipids"]["OPS"] for leaf in m.membrane["leaflets"])
+    assert n > 0 and len(s.tables["angle_quartic"]) == n
+    assert float(np.asarray(s.atoms["charge"]).sum()) == pytest.approx(0, abs=1e-6)

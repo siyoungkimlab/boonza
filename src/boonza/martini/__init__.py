@@ -15,7 +15,11 @@ NONBONDED = "martini_v3.0.0.itp"  # particle definitions and Lennard-Jones inter
 #: parameters comes first, since the others use its names.
 LIPIDOME = PARAMETERS / "lipidome"
 _NAMED = "martini_v3.0.0_ffbonded_v2.itp"
-LIPIDS = (_NAMED, *sorted(p.name for p in LIPIDOME.glob("*.itp") if p.name != _NAMED))
+#: boonza's own additions, built from the lipidome's blocks and not validated: lysoPS
+#: (OPS).  Last, since they use the lipidome's named parameters.
+LYSOLIPIDS = "boonza_martini3_lysolipids.itp"
+LIPIDS = (_NAMED, *sorted(p.name for p in LIPIDOME.glob("*.itp") if p.name != _NAMED),
+          LYSOLIPIDS)  # fmt: skip
 #: The lipids of the 2021 release, which ``LIPIDS`` was before the lipidome: 113 of
 #: them, 86 under names the lipidome has too with refined parameters -- so the two are
 #: not given together -- and 27 it has not.  For a run made with them to be made again.
@@ -80,7 +84,8 @@ OPENMM_OPTIONS = {
     "lj_shift": True,
 }
 
-__all__ = ["FORCEFIELD_FOR", "IONS_FOR", "LIPIDS", "LIPIDS_2021", "LIPIDS_FOR", "NONBONDED",
+__all__ = ["FORCEFIELD_FOR", "IONS_FOR", "LIPIDS", "LIPIDS_2021", "LIPIDS_FOR", "LYSOLIPIDS",
+           "NONBONDED",
            "contact_map",
            "NONBONDED_FOR", "OPENMM_OPTIONS",
            "PARAMETERS", "VERSIONS", "Martinized", "bilayer", "convert_dssp_to_martini",
