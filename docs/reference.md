@@ -944,7 +944,7 @@ side by side.  Constraints are then brought to their lengths, virtual
 sites put where their parents place them, and the molecule turned so its
 long axis is along z, head up.  Minimization does the rest.
 
-### `boonza.martini.equilibrate(simulation, temperature: 'float' = 298.0, timestep: 'float' = 0.02, steps: 'int' = 2000, seed: 'int' = 1) -> 'None'`
+### `boonza.martini.equilibrate(simulation, temperature: 'float' = 298.0, timestep: 'float' = 0.02, steps: 'int' = 2000, seed: 'int' = 1, tolerance: 'float' = 1.0, iterations: 'int' = 20000, stage=None) -> 'None'`
 
 Minimize, give velocities at ``temperature`` (K), and step up to ``timestep`` (ps).
 
@@ -954,7 +954,8 @@ the first large steps meet the strain it leaves.  So after a tight
 minimization (1 kJ/mol/nm) this runs ``steps`` steps at each of 2, 5 and
 10 fs before leaving the integrator at ``timestep``, as Martini
 tutorials do.  The integrator must have a step size to set (Langevin
-middle, Verlet, ...).
+middle, Verlet, ...).  ``tolerance`` (kJ/mol/nm) and ``iterations`` are the
+minimizer's; ``stage`` is told "minimizing", then "warming up".
 
 ### `boonza.probe_contacts(system, runs, probes, cutoff: 'float' = 6.0, stride: 'int' = 1, periodic: 'bool' = True) -> 'ProbeMap'`
 

@@ -684,7 +684,7 @@ def test_a_protein_wider_on_one_side_leaves_that_leaflet_fewer_lipids(toy_lipids
     encloses is its own.  A protein that is all in the upper leaflet costs only that one
     its lipids."""
     from boonza.martini import bilayer
-    from boonza.martini.membrane import _footprint
+    from boonza.membrane import footprint as _footprint
 
     ring = np.array([[10 * np.cos(a), 10 * np.sin(a), 5.0] for a in np.linspace(0, 2 * np.pi, 40)])
     assert _footprint(ring, 0.0, 10.0) == pytest.approx(np.pi * 12.6**2, rel=0.05)  # filled

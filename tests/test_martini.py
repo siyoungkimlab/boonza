@@ -598,3 +598,29 @@ def test_both_tails_of_a_lipid_end_at_the_midplane(version):
     for tail in ("C4A", "C4B"):
         ends = z[names == tail]
         assert np.allclose(np.abs(ends), core, atol=0.6), tail
+
+
+def test_where_lipids_go_is_no_force_fields():
+    """The lattice, the lipids moved aside, a protein's area in a leaflet and the
+    copies' distance are in boonza.membrane, which imports nothing of a model: Martini's
+    builder brings its templates, water and lengths to it, as another model's will."""
+    import sys
+    from pathlib import Path
+
+    import boonza.membrane as neutral
+    from boonza import martini  # noqa: F401
+
+    src = Path(neutral.__file__).read_text(encoding="utf-8")
+    assert "martini" not in src.split('"""')[2] and "sirah" not in src
+    built = sys.modules["boonza.martini.membrane"]
+    assert built._lay is neutral.lay and built._areas is neutral.areas
+    assert built.Lipid is neutral.Lipid and built.SHAPES == neutral.SHAPES
+    # a model's lengths are arguments, a Martini bead's the defaults
+    lipid = neutral.Lipid("X", ["A", "B"], np.array([[0.0, 0, 0], [0, 0, 4.0]]), 0.0)
+    sites = np.array([[5.0, 5.0, 20.0]])
+    leaves = [(sites, np.array([[0.0, 0, 1.0]]), {"X": 1})]
+    cell = np.diag([10.0, 10.0, 40.0])
+    for core in (2.0, 0.5):
+        (leaf,) = neutral.lay({"X": lipid}, leaves, np.zeros((0, 3)), cell, 8.0, 3.0,
+                              np.random.default_rng(0), core=core)  # fmt: skip
+        assert leaf[0][1][:, 2].min() == pytest.approx(20.0 + core)
