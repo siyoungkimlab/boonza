@@ -6153,7 +6153,7 @@ export function setupUI(app) {
       const box = el("div", {}, t, el("div", { className: "note" },
         `${r.model}, ${r.beads} beads in ${r.box.join(" × ")} nm; ${r.solvent.W} water beads, ${r.solvent.NA} Na⁺, ${r.solvent.CL} Cl⁻.`
         + (r.copies ? " A leaflet the protein takes more of holds fewer lipids, in the shares asked for." : "")
-        + (r.folder ? ` Written to ${r.folder}: boonza md ${r.folder}/cg.dms --model ${mb.model}`
+        + (r.folder ? ` Written to ${r.folder}: boonza md ${r.folder}/topol.top --model ${mb.model}`
                       + (r.shape === "bilayer" ? " --barostat membrane" : "") + " runs it." : "")));
       return box;
     }

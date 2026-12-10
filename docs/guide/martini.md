@@ -610,8 +610,9 @@ a lipid by name and draws it as that force field has it, bead by bead. The
 guides (two surfaces a hydrophobic thickness apart about z = 0) show where
 the membrane will be, so the protein is turned and slid against them first.
 The result is a new model, with a table of each leaflet's lipids and the
-protein's area in it; give a folder and `cg.dms` is written there for
-`boonza md cg.dms --model martini3` to run.
+protein's area in it; give a folder and the topology is written there, which
+`boonza md FOLDER/topol.top --model martini3 --barostat membrane` runs as it
+is (leave `--barostat membrane` out for a vesicle or a tube).
 
 ## Probes
 
