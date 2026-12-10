@@ -26,7 +26,11 @@ The bead types' nonbonded parameters come from the Martini release file
 `martini_v3.0.0.itp`, and the lipids and sterols from theirs. boonza carries
 the Martini 3.0.0 release (cgmartini.nl, 2021-03-29) in
 `boonza/data/martini/params`, so nothing needs downloading and `topol.top`
-`#include`s them by a path GROMACS can resolve as written:
+`#include`s them by a path GROMACS can resolve as written. That path is where
+boonza is on the machine that wrote it; a folder set up on a laptop and copied
+to a cluster still loads there, because boonza reads a `…/boonza/data/…` file
+it cannot find from its own copy (GROMACS on the cluster would need the paths
+edited):
 
 ```python
 from boonza.martini import parameters, NONBONDED, LIPIDS

@@ -1468,3 +1468,29 @@ def test_a_lipid_bound_to_the_protein_is_built_in_where_it_is():
         mt.bilayer(files, {"POPC": 1}, size=60.0, bound={"POPC": [beside]})
     with pytest.raises(ValueError, match="flat membrane"):
         mt.membrane(files, "vesicle", {"POPC": 1}, protein=cg, bound={"POPC": [beside]})
+
+
+def test_a_topology_written_on_another_machine_finds_boonzas_files_here(tmp_path):
+    """A Martini topology names boonza's parameter files by where boonza is installed.
+    Set up on a laptop and run on a cluster, those paths do not exist: the files are
+    then read from this boonza, where the same ones are."""
+    from boonza import martini as mt
+    from boonza.io.gromacs import GromacsError
+
+    built = mt.bilayer(mt.lipid_files(3), {"POPC": 1}, size=40.0)
+    built.save(tmp_path, system=built.system())
+    top = tmp_path / "topol.top"
+    here = str(Path(boonza.__file__).parent)
+    text = top.read_text(encoding="utf-8")
+    assert here in text
+    top.write_text(text.replace(here, "/home/someone/else/src/boonza"), encoding="utf-8")
+    again = boonza.load(top, coordinates=tmp_path / "cg.gro")
+    assert again.natoms == built.nbeads
+    # a file this boonza does not have is said to be that, and a stranger's path is not guessed at
+    top.write_text(text.replace(here, "/home/someone/else/src/boonza").replace(
+        "martini_v3.0.0.itp", "martini_v9.itp"), encoding="utf-8")  # fmt: skip
+    with pytest.raises(GromacsError, match="older than the one that wrote"):
+        boonza.load(top, coordinates=tmp_path / "cg.gro")
+    top.write_text('#include "/nowhere/else.itp"\n', encoding="utf-8")
+    with pytest.raises(GromacsError, match="include_dirs"):
+        boonza.load(top)

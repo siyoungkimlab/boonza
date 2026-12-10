@@ -62,6 +62,9 @@ def _is_int(text: str) -> bool:
 # preprocessing
 
 
+_OWN = "/boonza/data/"  # in a path, what follows is a file boonza ships
+
+
 class _Preprocessor:
     """Records (section, tokens) of a topology after #include/#define/#ifdef handling."""
 
@@ -80,6 +83,16 @@ class _Preprocessor:
             path = os.path.join(d, name)
             if os.path.exists(path):
                 return path
+        # a file of boonza's own, named by where another machine has boonza: a system set
+        # up on a laptop and run on a cluster.  It is the same file here, in this boonza.
+        _, mine, rest = name.replace("\\", "/").rpartition(_OWN)
+        if mine and os.path.isabs(name):
+            path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                "data", *rest.split("/"))  # fmt: skip
+            if os.path.exists(path):
+                return path
+            older = "this boonza: it is older than the one that wrote the topology"
+            raise GromacsError(f"cannot find #include file {name!r}, nor {path!r} in {older}")
         raise GromacsError(f"cannot find #include file {name!r}; pass include_dirs=[...]")
 
     def read(self, path: str, depth: int = 0) -> None:
