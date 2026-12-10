@@ -610,6 +610,18 @@ default barostat, not `--barostat membrane`.
   protein bead (see below for where it goes instead), and the box is tall
   enough for the whole protein.
 
+**Residue numbers and chains.** The protein keeps its own: the chains and
+residue numbers (insertion codes included) of the structure it was mapped
+from. Everything else is numbered on from the protein's highest number, one
+number to a molecule, so no number is two residues': a protein numbered 13 to
+473 has lipids from 474. The lipids are in a chain named for where they are --
+`UPPER` and `LOWER` (a trilayer's middle `BETWEEN`, a vesicle's or a tube's
+`OUTER` and `INNER`, lipids passed as `bound` `BOUND`) -- water in `SOL` and
+ions in `ION`. `cg.dms`, `view.dms` and `cg.gro` all number them so, and
+`boonza md` reading `topol.top` keeps the numbers of the `cg.dms` beside it,
+so a lipid picked in `view.dms` (`chain LOWER and resname POPS and resid 712`)
+is the one a restraint holds.
+
 Run membranes with semi-isotropic pressure: OpenMM's
 `MonteCarloMembraneBarostat` with `XYIsotropic` and `ZFree`, as
 `Pcoupltype = semiisotropic` in GROMACS.

@@ -21,6 +21,7 @@ import numpy as np
 
 # what counts as holding a cofactor, and as burying one, are the same questions
 # for either model, so they are asked in one place
+from .._columns import STR
 from ..cofactors import (
     ATOM_MASS,
     COFACTOR_FC,
@@ -226,6 +227,10 @@ def _solvent_include(martini: int = 3):
     return parameters(IONS_FOR[martini])[0]
 
 
+#: Water beads, as Martini 3 and Martini 2 name them; any other solvent bead is an ion.
+WATER_BEADS = frozenset({"W", "WF", "PW", "SW", "TW"})
+
+
 @dataclass
 class Martinized:
     """The Martini beads of a system and their GROMACS topology.
@@ -246,6 +251,9 @@ class Martinized:
     solvent: list = field(default_factory=list)
     copies: list = field(default_factory=list)  # how many of each molecule (1 each by default)
     lipids: list = field(default_factory=list)  # (name, count, bead names), in order
+    # the layer each group of ``lipids`` lies in: "upper", "lower", "outer", "inner",
+    # "between" or "bound" (on the protein); it names the group's chain
+    lipid_layers: list = field(default_factory=list)
     includes: list = field(default_factory=list)  # topology files the lipids come from
     martini: int = 3  # which Martini the beads are, for the parameters to include
     go: object | None = None  # a GoModel when the fold is held by native contacts
@@ -469,51 +477,81 @@ class Martinized:
         self._name_chains(s)
         return s
 
-    def _name_chains(self, s) -> None:
-        """Give the beads' residues the chain, number and insertion code they
-        came from.
+    def _bead_identity(self) -> list[tuple[str, int, str]]:
+        """The chain, residue number and insertion code of every bead, in order.
 
-        A molecule's beads know their chain, and the lipids and the solvent
-        have none of their own; a system built from a composition alone knows
-        no chains at all, and keeps the one chain it was read with.
+        A molecule there is one of keeps what the structure called its residues:
+        its chain, its numbers, its insertion codes.  Everything else -- copies of
+        a molecule, lipids, water, ions -- has no numbers of its own, and is
+        numbered on from the highest number given before it, one to a residue, so
+        that no two residues of the system share a number.  The lipids take the
+        chain of the layer they lie in (UPPER, LOWER, OUTER, INNER, BETWEEN, or
+        BOUND for those on the protein), water SOL and ions ION, so that a lipid
+        is also told apart by where it is.  This is what the built system and its
+        .gro both say, and what a selection written against either picks.
+        """
+        out: list[tuple[str, int, str]] = []
+        last = 0
+        for mol, count in zip(self.molecules, self.molecule_copies, strict=True):
+            chains = [str(n.get("chain", "") or "") for n in mol.nodes]
+            given = [n.get("input_resid") for n in mol.nodes]
+            if count == 1 and all(r is not None for r in given):
+                out += [(c, int(r), str(n.get("insertion", "") or "").strip())
+                        for c, r, n in zip(chains, given, mol.nodes, strict=True)]  # fmt: skip
+                last = max(last, *map(int, given)) if given else last
+                continue
+            for _ in range(count):  # every copy would claim the same numbers
+                number: dict = {}
+                for c, n in zip(chains, mol.nodes, strict=True):
+                    if n["resid"] not in number:
+                        last += 1
+                        number[n["resid"]] = last
+                    out.append((c, number[n["resid"]], ""))
+        layers = self.lipid_layers if len(self.lipid_layers) == len(self.lipids) else []
+        for k, (_name, count, beads) in enumerate(self.lipids):
+            chain = layers[k].upper() if layers else "LIPID"
+            for _ in range(count):
+                last += 1
+                out += [(chain, last, "")] * len(beads)
+        for name, count in self.solvent:
+            chain = "SOL" if name in WATER_BEADS else "ION"
+            for _ in range(count):  # one bead to a molecule
+                last += 1
+                out.append((chain, last, ""))
+        return out
+
+    def _name_chains(self, s) -> None:
+        """Give the beads' residues the chain, number and insertion code of
+        :meth:`_bead_identity`.
 
         A GROMACS topology has no column for an insertion code and renumbers
         each molecule's residues after the one before it, so a structure
         numbered 60, 60A, 60B comes back as three residues all called 60 --
         one residue as far as any viewer is concerned, with three backbone
         beads in it and a trace that knots itself drawing them.  The beads
-        carry the numbering they were mapped from, so it is put back here.
+        carry the numbering they were mapped from, so it is put back here,
+        and what the topology made up for the rest is replaced by numbers no
+        other residue holds.  A system built from a composition alone, with no
+        protein, keeps the one chain it was read with for any bead without one.
         """
-        of_bead = []
-        for mol, count in zip(self.molecules, self.molecule_copies, strict=True):
-            # every copy of a molecule would claim the one residue number its
-            # nodes carry, so copies keep the numbering the topology gave them
-            mine = [
-                (
-                    str(n.get("chain", "") or ""),
-                    None if count > 1 else n.get("input_resid"),
-                    str(n.get("insertion", "") or "").strip(),
-                )
-                for n in mol.nodes
-            ]
-            of_bead += mine * count
-        of_bead += [("", None, "")] * (s.natoms - len(of_bead))  # lipids, water, ions
+        of_bead = self._bead_identity()
+        if len(of_bead) != s.natoms:
+            raise ValueError(f"{len(of_bead)} beads are named where the system holds {s.natoms}")
         residue = np.asarray(s.atoms["residue"])
         first = np.zeros(s.nresidues, np.int64)
         first[residue[::-1]] = np.arange(s.natoms)[::-1]  # the first bead of each residue
         want = [of_bead[int(a)] for a in first]
-        for r, (_name, resid, insertion) in enumerate(want):
-            if resid is not None:
-                s.residue(r).resid = int(resid)
-                s.residue(r).insertion = insertion
+        s._residues.set("resid", np.array([resid for _c, resid, _i in want], np.int64))
+        s._residues.set("insertion", np.array([ins for _c, _r, ins in want], STR))
+        s._cache.clear()
         if not any(name for name, _resid, _insertion in want):
             return
-        chains = {str(s.chains["name"][c]): s.chain(c) for c in range(s.nchains)}
+        chains = {str(s.chains["name"][c]): c for c in range(s.nchains)}
         for name in dict.fromkeys(name for name, _resid, _insertion in want):
             if name not in chains:
-                chains[name] = s.add_chain(name=name)
-        for r, (name, _resid, _insertion) in enumerate(want):
-            s.residue(r).chain = chains[name]
+                chains[name] = s.add_chain(name=name).id
+        s._residues.set("chain", np.array([chains[name] for name, _r, _i in want], np.int64))
+        s._cache.clear()
         s._prune_hierarchy()  # the chains the topology was read with are empty now
 
     @property
@@ -522,20 +560,17 @@ class Martinized:
         return self.copies or [1] * len(self.molecules)
 
     def _gro(self) -> str:
-        labels = []
+        names = []
         for mol, count in zip(self.molecules, self.molecule_copies, strict=True):
-            rows = [(n["input_resid"], n["resname"], n["atomname"]) for n in mol.nodes]
-            for c in range(count):
-                # copies of one molecule carry on its residue numbering
-                labels += [(r + c * len(mol.nodes), name, bead) for r, name, bead in rows]
-        resid = 0
+            names += [(n["resname"], n["atomname"]) for n in mol.nodes] * count
         for name, count, beads in self.lipids:
-            for _ in range(count):
-                resid += 1
-                labels += [(resid, name, bead) for bead in beads]
+            names += [(name, bead) for bead in beads] * count
         for name, count in self.solvent:
-            resname = "W" if name == "W" else "ION"
-            labels += [(r, resname, name) for r in range(1, count + 1)]
+            names += [("W" if name == "W" else "ION", name)] * count
+        # the numbers the built system gives each bead's residue, so that the .gro
+        # and the .dms beside it are one numbering
+        labels = [(resid, resname, bead) for (_c, resid, _i), (resname, bead)
+                  in zip(self._bead_identity(), names, strict=True)]  # fmt: skip
         rows = []
         for k, ((resid, resname, name), x) in enumerate(zip(labels, self.positions / 10,
                                                             strict=True), start=1):  # fmt: skip

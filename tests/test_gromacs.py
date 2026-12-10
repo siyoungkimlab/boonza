@@ -109,3 +109,47 @@ def test_a_define_parts_its_name_from_its_value_at_a_tab(tmp_path):
     pre.read(str(f))
     assert pre.defines["b_x"].split() == ["1", "0.404", "7000.0"] and pre.defines["FLAG"] == ""
     assert pre.records == [("bonds", ["1", "2", "1", "0.404", "7000.0"])]
+
+
+def _identity(s):
+    """Each atom's residue number and chain name."""
+    res = np.asarray(s.atoms["residue"])
+    chain = np.array([str(c) for c in s.chains["name"]])[np.asarray(s.residues["chain"])[res]]
+    return np.asarray(s.residues["resid"])[res], chain
+
+
+def test_coordinates_keep_their_residue_numbers_and_chains(tmp_path):
+    """The topology numbers each molecule on from the one before it, but the
+    coordinates are what a reader opened and picked residues in: their numbers
+    and chain names are kept, so a selection written against them picks the
+    same atoms in the system read with them."""
+    plain = load_top(GMX / "topol.top", coordinates=GMX / "conf.gro")
+    f = load_top(GMX / "topol.top", coordinates=GMX / "conf.gro", structure_only=True)
+    for r in range(f.nresidues):
+        f.residue(r).resid = 5000 + 3 * r
+    for c in range(f.nchains):
+        f.chain(c).name = "PEP" if c == 0 else "SOL"
+    boonza.save(f, tmp_path / "picked.dms")
+
+    s = load_top(GMX / "topol.top", coordinates=tmp_path / "picked.dms")
+    for ours, theirs in zip(_identity(s), _identity(f), strict=True):
+        np.testing.assert_array_equal(ours, theirs)
+    assert not np.array_equal(_identity(plain)[0], _identity(s)[0])  # not the topology's
+    picked = "chain SOL and resid 5009"
+    assert len(s.select(picked)) == 3
+    np.testing.assert_array_equal(s.select(picked).ids, f.select(picked).ids)
+    assert len(s.chains["name"]) == len(plain.chains["name"])  # one chain a molecule still
+
+
+def test_coordinates_of_other_residues_leave_the_topologys_numbers(tmp_path):
+    """A file that names its residues otherwise says nothing about these, so
+    the topology's numbering and chains stand."""
+    plain = load_top(GMX / "topol.top", coordinates=GMX / "conf.gro")
+    f = load_top(GMX / "topol.top", coordinates=GMX / "conf.gro", structure_only=True)
+    for r in range(f.nresidues):
+        f.residue(r).resid = 5000 + r
+    f.residue(f.nresidues - 1).name = "XYZ"
+    boonza.save(f, tmp_path / "other.dms")
+    s = load_top(GMX / "topol.top", coordinates=tmp_path / "other.dms")
+    for ours, theirs in zip(_identity(s), _identity(plain), strict=True):
+        np.testing.assert_array_equal(ours, theirs)

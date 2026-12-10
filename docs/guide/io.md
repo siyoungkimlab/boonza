@@ -111,6 +111,14 @@ s = boonza.load("topol.top", coordinates="conf.gro", include_dirs=["/path/to/gro
   atoms, residues and bonds. The
   default `#ifdef` choices apply (for example rigid water); pass `defines` to
   change them.
+- **Residue numbers and chains come from the coordinates** when they hold the
+  same residues as the topology (the same atoms in each, the same names). A
+  topology only numbers each molecule on from the last number before it, while
+  the coordinates are what was opened and picked from, so `resid 576` or
+  `chain A` picks the same atoms in `boonza.load("topol.top",
+  coordinates="cg.dms")` as in `cg.dms`. Without coordinates, or with a file
+  that holds other residues, the topology's numbering stands, as MDAnalysis
+  numbers it; a `.gro` has no chains, so those stay the topology's.
 
 ## Trajectories
 

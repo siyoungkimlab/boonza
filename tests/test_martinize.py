@@ -632,6 +632,56 @@ def test_bilayer_around_a_protein(toy_lipids, tmp_path):
     assert z0 == pytest.approx(np.full(p.nbeads, np.diag(shifted.cell)[2] / 2))
 
 
+def test_a_membrane_build_is_one_numbering_in_every_file(tmp_path):
+    """The protein keeps its own residue numbers and chain; the lipids, water and
+    ions are numbered past its highest, in chains of their own (the leaflet, SOL,
+    ION), so no number is two residues'.  cg.dms, view.dms and cg.gro all say so,
+    and boonza md, reading the topology with cg.dms beside it, selects by the same
+    numbers -- a lipid picked in view.dms is the lipid restrained."""
+    from boonza.martini import LIPIDS_FOR, bilayer, parameters
+
+    s = boonza.peptide("A" * 20)
+    for r in range(s.nresidues):
+        s.residue(r).resid = 101 + r
+    s.chain(0).name = "A"
+    p = martinize(s, ss="H" * 20)
+    x = p.positions
+    p.positions = x @ _to_z(np.linalg.svd(x - x.mean(0))[2][0]).T  # across the membrane
+    itps = [str(f) for f in parameters(*LIPIDS_FOR[3])]
+    m = bilayer(itps, {"POPC": 1}, size=60.0, water=10.0, protein=p)
+    built = m.system()
+
+    resid = np.asarray(built.residues["resid"])
+    chain = np.array([str(c) for c in built.chains["name"]])[np.asarray(built.residues["chain"])]
+    name = np.array([str(n) for n in built.residues["name"]])
+    assert list(resid[:20]) == list(range(101, 121)) and set(chain[:20]) == {"A"}
+    assert list(resid[20:]) == list(range(121, 121 + built.nresidues - 20))
+    assert len(np.unique(resid)) == built.nresidues  # no number is two residues'
+    assert set(chain[name == "POPC"]) == {"UPPER", "LOWER"}
+    assert set(chain[name == "W"]) == {"SOL"} and set(chain[name == "ION"]) <= {"ION"}
+
+    top = m.save(tmp_path, system=built)
+    boonza.save(m.for_viewing(built), tmp_path / "view.dms")
+    per_atom = resid[np.asarray(built.atoms["residue"])]
+    for f in ("cg.dms", "view.dms"):
+        np.testing.assert_array_equal(_atom_resids(boonza.load(tmp_path / f)), per_atom)
+    gro = (tmp_path / "cg.gro").read_text().splitlines()[2:-1]
+    np.testing.assert_array_equal([int(row[:5]) for row in gro], per_atom % 100000)
+
+    run = boonza.load(top, coordinates=tmp_path / "cg.dms")  # as boonza md reads it
+    np.testing.assert_array_equal(_atom_resids(run), per_atom)
+    upper = int(resid[chain == "UPPER"][0])
+    picked = f"chain UPPER and resname POPC and resid {upper}"
+    np.testing.assert_array_equal(run.select(picked).ids, built.select(picked).ids)
+    assert len(run.select(picked)) == len(built.select(f"resid {upper}")) > 0
+    np.testing.assert_array_equal(_atom_resids(boonza.load(top, coordinates=tmp_path / "cg.gro")),
+                                  per_atom)  # fmt: skip
+
+
+def _atom_resids(s):
+    return np.asarray(s.residues["resid"])[np.asarray(s.atoms["residue"])]
+
+
 def _to_z(axis):
     """A rotation taking ``axis`` to z."""
     z = np.array([0.0, 0.0, 1.0])
