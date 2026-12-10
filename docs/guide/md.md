@@ -182,6 +182,7 @@ ligands included.
 | `dihedral_restraint_selection` | every peptide chain | with `dihedral_restraint`, hold only the torsions whose atoms this selects, e.g. `chain A` (`boonza swim` leaves out its ligands); it does nothing on its own |
 | `dihedral_restraint_reference` | none, the input itself | with `dihedral_restraint`, hold phi/psi at their values in this structure of the same protein (a crystal structure, say) rather than the input's, and under `ss` pick the residues from its helices and sheets, so a backmapped or predicted model is held to the structure it came from and not to its own backbone. Residues pair by chain, number and name (by number and name alone when the two share no chain name); one the reference lacks is left free. `dihedral_restraints.csv` lists the input's angle beside each target. It does nothing on its own |
 | `distance_restraints`, `distance_restraint_kJ`, `distance_restraint_nm` | none, 1000, each pair's own | a restraint between every atom of one selection and every atom of another ([Distance restraints](#distance-restraints)) |
+| `distance_restraint_between` | `com` | what the distance is of: the two selections' centres of mass, or with `atoms` every atom of one and every atom of the other |
 | `distance_restraint_flat_nm`, `distance_restraint_shape` | 0, `harmonic` | a flat bottom (no force within it of r0), and what is paid past it: `harmonic` or `linear`, a constant pull in kJ/mol/nm |
 | `position_restraints`, `position_restraint_kJ` | none, 1000 | hold every atom a selection picks where it starts, on a harmonic spring (kJ/mol/nm²) to its own position in the built system; a list, one selection per set (`--position-restraint` given again); for the whole run. See [Position restraints](#position-restraints) |
 | `position_restraint_scaling` | `com` | what those anchors do when a barostat changes the box: `com` moves them with it (each molecule's centre scaled with the box, its shape kept), `none` leaves them at fixed coordinates; GROMACS's `refcoord_scaling = com` and `no` |
@@ -605,41 +606,58 @@ torsion terms of the force field's own.
 
 ## Distance restraints
 
-`distance_restraints = [["resid 12 and name CA", "resid 80 and name CA"]]`
-(`--distance-restraint FIRST SECOND`, given again for another set) ties every
-atom the first selection picks to every atom the second picks -- never two of
-one selection -- with a harmonic spring, E = k/2 (r - r0)². r0 is
-`distance_restraint_nm` when given, else each pair's distance in
+`distance_restraints = [["chain L and noh", "chain A and resid 57 102 195 and name CA"]]`
+(`--distance-restraint FIRST SECOND`, given again for another set) restrains
+the distance between what two selections pick. A selection of several atoms is
+held by its centre of mass: one restraint a set, on the distance between the
+two centres, the pull shared among a group's atoms by their masses so that the
+group is drawn as a body. A selection of one atom is that atom. The selections
+are made on the built system and pick beads in a coarse-grained run.
+
+The restraint is a harmonic spring, E = k/2 (r - r0)², unless set otherwise. r0
+is `distance_restraint_nm` when given, else the distance in
 `distance_restraint_reference` (another structure of the same molecules), else
-its distance in the built system; k is `distance_restraint_kJ`, 1000
-kJ/mol/nm² unless set. The selections are made on the built system and pick
-beads in a coarse-grained run.
+the distance in the built system; k is `distance_restraint_kJ`, 1000
+kJ/mol/nm² unless set.
 
-Two settings change what a pair pays, both about d = |r - r0| - flat, how far
-it is past a flat bottom:
+Two settings change what is paid, both about d = |r - r0| - flat, how far the
+distance is past a flat bottom:
 
-- `distance_restraint_flat_nm` is the flat bottom: no force while the pair is
-  within it of r0. With `distance_restraint_nm = 1.0` and a flat bottom of 0.5
-  a pair is free from 0.5 to 1.5 nm.
+- `distance_restraint_flat_nm` is the flat bottom: no force while the distance
+  is within it of r0. With `distance_restraint_nm = 1.0` and a flat bottom of
+  0.5 it is free from 0.5 to 1.5 nm.
 - `distance_restraint_shape = "linear"` makes the cost k d and not k/2 d²: a
-  constant pull back of k, now in kJ/mol/nm, however far the pair has gone. A
+  constant pull back of k, now in kJ/mol/nm, however far it has gone. A
   spring's force grows without end with the distance and can tear a structure
   that starts far from r0; a linear one cannot. `distance_restraint_kJ` has to
   be given with it, the default being a spring's stiffness. The pull comes on
   over the first 0.01 nm past the flat bottom, so the force has no step there.
 
+A pull comparable to thermal energy is k = kT / L, with kT 2.58 kJ/mol at 310 K
+and L how far past the flat bottom the distance may stray: 10 kJ/mol/nm for
+2.5 Å, 25 for 1 Å.
+
 ```bash
 boonza md complex.mae \
-    --distance-restraint "chain L and name C7" "chain A and resid 145 and name SG" \
-    --distance-restraint-nm 0.4 --distance-restraint-flat-nm 0.2 \
+    --distance-restraint "chain L and noh" "chain A and resid 57 102 195 and name CA" \
+    --distance-restraint-nm 0.4 --distance-restraint-flat-nm 0.4 \
     --distance-restraint-shape linear --distance-restraint-kJ 20
 ```
 
-The restraints last the whole run and are a force in `system.xml`: a restart
-keeps them and refuses a change to them. A held pair keeps its nonbonded
-interactions, distances are minimum-image, and `distance_restraints.csv` lists
-every pair with its start, r0, k and shape. `boonza swim` takes the same
-settings.
+keeps a ligand's centre within 0.8 nm of its pocket's and leaves it free inside.
+
+`distance_restraint_between = "atoms"` is the other reading of two selections:
+every atom of the first to every atom of the second, never two of one, a
+restraint each at its own distance -- a crystal water held to each heavy atom
+around it. Its total pull is the sum over the pairs.
+
+A group's centre is of its atoms where they are, not of their periodic images:
+its atoms are to be of one molecule, or of molecules that stay together, as a
+pocket's residues do. The restraints last the whole run and are a force in
+`system.xml`: a restart keeps them and refuses a change to them. Held atoms
+keep their nonbonded interactions, the distance is minimum-image, and
+`distance_restraints.csv` lists every restraint with its start, r0, k and
+shape. `boonza swim` and `boonza fep` take the same settings.
 
 ## Position restraints
 

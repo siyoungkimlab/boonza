@@ -575,6 +575,9 @@ def _finish(hyb, old: System, args, complex_leg: bool, log=print):
         held = add_distance_restraints(
             hyb.system, old, args.distance_restraints, args.distance_restraint_kJ,
             getattr(args, "distance_restraint_nm", None),
+            shape=getattr(args, "distance_restraint_shape", "harmonic"),
+            flat_nm=getattr(args, "distance_restraint_flat_nm", 0.0),
+            between=getattr(args, "distance_restraint_between", "atoms"),
         )  # fmt: skip
         want = getattr(args, "distance_restraint_nm", None)
         r0 = "each pair's starting distance" if want is None else f"r0 = {want:g} nm"

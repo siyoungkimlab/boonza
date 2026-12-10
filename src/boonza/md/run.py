@@ -327,12 +327,15 @@ def _new_run(args, paths: RunPaths, src: Path, log):
                                           args.distance_restraint_nm,
                                           reference=load(lengths) if lengths else None,
                                           shape=args.distance_restraint_shape,
-                                          flat_nm=args.distance_restraint_flat_nm)  # fmt: skip
+                                          flat_nm=args.distance_restraint_flat_nm,
+                                          between=args.distance_restraint_between)  # fmt: skip
         write_records(paths.distance_restraints_csv, records)
         held = (f"r0 = {args.distance_restraint_nm:g} nm" if args.distance_restraint_nm is not None
                 else f"each pair's distance in {lengths}" if lengths
                 else "each pair's starting distance")  # fmt: skip
-        log(f"Distance restraints: {len(records)} springs over "
+        log(f"Distance restraints: {len(records)} "
+            + ("between centres of mass" if "between" in records[0] else "springs")
+            + " over "
             f"{len(args.distance_restraints)} set(s), {held}, "
             f"k = {args.distance_restraint_kJ:g} "
             + ("kJ/mol/nm^2" if linear is False else "kJ/mol/nm, linear")

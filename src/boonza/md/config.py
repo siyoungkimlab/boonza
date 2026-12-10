@@ -41,6 +41,9 @@ POSITION_RESTRAINT_SCALINGS = ("com", "none")
 #: What a distance restraint costs past its flat bottom, d = |r - r0| - flat:
 #: k/2 d^2, or k d (a constant pull back, k in kJ/mol/nm).
 DISTANCE_RESTRAINT_SHAPES = ("harmonic", "linear")
+#: What a distance restraint's distance is of: the centres of mass of its two
+#: selections (one restraint a set), or every atom of one and every atom of the other.
+DISTANCE_RESTRAINT_BETWEEN = ("com", "atoms")
 #: What to do about water: pad the solute and make a box, fill the empty space
 #: of the input's own cell (a system built elsewhere, a membrane), build a
 #: lipid bilayer around the solute (Martini only), or nothing.
@@ -254,6 +257,7 @@ DEFAULTS: dict = {
     "distance_restraint_kJ": 1000.0,
     "distance_restraint_nm": None,
     "distance_restraint_shape": "harmonic",
+    "distance_restraint_between": "com",
     "distance_restraint_flat_nm": 0.0,
     "position_restraints": None,
     "position_restraint_kJ": 1000.0,
@@ -369,6 +373,7 @@ _CHOICES = {
     "membrane_shape": MEMBRANE_SHAPES,
     "position_restraint_scaling": POSITION_RESTRAINT_SCALINGS,
     "distance_restraint_shape": DISTANCE_RESTRAINT_SHAPES,
+    "distance_restraint_between": DISTANCE_RESTRAINT_BETWEEN,
     "solvate": SOLVATE_MODES,
     "lj_switch": LJ_SWITCHES,
 }
@@ -968,10 +973,13 @@ def build_parser(prog: str = "boonza md") -> argparse.ArgumentParser:
         nargs=2,
         action="append",
         metavar=("FIRST", "SECOND"),
-        help="a harmonic spring between every atom FIRST selects and every atom SECOND "
-        "selects (not within either), e.g. a crystal water to the heavy atoms around "
-        "it: 'resname HOH and resid 301 and name O' 'protein and noh and within 3.5 of "
-        "(resname HOH and resid 301)'.  Give it again for another set, one per water.  "
+        help="a restraint on the distance between what FIRST selects and what SECOND "
+        "selects: between their centres of mass when a selection picks several atoms, "
+        "e.g. a ligand and its pocket, 'chain L and noh' 'chain A and resid 57 102 195 "
+        "and name CA' (--distance-restraint-between atoms: between every atom of one and "
+        "every atom of the other, e.g. a crystal water and each heavy atom around it).  "
+        "A harmonic spring unless --distance-restraint-shape says otherwise.  Give it "
+        "again for another set.  "
         "The selections are made on the built system (solvated.dms), so name atoms by "
         "chain, resid and name rather than by index, which the build renumbers.  The "
         "springs are forces and no part of the topology: a held pair keeps its "
@@ -996,6 +1004,16 @@ def build_parser(prog: str = "boonza md") -> argparse.ArgumentParser:
          "a flat bottom: no force while a pair is within this of r0 (nm), and past it "
          "the restraint acts on how far past (default: 0, none)"),
     ])  # fmt: skip
+    hold.add_argument(
+        "--distance-restraint-between",
+        dest="distance_restraint_between",
+        choices=DISTANCE_RESTRAINT_BETWEEN,
+        help="what the distance is of.  com (default): the centres of mass of FIRST and "
+        "of SECOND, one restraint a set, the pull shared among a group's atoms by their "
+        "masses; a selection of one atom is that atom.  atoms: every atom of FIRST to "
+        "every atom of SECOND, a restraint each at its own distance -- a crystal water "
+        "to each heavy atom around it",
+    )
     hold.add_argument(
         "--distance-restraint-shape",
         dest="distance_restraint_shape",
@@ -1485,6 +1503,7 @@ def restore_settings(args, path) -> None:
     # the springs are forces of system.xml too: a resumed run keeps the ones it has
     for key in ("distance_restraints", "distance_restraint_kJ", "distance_restraint_nm",
                 "distance_restraint_shape", "distance_restraint_flat_nm",
+                "distance_restraint_between",
                 "distance_restraint_reference", "position_restraints",
                 "position_restraint_kJ", "position_restraint_scaling"):  # fmt: skip
         if key in args.specified and getattr(args, key) != saved.get(key, DEFAULTS[key]):
@@ -1607,14 +1626,18 @@ seed = 0
 repulsion_distance_nm = 0.5
 repulsion_kJ = 500.0
 
-# Harmonic springs, E = k/2 (r - r0)^2, between every atom of the first selection
-# and every atom of the second, one [first, second] per set (one per water, say).
-# Selected on the built system, so by chain/resid/name, not index. r0 is each
-# pair's starting distance unless distance_restraint_nm gives one length.
+# A restraint on the distance between what two selections pick, one [first, second]
+# per set: between their centres of mass when one picks several atoms.  A harmonic
+# spring, E = k/2 (r - r0)^2, unless distance_restraint_shape says otherwise.
+# Selected on the built system, so by chain/resid/name, not index. r0 is the
+# starting distance unless distance_restraint_nm gives one length.
 # distance_restraints = [["resname HOH and resid 301 and name O",
 #                         "protein and noh and within 3.5 of (resname HOH and resid 301)"]]
 distance_restraint_kJ = 1000.0
 # distance_restraint_nm = 0.28
+# The distance is between the selections' centres of mass ("com"), or with "atoms"
+# between every atom of one and every atom of the other.
+# distance_restraint_between = "atoms"
 # A flat bottom (no force within this of r0) and what is paid past it: "harmonic",
 # or "linear", a constant pull of distance_restraint_kJ kJ/mol/nm.
 # distance_restraint_flat_nm = 0.5

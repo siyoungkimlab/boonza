@@ -445,6 +445,53 @@ def test_a_distance_restraint_can_be_flat_bottomed_and_linear():
         energy(2.0, shape="cubic")
 
 
+def test_a_distance_restraint_of_several_atoms_is_between_centres_of_mass():
+    """A selection of several atoms is held by its centre of mass: one restraint a set,
+    the pull shared among the group's atoms by their masses -- not a spring from every
+    atom of one to every atom of the other, which --distance-restraint-between atoms is."""
+    import openmm as mm
+
+    s = boonza.peptide("AAAAA")
+    pair = [["resid 1 and noh", "resid 5 and noh"]]
+    system = _particles(s.natoms)
+    for i, name in enumerate(s.atoms["name"].tolist()):
+        system.setParticleMass(i, {"H": 1.008, "C": 12.011, "N": 14.007, "O": 15.999}[str(name)[0]])
+    (rec,) = restraints.add_distance_restraints(system, s, pair, 20.0, r0_nm=0.3, shape="linear",
+                                                flat_nm=0.1, between="com")  # fmt: skip
+    (force,) = [f for f in system.getForces() if isinstance(f, mm.CustomCentroidBondForce)]
+    assert force.getNumBonds() == 1 and force.getNumGroups() == 2
+    mass = np.array([system.getParticleMass(i)._value for i in range(s.natoms)])
+
+    def centre(sel):
+        ids = s.select(sel).ids
+        return (s.positions[ids] * mass[ids, None]).sum(axis=0) / mass[ids].sum() / 10.0
+
+    r = float(np.linalg.norm(centre(pair[0][1]) - centre(pair[0][0])))
+    assert rec["start_nm"] == pytest.approx(r, abs=1e-4) and r > 0.5
+    assert rec["atoms1"] == len(s.select(pair[0][0]).ids) > 1 and rec["between"] == "com"
+    want = 20.0 * (r - 0.3 - 0.1 - restraints.LINEAR_ONSET / 2)
+    assert _energy(system, s.positions) == pytest.approx(want, rel=1e-5)
+
+    # by default r0 is where the centres start, and a fresh system feels nothing
+    fresh = _particles(s.natoms)
+    for i in range(s.natoms):
+        fresh.setParticleMass(i, float(mass[i]))
+    (rec,) = restraints.add_distance_restraints(fresh, s, pair, 1000.0, between="com")
+    assert rec["r0_nm"] == rec["start_nm"] and rec["k_kJ_per_nm2"] == 1000.0
+    assert _energy(fresh, s.positions) == pytest.approx(0.0, abs=1e-6)
+    # every atom to every atom is still there to ask for, and is what the function does unasked
+    each = restraints.add_distance_restraints(_particles(s.natoms), s, pair, 1000.0)
+    assert len(each) == len(s.select(pair[0][0]).ids) * len(s.select(pair[0][1]).ids)
+    with pytest.raises(ValueError, match="pick the same atoms"):
+        same = [["resid 1", "resid 1"]]
+        restraints.add_distance_restraints(_particles(s.natoms), s, same, 1.0, between="com")
+    # the command's default is the centre of mass
+    assert config.DEFAULTS["distance_restraint_between"] == "com"
+    args = parse_arguments(["x.pdb", "--distance-restraint", "resid 1", "resid 5",
+                            "--distance-restraint-between", "atoms"])  # fmt: skip
+    assert args.distance_restraint_between == "atoms"
+
+
 def test_a_linear_distance_restraint_is_asked_its_pull(capsys):
     """Its k is a force, kJ/mol/nm: the default is a spring's stiffness and would be a
     pull of 1000, so the linear shape has to be given one."""
