@@ -201,6 +201,10 @@ def force_field(name: str = "martini3001"):
     return ff
 
 
+#: The folder, beside a saved ``topol.top``, of the files it includes.
+TOPOLOGY_FOLDER = "topol"
+
+
 def _nonbonded(martini_itp, martini: int = 3):
     """The Martini parameter file to include: the one given, or the one carried
     for that version of Martini."""
@@ -254,19 +258,39 @@ class Martinized:
     def itp(self, k: int = 0, serial_resids: bool = False) -> str:
         return _write_itp(self.molecules[k], self.names[k], serial_resids)
 
-    def top(self, martini_itp=None) -> str:
+    def _parameter_files(self, martini_itp=None) -> list:
+        """The files of parameters the topology includes and does not write itself:
+        Martini's own, the lipids', and for Martini 2 its ions."""
+        files = [_nonbonded(martini_itp, self.martini), *self.includes]
+        if any(c for _, c in self.solvent) and self.martini != 3:
+            files.append(_solvent_include(self.martini))
+        return files
+
+    def _carried(self, martini_itp=None) -> bool:
+        """Whether those files can be copied beside the topology: each is there to
+        copy, and no two have one name."""
+        files = [Path(f) for f in self._parameter_files(martini_itp)]
+        return all(f.is_file() for f in files) and len({f.name for f in files}) == len(files)
+
+    def top(self, martini_itp=None, folder: str = "", carried: bool = True) -> str:
+        """The topology.  ``folder``: where, beside it, the files it includes are;
+        the parameter files too, by their names alone, when copies of them are
+        ``carried`` there.  Otherwise they are named by where they are."""
         from .go import ATOMTYPES_ITP, GO_DEFINE, NBPARAMS_ITP
 
+        at = f"{folder}/" if folder else ""
+        named = (lambda p: at + Path(p).name) if folder and carried else str
         # the define switches on Martini's own virtual-site block, and the two
         # files have to come before the molecule that uses their types
         lines = [GO_DEFINE] if self.go else []
-        lines += [f'#include "{_nonbonded(martini_itp, self.martini)}"']
+        lines += [f'#include "{named(_nonbonded(martini_itp, self.martini))}"']
         if self.go:
-            lines += [f'#include "{ATOMTYPES_ITP}"', f'#include "{NBPARAMS_ITP}"']
-        lines += [f'#include "{p}"' for p in self.includes]
-        lines += [f'#include "{n}.itp"' for n in self.names]
+            lines += [f'#include "{at}{ATOMTYPES_ITP}"', f'#include "{at}{NBPARAMS_ITP}"']
+        lines += [f'#include "{named(p)}"' for p in self.includes]
+        lines += [f'#include "{at}{n}.itp"' for n in self.names]
         if any(c for _, c in self.solvent):  # a list of zero counts is no solvent
-            lines.append(f'#include "{_solvent_include(self.martini)}"')
+            solvent = _solvent_include(self.martini)
+            lines.append(f'#include "{at + solvent if self.martini == 3 else named(solvent)}"')
         lines += ["", "[ system ]", "Martini system", "", "[ molecules ]"]
         lines += [f"{n} {c}" for n, c in zip(self.names, self.molecule_copies, strict=True)]
         lines += [f"{n} {c}" for n, c, _ in self.lipids]
@@ -274,13 +298,17 @@ class Martinized:
         return "\n".join(lines) + "\n"
 
     def save(self, directory, martini_itp=None, system=None) -> Path:
-        """Write ``topol.top``, one ``.itp`` per molecule (``solvent.itp`` for
-        water and ions), ``cg.dms`` and ``cg.gro``; returns the top.
+        """Write ``topol.top``, ``cg.dms``, ``cg.gro`` and a folder ``topol``
+        of every file the topology includes; returns the top.
 
-        ``topol.top`` includes ``martini_itp``, the file boonza carries for
-        this version of Martini when none is given, so that GROMACS can
-        resolve it as written.  ``solvent.itp`` is written for Martini 3
-        only: Martini 2 defines its water and ions upstream.
+        In ``topol``: one ``.itp`` per molecule, ``solvent.itp`` for water and
+        ions (Martini 3 only: Martini 2 defines them upstream), and a copy of
+        each parameter file -- ``martini_itp``, the one boonza carries for this
+        version of Martini when none is given, and the lipids'.  The topology
+        names them all as ``topol/NAME``, so the folder is whole: it can be
+        copied to another machine and run there, by boonza or by GROMACS,
+        whatever boonza that machine has.  A parameter file that is not there
+        to copy (a name to be resolved elsewhere) is named as it was given.
 
         The coordinates go out twice over: ``cg.dms`` holds them as they are,
         with the chains the beads came from, and is what boonza reads back;
@@ -292,7 +320,7 @@ class Martinized:
         from ..io import GromacsError
         from ..io import save as save_structure
 
-        top = self._write_topology(directory, martini_itp)
+        top = self._write_topology(directory, martini_itp, folder=TOPOLOGY_FOLDER)
         if system is None:
             try:
                 system = self.system(martini_itp)
@@ -378,25 +406,35 @@ class Martinized:
             s.ct(c).name = VIEWING_MARK
         return s
 
-    def _write_topology(self, directory, martini_itp=None, serial_resids: bool = False) -> Path:
+    def _write_topology(self, directory, martini_itp=None, serial_resids: bool = False,
+                        folder: str = "") -> Path:  # fmt: skip
         """The topology, its molecules and the .gro, without building a system:
-        what :meth:`system` needs to read its parameters back."""
-        d = Path(directory)
-        d.mkdir(parents=True, exist_ok=True)
+        what :meth:`system` needs to read its parameters back.  ``folder``: the
+        files the topology includes go in it, the parameter files copied there."""
+        import shutil
+
+        top = Path(directory)
+        top.mkdir(parents=True, exist_ok=True)
+        carried = bool(folder) and self._carried(martini_itp)
+        d = top / folder if folder else top
+        d.mkdir(exist_ok=True)
+        if carried:
+            for f in self._parameter_files(martini_itp):
+                shutil.copyfile(f, d / Path(f).name)
         if self.go:
             from .go import ATOMTYPES_ITP, CONTACTS_OUT, NBPARAMS_ITP
 
             (d / ATOMTYPES_ITP).write_text(self.go.atomtypes, encoding="utf-8")
             (d / NBPARAMS_ITP).write_text(self.go.nbparams, encoding="utf-8")
             if self.go.contact_map:  # a map boonza computed is worth keeping
-                (d / CONTACTS_OUT).write_text(self.go.contact_map, encoding="utf-8")
+                (top / CONTACTS_OUT).write_text(self.go.contact_map, encoding="utf-8")
         for k, name in enumerate(self.names):
             (d / f"{name}.itp").write_text(self.itp(k, serial_resids), encoding="utf-8")
         if any(c for _, c in self.solvent) and self.martini == 3:
             (d / "solvent.itp").write_text(SOLVENT_ITP, encoding="utf-8")
-        (d / "topol.top").write_text(self.top(martini_itp), encoding="utf-8")
-        (d / "cg.gro").write_text(self._gro(), encoding="utf-8")
-        return d / "topol.top"
+        (top / "topol.top").write_text(self.top(martini_itp, folder, carried), encoding="utf-8")
+        (top / "cg.gro").write_text(self._gro(), encoding="utf-8")
+        return top / "topol.top"
 
     def system(self, martini_itp=None):
         """The beads as a boonza System, with the Martini force field of

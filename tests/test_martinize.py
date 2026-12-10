@@ -383,7 +383,7 @@ def test_the_beads_run_in_openmm(tmp_path):
     assert np.isfinite(energies["total"])
     saved = m.save(tmp_path / "out", martini_itp="martini_v3.0.0.itp")
     assert '#include "martini_v3.0.0.itp"' in saved.read_text(encoding="utf-8")
-    assert (tmp_path / "out" / "molecule_0.itp").exists()
+    assert (tmp_path / "out" / "topol" / "molecule_0.itp").exists()
     assert (tmp_path / "out" / "cg.gro").exists()
 
 
@@ -391,9 +391,18 @@ def test_the_command_line(tmp_path, capsys):
     out = tmp_path / "cg"
     assert main(["martinize", str(DATA / "1HHO.pdb"), str(out), "--elastic"]) == 0
     assert "2 molecules, 680 beads" in capsys.readouterr().out
-    assert {p.name for p in out.iterdir()} == {"topol.top", "molecule_0.itp", "molecule_1.itp",
-                                               "cg.gro", "cg.dms"}  # fmt: skip
-    rubber = [line for line in (out / "molecule_0.itp").read_text(encoding="utf-8").splitlines()
+    # the topology, the coordinates, and a folder of every file the topology includes:
+    # the molecules and a copy of Martini's own parameters, so the folder is whole
+    assert {p.name for p in out.iterdir()} == {"topol.top", "topol", "cg.gro", "cg.dms"}
+    assert {p.name for p in (out / "topol").iterdir()} == {"molecule_0.itp", "molecule_1.itp",
+                                                           "martini_v3.0.0.itp"}  # fmt: skip
+    includes = [line for line in (out / "topol.top").read_text(encoding="utf-8").splitlines()
+                if line.startswith("#include")]  # fmt: skip
+    assert includes == ['#include "topol/martini_v3.0.0.itp"', '#include "topol/molecule_0.itp"',
+                        '#include "topol/molecule_1.itp"']  # fmt: skip
+    assert boonza.load(out / "topol.top", coordinates=out / "cg.gro").natoms == 680
+    first = (out / "topol" / "molecule_0.itp").read_text(encoding="utf-8")
+    rubber = [line for line in first.splitlines()
               if line.endswith(" 700")]  # fmt: skip
     assert rubber
 
@@ -776,7 +785,8 @@ def test_a_bilayer_is_built_by_boonza_md(toy_lipids, tmp_path):
     assert {"TLP", "STR", "W"} <= names
     # --gromacs: the bilayer in GROMACS's form as well as in the cg.dms a run reads
     written = {p.name for p in (tmp_path / "martini").iterdir()}
-    assert written == {"topol.top", "solvent.itp", "cg.gro", "cg.dms"}
+    assert written == {"topol.top", "topol", "cg.gro", "cg.dms"}
+    assert "solvent.itp" in {p.name for p in (tmp_path / "martini" / "topol").iterdir()}
 
 
 def test_a_rectangular_bilayer_keeps_both_edges(toy_lipids, tmp_path):
@@ -841,7 +851,9 @@ def test_martinizing_needs_no_parameter_file(tmp_path):
         for x in top.read_text(encoding="utf-8").splitlines()
         if x.startswith("#include")
     ]
-    assert Path(included[0]).is_file() and Path(included[0]).name == NONBONDED
+    # by a path from the topology's own folder, which holds a copy of it
+    assert (top.parent / included[0]).is_file() and Path(included[0]).name == NONBONDED
+    assert included[0] == f"topol/{NONBONDED}"
 
 
 def test_martini_2_membranes_are_solvated_with_martini_2_water(tmp_path):
@@ -859,12 +871,13 @@ def test_martini_2_membranes_are_solvated_with_martini_2_water(tmp_path):
 
     top = Path(m.save(tmp_path / "cg")).read_text(encoding="utf-8")
     included = [x.split('"')[1] for x in top.splitlines() if x.startswith("#include")]
+    assert all(x.startswith("topol/") for x in included)  # copies, in the folder
     assert Path(included[0]).name == NONBONDED_FOR[2]
     assert Path(included[-1]).name == IONS_FOR[2]
     # Martini 2 defines W itself: writing one would be a duplicate moleculetype
     assert "solvent.itp" not in top
-    assert not (tmp_path / "cg" / "solvent.itp").exists()
-    assert all(Path(p).is_file() for p in included)
+    assert not (tmp_path / "cg" / "topol" / "solvent.itp").exists()
+    assert all((tmp_path / "cg" / p).is_file() for p in included)
 
     s = m.system()  # and it loads, with Martini 2's bead types
     types = {a["type"] for a in s.atoms}
@@ -1481,7 +1494,8 @@ def test_a_topology_written_on_another_machine_finds_boonzas_files_here(tmp_path
     built.save(tmp_path, system=built.system())
     top = tmp_path / "topol.top"
     here = str(Path(boonza.__file__).parent)
-    text = top.read_text(encoding="utf-8")
+    # as boonza wrote it before the folder carried its own copies
+    text = built.top().replace('"molecule', '"topol/molecule').replace('"solvent', '"topol/solvent')
     assert here in text
     top.write_text(text.replace(here, "/home/someone/else/src/boonza"), encoding="utf-8")
     again = boonza.load(top, coordinates=tmp_path / "cg.gro")

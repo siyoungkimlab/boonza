@@ -1851,7 +1851,7 @@ def _martinize(args) -> int:
         f"{'; ' + water if water else ''}) and cg.gro; it includes {_where(itp)}"
     )
     if m.go:
-        files = "go_atomtypes.itp and go_nbparams.itp"
+        files = "topol/go_atomtypes.itp and topol/go_nbparams.itp"
         if m.go.contact_map:
             rows = sum(1 for line in m.go.contact_map.splitlines() if line.startswith("R "))
             files += f", the {rows} residue pairs it read in go_contacts.out"
@@ -2300,7 +2300,9 @@ def _parser() -> argparse.ArgumentParser:
 
     q = sub.add_parser("martinize", help="Martini beads and topology for proteins, as martinize2")
     q.add_argument("input", help="all-atom structure (hydrogens, if present, set protonation)")
-    q.add_argument("output", help="directory for topol.top, molecule_N.itp and cg.gro")
+    q.add_argument(
+        "output", help="directory for topol.top, cg.gro and topol/, the files the topology includes"
+    )
     q.add_argument("--model", default="martini3", choices=("martini3", "martini2"),
                    help="which Martini to build (default martini3)")  # fmt: skip
     q.add_argument("--selection", default="protein", help="atoms to coarse-grain")
