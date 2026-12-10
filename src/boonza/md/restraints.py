@@ -16,6 +16,8 @@ import math
 
 import numpy as np
 
+from .config import DISTANCE_RESTRAINT_SHAPES
+
 FOURIER_TERMS = 6
 
 
@@ -383,8 +385,24 @@ def add_repulsion(omm_system, s, selection: str, distance_nm: float, k_kj: float
     return len(molecules)
 
 
+#: nm over which a linear restraint's force comes on, from nothing to k: a force that
+#: is there all at once at the edge of the flat bottom is a kick at every crossing.
+LINEAR_ONSET = 0.01
+
+
+def restraint_energy(shape: str) -> str:
+    """The energy of a distance restraint as OpenMM reads it, in r and the per-bond
+    r0, k and flat: d = max(0, |r - r0| - flat) is how far past the flat bottom."""
+    d = "d = max(0, abs(r - r0) - flat)"
+    if shape == "harmonic":
+        return f"0.5*k*d^2; {d}"
+    s = LINEAR_ONSET  # a parabola to s, the line it is tangent to after
+    return f"k*(step(d - {s!r})*(d - {s / 2!r}) + step({s!r} - d)*d^2/{2 * s!r}); {d}"
+
+
 def add_distance_restraints(omm_system, s, pairs, k_kj: float, r0_nm=None,
-                            reference=None) -> list[dict]:  # fmt: skip
+                            reference=None, shape: str = "harmonic",
+                            flat_nm: float = 0.0) -> list[dict]:  # fmt: skip
     """Hold atoms of one selection to atoms of another with harmonic springs.
 
     For each ``(first, second)`` in ``pairs``, every atom ``first`` picks is
@@ -395,6 +413,13 @@ def add_distance_restraints(omm_system, s, pairs, k_kj: float, r0_nm=None,
     residue and name: :func:`reference_distances`) when that is given, else
     each pair's distance in ``s`` (the built system, before minimization).
     ``k`` is in kJ/mol/nm^2.
+
+    ``flat_nm`` gives the restraint a flat bottom: nothing while r is within it of
+    r0, and past it the energy of d = |r - r0| - flat.  ``shape`` is what that
+    energy is: ``"harmonic"``, k/2 d^2, or ``"linear"``, k d with ``k`` in
+    kJ/mol/nm -- a constant pull back however far the pair has gone, where a
+    spring's grows without end; it comes on over the first 0.01 nm
+    (:data:`LINEAR_ONSET`) and is k after.
 
     The springs are a force of the OpenMM system, as the elastic network's are,
     and no part of the topology: a held pair keeps its nonbonded interactions,
@@ -411,8 +436,20 @@ def add_distance_restraints(omm_system, s, pairs, k_kj: float, r0_nm=None,
 
         box = np.array([v.value_in_unit(unit.nanometer)
                         for v in omm_system.getDefaultPeriodicBoxVectors()], float)  # fmt: skip
-    force = mm.HarmonicBondForce()
+    if shape not in DISTANCE_RESTRAINT_SHAPES:
+        raise ValueError(f"distance restraint: a shape is one of "
+                         f"{', '.join(DISTANCE_RESTRAINT_SHAPES)}, not {shape!r}")  # fmt: skip
+    if flat_nm < 0:
+        raise ValueError("distance restraint: a flat bottom has a width, not a negative one")
+    plain = shape == "harmonic" and not flat_nm  # OpenMM's own bond, as it has always been
+    if plain:
+        force = mm.HarmonicBondForce()
+    else:
+        force = mm.CustomBondForce(restraint_energy(shape))
+        for name in ("r0", "k", "flat"):
+            force.addPerBondParameter(name)
     force.setUsesPeriodicBoundaryConditions(periodic)
+    unit_k = "k_kJ_per_nm2" if shape == "harmonic" else "k_kJ_per_nm"
     records: list[dict] = []
     seen: set[tuple[int, int]] = set()
     springs: list[tuple[int, int]] = []
@@ -436,11 +473,16 @@ def add_distance_restraints(omm_system, s, pairs, k_kj: float, r0_nm=None,
             d = _minimum_image(d, box)
         r = float(np.linalg.norm(d))
         r0 = float(r0_nm) if r0_nm is not None else lengths[n] if lengths else r
-        force.addBond(a, b, r0, float(k_kj))
-        records.append({"atom1": a, "label1": _atom_label(s, a),
-                        "atom2": b, "label2": _atom_label(s, b),
-                        "start_nm": round(r, 4), "r0_nm": round(r0, 4),
-                        "k_kJ_per_nm2": float(k_kj)})  # fmt: skip
+        if plain:
+            force.addBond(a, b, r0, float(k_kj))
+        else:
+            force.addBond(a, b, [r0, float(k_kj), float(flat_nm)])
+        record = {"atom1": a, "label1": _atom_label(s, a),
+                  "atom2": b, "label2": _atom_label(s, b),
+                  "start_nm": round(r, 4), "r0_nm": round(r0, 4), unit_k: float(k_kj)}  # fmt: skip
+        if not plain:
+            record.update(shape=shape, flat_nm=float(flat_nm))
+        records.append(record)
     if not records:
         raise ValueError("distance restraint: the selections pick no pair of different atoms")
     force.setName("DistanceRestraints")

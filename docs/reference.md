@@ -1673,7 +1673,7 @@ residue named ``name`` with atoms named C1, C2, ..., H1, ...
 
 ### `boonza.gaff`
 
-### `boonza.gaff2_patch(system: 'System', forcefields=(), *, charges=None, parents=None, gaff: 'str' = '2.11', charge_method: 'str' = 'bcc', charge_geometry: 'str' = 'optimized', amberhome=None, workdir=None, path=None, protein_extent: 'str' = 'matched', draw=None, tag=None, pseudopeptide: 'str' = 'off', pdf=None) -> 'ViparrForcefield'`
+### `boonza.gaff2_patch(system: 'System', forcefields=(), *, charges=None, parents=None, gaff: 'str' = '2.11', charge_method: 'str' = 'bcc', charge_geometry: 'str' = 'optimized', amberhome=None, workdir=None, path=None, protein_extent: 'str' = 'matched', draw=None, tag=None, pseudopeptide: 'str' = 'off', pseudopeptide_partial: 'float | None' = None, pdf=None) -> 'ViparrForcefield'`
 
 A viparr patch with GAFF2 templates for what ``forcefields`` cannot parameterize.
 
@@ -1932,7 +1932,7 @@ replaced water's mass-weighted center, in a new ct: counterions in chain
 ``chain`` and the others in ``chain2``, numbered from 1.  Unlike msys,
 ions get their element mass.
 
-### `boonza.openff_patch(system: 'System', forcefields=(), *, ligandff: 'str' = 'openff-2.2.1', charges=None, charge_model: 'str' = 'auto', charge_method: 'str' = 'bcc', charge_geometry: 'str' = 'optimized', amberhome=None, path=None, tag=None, bound: 'str' = 'raise') -> 'ViparrForcefield'`
+### `boonza.openff_patch(system: 'System', forcefields=(), *, ligandff: 'str' = 'openff-2.2.1', charges=None, charge_model: 'str' = 'auto', charge_method: 'str' = 'bcc', charge_geometry: 'str' = 'optimized', amberhome=None, path=None, tag=None, bound: 'str' = 'raise', pseudopeptide: 'str' = 'off') -> 'ViparrForcefield'`
 
 A viparr patch with OpenFF templates for what ``forcefields`` cannot parameterize.
 
