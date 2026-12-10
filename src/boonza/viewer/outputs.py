@@ -480,6 +480,11 @@ class Viewer:
 
     #: the most numbers a run sends the page to play back (beads x 3 x frames)
     MEMBRANE_PLAYBACK = 1_500_000
+    #: Steps between the barostat's tries at the box in a built membrane's run.  A
+    #: membrane just built has a box to settle -- a sixth of its height to lose -- and
+    #: with a try every 5 steps a POPC bilayer has its area in 5 ns where every 25
+    #: takes 9; every step is no sooner there and costs twice the time.
+    MEMBRANE_BAROSTAT = 5
 
     def run_membrane(self, m: int, nanoseconds: float = 1.0, temperature: float = 310.0,
                      pressure: bool = True, path: bool = True, seed: int = 0,
@@ -517,9 +522,10 @@ class Viewer:
         if pressure and kept["shape"] in ("bilayer", "trilayer"):
             flat = openmm.MonteCarloMembraneBarostat
             omm.addForce(flat(1.0 * u.bar, 0.0 * u.bar * u.nanometer, temperature * u.kelvin,
-                              flat.XYIsotropic, flat.ZFree, 25))  # fmt: skip
+                              flat.XYIsotropic, flat.ZFree, self.MEMBRANE_BAROSTAT))  # fmt: skip
         elif pressure:
-            omm.addForce(openmm.MonteCarloBarostat(1.0 * u.bar, temperature * u.kelvin, 25))
+            omm.addForce(openmm.MonteCarloBarostat(1.0 * u.bar, temperature * u.kelvin,
+                                                   self.MEMBRANE_BAROSTAT))  # fmt: skip
         integrator = openmm.LangevinMiddleIntegrator(temperature * u.kelvin, 1.0 / u.picosecond,
                                                      0.020 * u.picosecond)  # fmt: skip
         if seed:

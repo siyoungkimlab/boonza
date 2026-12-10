@@ -5501,3 +5501,11 @@ def test_the_membrane_report_has_each_leaflets_areas():
     leaf = report["leaflets"][0]
     assert leaf["total_area"] == 1600.0 == leaf["lipid_area"]
     assert leaf["area_per_lipid"] == round(1600.0 / sum(leaf["lipids"].values()), 1)
+
+
+def test_a_built_membranes_run_tries_the_box_every_five_steps():
+    """A membrane just built has its box to settle, and the barostat's usual try every
+    25 steps takes twice the time over it that one every 5 does."""
+    src = (Path(boonza.__file__).parent / "viewer/outputs.py").read_text(encoding="utf-8")
+    assert viewer.Viewer.MEMBRANE_BAROSTAT == 5
+    assert src.count("self.MEMBRANE_BAROSTAT)") == 2  # the flat barostat and the isotropic one
