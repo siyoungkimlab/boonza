@@ -333,16 +333,33 @@ def _fill(templates, lipid_itps, leaves, labels, height, cell, protein, placed, 
         raise ValueError("no lipid fits: the membrane is too small for what is put in it")
     solute = np.vstack(([prot] if prot is not None else []) + lipids)
     h = height(np.vstack(lipids))
-    w = _tile(np.diag(cell))
-    hw = height(w)
-    w = w[(hw > h.max()) | (hw < h.min())]  # no water inside the membrane
-    w = w[min_dist2(w, solute, CLASH, cell=cell) > CLASH**2]
-    i, j, _ = pairs_within(w, SEAM, cell=cell)
-    gone = np.zeros(len(w), bool)
-    for a, b in zip(i.tolist(), j.tolist(), strict=True):
-        if not gone[a] and not gone[b]:
-            gone[b] = True
-    w = w[~gone]
+    box = np.diag(cell)
+
+    def allowed(w, apart):
+        """Of the water ``w``: what is outside the membrane's core, clear of the
+        lipids and the protein, and ``apart`` from the water before it in ``w``."""
+        hw = height(w)
+        # water reaches among the head groups, as far in as the phosphates
+        w = w[(hw > h.max() - HEADS) | (hw < h.min() + HEADS)]
+        w = w[min_dist2(w, solute, CLASH, cell=cell) > CLASH**2]
+        i, j, _ = pairs_within(w, apart, cell=cell)
+        gone = np.zeros(len(w), bool)
+        for a, b in zip(i.tolist(), j.tolist(), strict=True):
+            if not gone[a] and not gone[b]:
+                gone[b] = True
+        return w[~gone]
+
+    w = allowed(_tile(box), SEAM)
+    # Water cut out of a box of water leaves a layer of nothing on everything it was
+    # cut around, and a membrane is two faces as wide as the box: an eighth of the
+    # water short, which a run makes up by drawing the box in -- sideways too, and the
+    # lipids take tens of nanoseconds to push it out again.  So the holes are filled,
+    # from the same water moved over: a bead goes in wherever none is near.
+    for shift in FILL_SHIFTS:
+        more = allowed((_tile(box) + np.asarray(shift) * FILL) % box, FILL)
+        if len(more):
+            more = more[min_dist2(more, w, FILL, cell=cell) > FILL**2]
+            w = np.vstack([w, more])
 
     copies = len(placed)
     charge = 0.0 if protein is None else copies * sum(
@@ -423,6 +440,15 @@ def _areas(local, reach: float, lift: float = 0.0) -> list[float]:
     if local is None:
         return [0.0, 0.0]
     return [_footprint(local, lift, lift + reach), _footprint(local, -lift - reach, -lift)]
+
+
+#: How far in from a leaflet's outermost bead water is put: to about its phosphates.
+HEADS = 5.0
+#: The least distance (Å) from a water bead to one added to fill a hole -- bulk
+#: Martini water has its first neighbours at 4.7 -- and the ways the water is moved
+#: over to find the holes, in units of it.
+FILL = 4.3
+FILL_SHIFTS = ((0.5, 0.5, 0.5), (0.5, 0.0, 0.25), (0.0, 0.5, 0.75), (0.25, 0.25, 0.0))
 
 
 #: Å^3 a bead takes in a liquid of chains, by size (regular, small, tiny): what the

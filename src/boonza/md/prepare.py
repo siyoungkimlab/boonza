@@ -727,7 +727,7 @@ def build_martini_system(args, workdir: Path, log=print, check=None) -> tuple[Sy
     mode = getattr(args, "solvate", "box")
     mode = {True: "box", False: "none"}.get(mode, mode)
     path = Path(args.input_structure) if args.input_structure else None
-    lipid_itps = args.lipid_itp or [str(p) for p in mt.parameters(*mt.LIPIDS_FOR[version])]
+    lipid_itps = mt.lipid_files(version, args.lipid_itp)
 
     if path is not None and path.suffix.lower() in (".top", ".itp"):
         if "solvate" in getattr(args, "specified", ()) and mode != "none":

@@ -5954,7 +5954,8 @@ export function setupUI(app) {
   const MEMBRANE_SHAPES = [["bilayer", "Bilayer (flat)"], ["trilayer", "Trilayer (lipid droplet)"], ["vesicle", "Sphere (vesicle)"], ["tube", "Cylinder (tube)"]];
   // the resolutions: an all-atom membrane is to be built in Martini 3, equilibrated and
   // mapped back, which is not written yet, so it is listed and cannot be chosen
-  const MEMBRANE_MODELS = [["aa", "All-atom (not yet)"], ["martini2", "Martini 2"], ["martini3", "Martini 3"]];
+  const MEMBRANE_MODELS = [["aa", "All-atom (not yet)"], ["martini2", "Martini 2"], ["martini3", "Martini 3"],
+                           ["martini3.lipidome", "Martini 3, lipidome"]];
   // a Martini bead's kind is the letter of its type after the size (S, T): what the
   // drawing of a lipid is coloured by
   const BEAD_KINDS = { Q: ["#e8a33d", "charged"], P: ["#4a90d9", "polar"], N: ["#5fb878", "intermediate"],
@@ -6049,7 +6050,9 @@ export function setupUI(app) {
         app.rebuild();
       };
       on.onchange = d.oninput = guides;
-      body.append(row(what("Shape"), pick(MEMBRANE_SHAPES, mb.shape, v => { mb.shape = v; mb.report = null; })),
+      body.append(row(what("Shape"), pick(MEMBRANE_SHAPES, mb.shape, v => { mb.shape = v; mb.report = null;
+                    // the neutral lipids of a trilayer are the lipidome's
+                    if (v === "trilayer" && mb.model === "martini3") { mb.model = "martini3.lipidome"; mb.shown = null; } })),
                   row(what("Resolution"), pick(MEMBRANE_MODELS, mb.model, v => { mb.model = v; mb.report = null; mb.shown = null; })));
       if (flat) {
         body.append(row(what("Size (nm)"), number("x", { placeholder: "fit", min: 3, step: 1 }), " × ",
@@ -6176,7 +6179,7 @@ export function setupUI(app) {
       const box = el("div", {}, t, el("div", { className: "note" },
         `${r.model}, ${r.beads} beads in ${r.box.join(" × ")} nm; ${r.solvent.W} water beads, ${r.solvent.NA} Na⁺, ${r.solvent.CL} Cl⁻.`
         + (r.copies ? " A leaflet the protein takes more of holds fewer lipids, in the shares asked for." : "")
-        + (r.folder ? ` Written to ${r.folder}: boonza md ${r.folder}/topol.top --model ${mb.model}`
+        + (r.folder ? ` Written to ${r.folder}: boonza md ${r.folder}/topol.top --model ${mb.model.split(".")[0]}`
                       + (r.shape === "bilayer" || r.shape === "trilayer" ? " --barostat membrane" : "") + " runs it." : "")));
       return box;
     }

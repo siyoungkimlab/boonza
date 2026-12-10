@@ -33,23 +33,29 @@ from boonza.martini import parameters, NONBONDED, LIPIDS
 
 parameters()  # every file carried
 parameters(NONBONDED)  # martini_v3.0.0.itp
-parameters(*LIPIDS)  # the lipids, and the file naming their bonded parameters
+parameters(*LIPIDS)  # the lipids of the 2021 release
 ```
 
-Martini 3's lipids are the Martini 3 lipidome's (Pedersen et al., ACS Central
-Science 2025, doi:10.1021/acscentsci.5c00755; `params/lipidome`, from
-github.com/Martini-Force-Field-Initiative/M3-Lipid-Parameters, unchanged):
-some 690 of them — sphingomyelins, ceramides, PI, cardiolipin, ether lipids,
+Martini 3's lipids (`LIPIDS`) are the 113 of the 2021 release. The **Martini 3
+lipidome** (Pedersen et al., ACS Central Science 2025,
+doi:10.1021/acscentsci.5c00755; `params/lipidome`, from
+github.com/Martini-Force-Field-Initiative/M3-Lipid-Parameters, unchanged) is
+a second set for the same beads, `martini3.lipidome` (`LIPIDOME_LIPIDS`): some
+690 lipids — sphingomyelins, ceramides, PI, cardiolipin, ether lipids,
 plasmalogens and glycerides beside the PC, PE, PS, PG and PA of every tail —
-with refined bonded parameters. They are what `--solvate membrane`, the
-viewer's Membrane Builder and `LIPIDS` use. The 113 lipids of the 2021 release
-are still carried, as `LIPIDS_2021`, for a run made with them to be made again:
-`--lipid-itp` with `parameters(*LIPIDS_2021)`'s two paths. The two sets are
-not given together, because 86 names are in both, and a name is not always the
-same lipid: DLPC was dilauroyl PC in 2021 and is dilinoleoyl PC (2021's DIPC)
-in the lipidome, and 42 other names moved likewise, so check a lipid's tails
-(the Membrane Builder draws them) before carrying a composition over. 27 of
-the 2021 names are in the lipidome under no name at all.
+with refined bonded parameters. Ask for it by that name: `--lipid-itp
+martini3.lipidome` with `boonza md --solvate membrane`, "Martini 3, lipidome"
+in the viewer's Membrane Builder, `lipid_files("martini3.lipidome")` in
+Python. The protein, water and ions are Martini 3's either way.
+
+The two are kept apart because they are not the same lipids. 86 names are in
+both with other parameters — a lipidome POPC bilayer built here settles at
+61 Å² a lipid in GROMACS (310 K, 100 ns), where the 2021 one is 64 or more —
+and a name is not always the same molecule: DLPC is dilauroyl PC in 2021 and
+dilinoleoyl PC (2021's DIPC) in the lipidome, and 42 other names moved
+likewise, so check a lipid's tails (the Membrane Builder draws them) before
+carrying a composition over. 27 of the 2021 names are in the lipidome under
+no name at all.
 
 The lipidome has no lysolipid. boonza adds one of its own, in
 `boonza_martini3_lysolipids.itp`: `OPS`, 18:1 lysoPS, made of the PS head of
@@ -562,7 +568,9 @@ boonza md receptor_opm.pdb --model martini3 --solvate membrane \
 - **Leaflets.** Each leaflet is a lattice at `area_per_lipid` (60 Å²),
   filled in the ratios given in a random order, with each lipid turned about
   the membrane normal the way that best clears its neighbours. Water fills `water` Å
-  beyond the lipids on each side, then Na⁺ and Cl⁻ neutralize the system and
+  beyond the lipids on each side and reaches in among their heads, to about
+  the phosphates, with the holes that cutting it out of a box of water leaves
+  filled in; then Na⁺ and Cl⁻ neutralize the system and
   add `salt`.
 - **Proteins** come from `martinize`, with the membrane normal along z.
   With `protein_origin` (`--opm`), the protein's z = 0 is the midplane, as
@@ -653,7 +661,8 @@ is (leave `--barostat membrane` out for a vesicle or a tube).
 A **trilayer** is the model of a lipid droplet's surface: two monolayers with
 neutral lipids between them. `bilayer(lipids, {"POPC": 1}, between={"TO": 1},
 separation=60.0)` puts the leaflets 60 Å apart and fills that with triolein
-(`TO`; the lipidome also has `TL`, `TLN`, `TS`, `TP`, `TM`, `TLA` and the
+(`TO`, of the lipidome, which is where the neutral lipids are: build with
+`lipid_files("martini3.lipidome")`; it also has `TL`, `TLN`, `TS`, `TP`, `TM`, `TLA` and the
 diglyceride `DODG`, and `between` takes shares of several). As many molecules
 go in as the volume holds, counted from their beads, so the thickness settles
 by a few percent once the pressure is coupled. They are laid in straight

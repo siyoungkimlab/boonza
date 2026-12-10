@@ -586,7 +586,7 @@ def test_bilayer(toy_lipids, tmp_path):
     nlip = sum(c * len(b) for _, c, b in m.lipids)
     lipids, water = m.positions[:nlip], m.positions[nlip:]
     top, bottom = lipids[:, 2].max(), lipids[:, 2].min()
-    assert not ((water[:, 2] < top - 2) & (water[:, 2] > bottom + 2)).any()  # none inside
+    assert not ((water[:, 2] < top - 5) & (water[:, 2] > bottom + 5)).any()  # none inside
     assert box[2] == pytest.approx(top - bottom + 40.0, abs=2.0)  # water on both sides
     # lipids turned to clear each other: no two molecules' beads overlap
     mol = np.repeat(np.arange(sum(c for _, c, _ in m.lipids)),
@@ -728,7 +728,7 @@ def test_a_vesicle_and_a_tube(toy_lipids, tmp_path):
         n_outer = sum(outer["lipids"].values())
         assert (heads[:n_outer] > radius + 5).all() and (heads[n_outer:] < radius - 5).all()
         water = r[nprot + sum(sizes) : nprot + sum(sizes) + m.solvent[0][1]]
-        assert not ((water > lipids.min() + 2) & (water < lipids.max() - 2)).any()
+        assert not ((water > lipids.min() + 5) & (water < lipids.max() - 5)).any()
         assert (water < radius).any() and (water > radius).any()  # inside it and around it
         # each copy spans the membrane, its center on the midsurface
         for k in range(n):
@@ -802,16 +802,22 @@ def test_the_parameters_come_with_boonza(tmp_path):
     assert len(every) >= 7 and all(p.is_file() for p in every)
     assert parameters(NONBONDED)[0].name == NONBONDED
     assert [p.name for p in parameters(*LIPIDS)] == list(LIPIDS)
-    # Martini 3's lipids are the lipidome's, the file that names their bonded
-    # parameters first; the 2021 release's are still carried, under their own name
-    from boonza.martini import LIPIDS_2021, lipid_templates
+    # Martini 3's lipids are the 2021 release's; the lipidome is a set of its own, the
+    # file that names its bonded parameters first, and the two are never given together
+    from boonza.martini import LIPID_SETS, LIPIDOME_LIPIDS, lipid_files, lipid_templates
 
-    assert LIPIDS[0] == "martini_v3.0.0_ffbonded_v2.itp" and len(LIPIDS) > 25
-    new = lipid_templates(parameters(*LIPIDS))
-    old = lipid_templates(parameters(*LIPIDS_2021))
+    assert LIPIDS == LIPID_SETS["martini3"] and LIPIDOME_LIPIDS == LIPID_SETS["martini3.lipidome"]
+    assert LIPIDOME_LIPIDS[0] == "martini_v3.0.0_ffbonded_v2.itp" and len(LIPIDOME_LIPIDS) > 25
+    new = lipid_templates(parameters(*LIPIDOME_LIPIDS))
+    old = lipid_templates(parameters(*LIPIDS))
     assert len(new) > 600 and len(old) == 113 and {"POPC", "CHOL", "PSM", "POPI"} <= set(new)
-    # a name is not always the same lipid in both: DLPC was dilauroyl, and is dilinoleoyl
+    assert "PSM" not in old and "TO" not in old
+    # a name is not always the same lipid in both: DLPC is dilauroyl, and there dilinoleoyl
     assert len(old["DLPC"].names) == 10 and len(new["DLPC"].names) == 12
+    # the files of a set by its name, as --lipid-itp and the builder take them
+    assert lipid_files(3) == lipid_files("martini3") == [str(p) for p in parameters(*LIPIDS)]
+    assert [Path(p).name for p in lipid_files(3, ["martini3.lipidome"])] == list(LIPIDOME_LIPIDS)
+    assert lipid_files(3, ["mine.itp"]) == ["mine.itp"] and len(lipid_files(2)) == 1
     assert "10.1038" in (parameters(NONBONDED)[0].parent / "README.md").read_text(encoding="utf-8")
     with pytest.raises(FileNotFoundError, match="does not carry"):
         parameters("martini_v2.itp")
@@ -1335,9 +1341,9 @@ def test_a_built_system_keeps_the_numbering_it_was_given(model):
 def test_a_trilayer_is_two_monolayers_around_neutral_lipids():
     """A lipid droplet's surface: the leaflets apart, and what is between them filled
     with as many molecules as the volume holds, none of them in the water."""
-    from boonza.martini import LIPIDS, bilayer, parameters
+    from boonza.martini import LIPIDOME_LIPIDS, bilayer, parameters
 
-    files = parameters(*LIPIDS)
+    files = parameters(*LIPIDOME_LIPIDS)
     m = bilayer(files, {"POPC": 1}, size=60.0, between={"TO": 3, "DODG": 1}, separation=50.0)
     upper, lower, oil = m.membrane["leaflets"]
     assert m.membrane["shape"] == "trilayer" and m.membrane["separation"] == 50.0

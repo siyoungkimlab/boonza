@@ -4415,10 +4415,12 @@ def test_the_membrane_builder_lists_the_lipids_of_the_force_field_it_builds_in()
     popc = three["POPC"]
     assert popc["beads"][:2] == ["NC3", "PO4"] and popc["charge"] == 0
     assert len(popc["xyz"]) == 3 * len(popc["beads"]) == 3 * len(popc["types"])
-    # every bead reached, and the lipidome's one bond more: PO4 to both glycerol beads
-    assert len(popc["bonds"]) == len(popc["beads"])
-    # Martini 3's are the lipidome's: sphingomyelin and PI among several hundred
-    assert len(three) > 600 and {"PSM", "POPI"} <= set(three)
+    assert len(popc["bonds"]) == len(popc["beads"]) - 1  # every bead reached
+    # the lipidome is a resolution of its own: sphingomyelin and PI among several
+    # hundred, and its POPC with one bond more, PO4 to both glycerol beads
+    more = {x["name"]: x for x in v.lipids("martini3.lipidome")}
+    assert len(three) == 113 and len(more) > 600 and {"PSM", "POPI", "TO"} <= set(more)
+    assert "PSM" not in three and len(more["POPC"]["bonds"]) == len(more["POPC"]["beads"])
     assert three["POPS"]["charge"] == -1
     assert three["POPC"]["types"] != two["POPC"]["types"]
     with pytest.raises(ValueError, match="all-atom membrane is not built yet"):
@@ -5425,11 +5427,13 @@ def test_a_built_membrane_is_where_its_guides_were(shape):
 
 
 def test_a_membrane_of_the_lipidomes_lipids_is_built_and_run():
-    """Martini 3's lipids are the 2025 lipidome's: ones the 2021 release had no
-    topology for are built and run like any other."""
+    """The 2025 lipidome is a resolution of its own, "martini3.lipidome": lipids the
+    2021 release has no topology for are built and run like any other."""
     v = viewer.Viewer([])
-    (k,), report = v.build_membrane("bilayer", "martini3", {"POPC": 6, "CHOL": 2, "PSM": 2},
-                                    size=[4.0])  # fmt: skip
+    with pytest.raises(ValueError, match="PSM"):
+        v.build_membrane("bilayer", "martini3", {"POPC": 6, "PSM": 2}, size=[4.0])
+    shares = {"POPC": 6, "CHOL": 2, "PSM": 2}
+    (k,), report = v.build_membrane("bilayer", "martini3.lipidome", shares, size=[4.0])
     assert set(report["leaflets"][0]["lipids"]) == {"POPC", "CHOL", "PSM"}
     out = v.run_membrane(k, nanoseconds=0.004)
     assert np.isfinite(np.asarray(v.session(k).system.positions)).all()
@@ -5441,7 +5445,7 @@ def test_a_trilayer_is_built_and_run_from_the_membrane_builder():
     between the leaflets and how thick it is; built about the origin and run at the
     bilayer's pressure coupling."""
     v = viewer.Viewer([])
-    (k,), report = v.build_membrane("trilayer", "martini3", {"POPC": 1}, size=[5.0],
+    (k,), report = v.build_membrane("trilayer", "martini3.lipidome", {"POPC": 1}, size=[5.0],
                                     between={"TO": 1}, separation=4.0)  # fmt: skip
     assert report["shape"] == "trilayer" and [x["leaflet"] for x in report["leaflets"]] == [
         "upper", "lower", "between"]  # fmt: skip
@@ -5452,7 +5456,7 @@ def test_a_trilayer_is_built_and_run_from_the_membrane_builder():
     now = np.diag(np.asarray(v.session(k).system.cell))
     assert now[0] == pytest.approx(now[1]) and out["energy_after"] < 0
     with pytest.raises(ValueError, match="neutral lipids between"):
-        v.build_membrane("trilayer", "martini3", {"POPC": 1}, size=[5.0])
+        v.build_membrane("trilayer", "martini3.lipidome", {"POPC": 1}, size=[5.0])
     ui = (Path(boonza.__file__).parent / "data/viewer/ui.js").read_text(encoding="utf-8")
     main = (Path(boonza.__file__).parent / "data/viewer/main.js").read_text(encoding="utf-8")
     assert '["trilayer", "Trilayer (lipid droplet)"]' in ui and 'leaflet("between"' in ui

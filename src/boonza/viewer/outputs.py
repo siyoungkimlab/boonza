@@ -113,7 +113,7 @@ class Model:
 
 #: the membranes Build | Membrane Builder makes, and the force fields it makes them in
 MEMBRANE_SHAPES = ("bilayer", "trilayer", "vesicle", "tube")
-MEMBRANE_MODELS = {"martini3": 3, "martini2": 2}
+MEMBRANE_MODELS = {"martini3": 3, "martini3.lipidome": 3, "martini2": 2}
 
 
 def _membrane_model(model: str) -> int:
@@ -130,7 +130,8 @@ def _membrane_lipids(model: str) -> list[str]:
     """The lipid files boonza carries for a builder's model."""
     from .. import martini as mt
 
-    return [str(q) for q in mt.parameters(*mt.LIPIDS_FOR[_membrane_model(model)])]
+    _membrane_model(model)
+    return mt.lipid_files(model)
 
 
 class Viewer:

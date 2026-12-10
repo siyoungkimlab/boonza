@@ -617,7 +617,8 @@ def build_parser(prog: str = "boonza md") -> argparse.ArgumentParser:
     cg.add_argument("--opm", action="store_true",
                     help="the protein's z = 0 is the midplane, as OPM orients it")  # fmt: skip
     cg.add_argument("--lipid-itp", dest="lipid_itp", nargs="+", metavar="ITP",
-                    help="lipid and sterol topologies (default: the carried ones)")  # fmt: skip
+                    help="lipid and sterol topologies (default: the carried ones); "
+                    "martini3.lipidome stands for the Martini 3 lipidome's")  # fmt: skip
     cg.add_argument("--martini-itp", dest="martini_itp", metavar="ITP",
                     help="the Martini parameter file (default: the carried one)")  # fmt: skip
     numbers(cg, [

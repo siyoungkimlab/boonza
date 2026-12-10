@@ -10,20 +10,21 @@ from .solvate import solvate
 
 PARAMETERS = Path(__file__).resolve().parent.parent / "data" / "martini" / "params"
 NONBONDED = "martini_v3.0.0.itp"  # particle definitions and Lennard-Jones interactions
-#: Martini 3's lipids: the Martini 3 lipidome (Pedersen et al., ACS Cent. Sci. 2025,
-#: doi:10.1021/acscentsci.5c00755), some 690 of them.  The file naming the bonded
-#: parameters comes first, since the others use its names.
+#: Martini 3's lipids: the 2021 release, 113 of them.
+LIPIDS = ("martini_v3.0.0_phospholipids_v1.itp", "martini_v3.0_sterols_v1.0.itp")
+#: The Martini 3 lipidome (Pedersen et al., ACS Cent. Sci. 2025,
+#: doi:10.1021/acscentsci.5c00755), some 690 lipids for the same beads: a set of its
+#: own, ``martini3.lipidome``, and never given with ``LIPIDS``.  86 names are in both
+#: with other parameters (a POPC of 61 A^2 a lipid where the 2021 one has 64 or more),
+#: and 43 of those name another molecule: DLPC is dilauroyl there and dilinoleoyl
+#: here.  The file naming the bonded parameters comes first, since the others use its
+#: names; boonza's own additions come last for the same reason -- lysoPS (OPS), built
+#: from the lipidome's blocks and not validated.
 LIPIDOME = PARAMETERS / "lipidome"
 _NAMED = "martini_v3.0.0_ffbonded_v2.itp"
-#: boonza's own additions, built from the lipidome's blocks and not validated: lysoPS
-#: (OPS).  Last, since they use the lipidome's named parameters.
 LYSOLIPIDS = "boonza_martini3_lysolipids.itp"
-LIPIDS = (_NAMED, *sorted(p.name for p in LIPIDOME.glob("*.itp") if p.name != _NAMED),
-          LYSOLIPIDS)  # fmt: skip
-#: The lipids of the 2021 release, which ``LIPIDS`` was before the lipidome: 113 of
-#: them, 86 under names the lipidome has too with refined parameters -- so the two are
-#: not given together -- and 27 it has not.  For a run made with them to be made again.
-LIPIDS_2021 = ("martini_v3.0.0_phospholipids_v1.itp", "martini_v3.0_sterols_v1.0.itp")
+LIPIDOME_LIPIDS = (_NAMED, *sorted(p.name for p in LIPIDOME.glob("*.itp") if p.name != _NAMED),
+                   LYSOLIPIDS)  # fmt: skip
 #: The versions that can be built, and the files each one is built from.
 VERSIONS = (2, 3)
 NONBONDED_FOR = {3: NONBONDED, 2: "martini_v2.2.itp"}
@@ -32,11 +33,29 @@ NONBONDED_FOR = {3: NONBONDED, 2: "martini_v2.2.itp"}
 #: Martini 3 does not -- its backbone bead changes type with the fold.
 FORCEFIELD_FOR = {3: "martini3001", 2: "martini22"}
 LIPIDS_FOR = {3: LIPIDS, 2: ("martini_v2.0_lipids_all_201506.itp",)}
+#: The sets of lipids by name, as ``--lipid-itp`` and the Membrane Builder take them.
+LIPID_SETS = {"martini3": LIPIDS, "martini3.lipidome": LIPIDOME_LIPIDS, "martini2": LIPIDS_FOR[2]}
 #: Martini 2 defines its water and ions upstream, so boonza includes them
 #: rather than writing moleculetypes that would clash: water comes with
 #: ``martini_v2.2.itp``, the ions from their own file.  Martini 3's nonbonded
 #: file holds no moleculetype at all, so there boonza writes ``solvent.itp``.
 IONS_FOR = {2: "martini_v2.0_ions.itp"}
+
+
+def lipid_files(model, given=None) -> list[str]:
+    """The lipid files to build with: those ``given``, where the name of a set
+    (``martini3.lipidome``) stands for its files, else the set of ``model`` -- a
+    version (2, 3) or a set's name."""
+    if given:
+        out = []
+        for name in given:
+            if str(name) in LIPID_SETS:
+                out += [str(p) for p in parameters(*LIPID_SETS[str(name)])]
+            else:
+                out.append(str(name))
+        return out
+    names = LIPIDS_FOR[model] if model in LIPIDS_FOR else LIPID_SETS[str(model)]
+    return [str(p) for p in parameters(*names)]
 
 
 def version(name) -> int:
@@ -84,10 +103,12 @@ OPENMM_OPTIONS = {
     "lj_shift": True,
 }
 
-__all__ = ["FORCEFIELD_FOR", "IONS_FOR", "LIPIDS", "LIPIDS_2021", "LIPIDS_FOR", "LYSOLIPIDS",
+__all__ = ["FORCEFIELD_FOR", "IONS_FOR", "LIPIDOME_LIPIDS", "LIPIDS", "LIPIDS_FOR",
+           "LIPID_SETS", "LYSOLIPIDS",
            "NONBONDED",
            "contact_map",
            "NONBONDED_FOR", "OPENMM_OPTIONS",
            "PARAMETERS", "VERSIONS", "Martinized", "bilayer", "convert_dssp_to_martini",
-           "equilibrate", "force_field", "lipid_templates", "martinize", "parameters",
+           "equilibrate", "force_field", "lipid_files", "lipid_templates",
+           "martinize", "parameters",
            "solvate", "tube", "version", "vesicle"]  # fmt: skip

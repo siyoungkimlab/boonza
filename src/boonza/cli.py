@@ -1775,13 +1775,11 @@ def _martini_files(args):
     """The parameter files to use: the ones given, else the ones boonza carries
     for the version of Martini asked for."""
 
-    from .martini import LIPIDS_FOR, NONBONDED_FOR, parameters
+    from .martini import NONBONDED_FOR, lipid_files, parameters
 
     version = 2 if getattr(args, "model", "martini3") == "martini2" else 3
     itp = args.martini_itp or str(parameters(NONBONDED_FOR[version])[0])
-    lipids = getattr(args, "lipid_itp", None)
-    if lipids is None:
-        lipids = [str(p) for p in parameters(*LIPIDS_FOR[version])]
+    lipids = lipid_files(version, getattr(args, "lipid_itp", None))
     return itp, lipids
 
 
