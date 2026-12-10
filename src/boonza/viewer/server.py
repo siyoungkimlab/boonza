@@ -56,6 +56,8 @@ The page (``data/viewer``, plain WebGL2, no libraries) only draws.  It asks:
     POST /api/surface_charges {"m": M} -> the force field's charges for the surface
     POST /api/fetch           {"id": PDB ID} -> downloads it (mmCIF) and opens it
     GET  /api/lipids?model=martini3   the lipids that force field has, each with its beads
+    POST /api/membrane_plan   the same body -> {"plan": what building it would come to:
+                              the size, each leaflet's protein area, lipid area, lipids}
     POST /api/membrane        {"shape": bilayer|vesicle|tube, "model": martini3|martini2,
                               "upper": {lipid: share}, "lower", "protein": M, "copies",
                               "distance", "size"|"radius"|"length" (nm), ...} ->
@@ -358,6 +360,14 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if url.path == "/api/fetch":
             self._json({"added": self.viewer.fetch(body["id"]), **self.viewer.listing()})
+            return
+        if url.path == "/api/membrane_plan":
+            # what a build of the same would come to: asked at every change, so no job
+            keys = ("shape", "model", "upper", "lower", "protein", "frame", "copies", "distance",
+                    "size", "radius", "length", "area_per_lipid", "between", "separation",
+                    "numbers")  # fmt: skip
+            given = {k: body[k] for k in keys if body.get(k) is not None}
+            self._json({"plan": self.viewer.plan_membrane(**given)})
             return
         if url.path == "/api/membrane":
             keys = ("shape", "model", "upper", "lower", "protein", "frame", "copies", "distance",

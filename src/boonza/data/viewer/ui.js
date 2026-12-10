@@ -924,6 +924,7 @@ export function setupUI(app) {
     if (!replaying) remember({ edit: m, before: m.state ? snapshot(m) : null });
     const out = await reloadModel(m, topology, was, later);
     if (!later) markBuilderH();  // new hydrogens, and a state built again: mark them once more
+    app.afterReload?.(m);  // atoms have moved: the Membrane Builder plans again around them
     return out;
   };
   // a model just loaded again takes a look its atoms fit (what an edit undone or redone had)
@@ -6055,6 +6056,7 @@ export function setupUI(app) {
                                                 sep: oil ? 10 * (+mb.sep || 0) : 0,
                                                 R: 10 * (+mb.radius || 0), length: 10 * (+mb.length || 0) };
         app.rebuild();
+        showPlan();  // every field that is typed in comes through here
       };
       on.onchange = d.oninput = guides;
       body.append(row(what("Shape"), pick(MEMBRANE_SHAPES, mb.shape, v => { mb.shape = v; mb.report = null;
@@ -6062,8 +6064,12 @@ export function setupUI(app) {
                     if (v === "trilayer" && mb.model === "martini3") { mb.model = "martini3.lipidome"; mb.shown = null; } })),
                   row(what("Resolution"), pick(MEMBRANE_MODELS, mb.model, v => { mb.model = v; mb.report = null; mb.shown = null; })));
       if (flat) {
-        if (mb.numbers) body.append(row(what("Size (nm)"), el("span", { className: "note" },
-          `about ${countedSide().toFixed(1)} × ${countedSide().toFixed(1)}: what the lipids counted out cover, and the protein beside them`)));
+        if (mb.numbers) {
+          // the plan says it exactly, the protein's area counted: this is until it answers
+          mb.sizeNote = el("span", { className: "note" }, `about ${countedSide().toFixed(1)} × ${countedSide().toFixed(1)}`);
+          body.append(row(what("Size (nm)"), mb.sizeNote,
+            el("span", { className: "note" }, ": what the lipids counted out cover, and the protein beside them")));
+        }
         else body.append(row(what("Size (nm)"), number("x", { placeholder: "fit", min: 3, step: 1 }), " × ",
                              number("y", { placeholder: "= x", min: 3, step: 1 })));
         if (oil) body.append(row(what("Between (nm)"), number("sep", { min: 2, step: 1 }),
@@ -6100,7 +6106,11 @@ export function setupUI(app) {
         const box = el("div", { className: "mb-leaflet" }, el("div", { className: "mb-what", style: "width:auto" }, title));
         mb[key].forEach(([name, share], k) => {
           const n = el("input", { type: "number", min: 0, step: 1, value: share, style: "width:48px" });
-          n.onchange = () => { mb[key][k][1] = Math.max(0, +n.value || 0); if (flat && mb.numbers && key !== "between") again(); };
+          n.onchange = n.oninput = () => {
+            mb[key][k][1] = Math.max(0, +n.value || 0);
+            if (flat && mb.numbers && key !== "between") guides();  // the planes are the size the numbers come to
+            else showPlan();
+          };
           const tag = el("span", { className: "mb-lipid", title: "show this lipid" }, name);
           tag.onclick = () => { mb.shown = name; again(); };
           const x = el("button", { title: "take it out" }, "✕");
@@ -6171,8 +6181,10 @@ export function setupUI(app) {
       folder.onchange = () => { mb.folder = folder.value.trim(); };
       body.append(row(what("Area / lipid"), number("apl", { min: 30, step: 1 }), " Å²  water ", number("water", { min: 0.5, step: 0.5 }),
                       " nm  salt ", number("salt", { min: 0, step: 0.05 }), " M"),
-                  row(what("Write to"), folder),
-                  row(button("Build", build, "blue")));
+                  row(what("Write to"), folder));
+      mb.planBox = el("div", { className: "mb-plan" });
+      app.afterReload = showPlan;  // a protein moved or turned against the guides
+      body.append(mb.planBox, row(button("Build", build, "blue")));
       if (mb.report) body.append(reportTable(mb.report));
       const made = builtModel();
       if (made) {
@@ -6234,11 +6246,13 @@ export function setupUI(app) {
         if (out.path) showPath(out.path, m);
       } catch (e) { app.message(e.message, true); }
     }
-    async function build() {
+    // what is asked for as the panel stands: Build's request, and the plan's before it.
+    // {error} when it cannot be built yet.
+    function request() {
       const shares = pairs => Object.fromEntries(pairs.filter(p => p[1] > 0));
       const upper = shares(mb.upper), lower = mb.same ? null : shares(mb.lower);
       if (!Object.keys(upper).length || (lower && !Object.keys(lower).length)) {
-        app.message("a leaflet needs a lipid: find one in the list and add it", true); return;
+        return { error: "a leaflet needs a lipid: find one in the list and add it" };
       }
       const m = mb.protein === "" ? null : state.models[+mb.protein];
       const body = { shape: mb.shape, model: mb.model, upper, lower, protein: m ? m.index : null,
@@ -6249,11 +6263,60 @@ export function setupUI(app) {
                      between: oil ? shares(mb.between) : null, separation: oil ? +mb.sep : null,
                      numbers: flat && mb.numbers };
       if (body.numbers && [upper, lower || {}].some(l => Object.values(l).some(n => n !== Math.round(n)))) {
-        app.message("numbers of lipids are whole: 120 POPC, not 7.5", true); return;
+        return { error: "numbers of lipids are whole: 120 POPC, not 7.5" };
       }
       if (oil && !Object.keys(body.between).length) {
-        app.message("a trilayer needs a neutral lipid between its leaflets: find one (TO is triolein) and add it between", true); return;
+        return { error: "a trilayer needs a neutral lipid between its leaflets: find one (TO is triolein) and add it between" };
       }
+      return { body, m };
+    }
+    // What building it now would come to, under the fields: the size, and each leaflet's
+    // protein area, lipid area and lipids.  Asked again at every change of a field and
+    // whenever the protein is moved or turned, so it is read before Build is clicked.
+    function showPlan() {
+      const box = mb.planBox;
+      if (!box) return;
+      clearTimeout(mb.planTimer);
+      mb.planTimer = setTimeout(async () => {
+        if (!box.isConnected) return;  // the panel was closed, or drawn again with another box
+        const asked = request();
+        if (asked.error) { box.replaceChildren(el("div", { className: "note" }, asked.error)); return; }
+        const ticket = mb.planTicket = (mb.planTicket || 0) + 1;
+        try {
+          const { plan } = await app.post("api/membrane_plan", asked.body);
+          if (ticket !== mb.planTicket || !box.isConnected) return;  // a later change has asked since
+          box.replaceChildren(planTable(plan));
+          if (plan.numbers && plan.size) {  // the size the numbers come to: said above, and the guides' planes
+            if (mb.sizeNote?.isConnected) mb.sizeNote.textContent = plan.size.map(v => v.toFixed(2)).join(" × ");
+            if (state.membrane) { state.membrane.span = plan.size.map(v => 5 * v); app.rebuild(); }
+          }
+        } catch (e) {
+          if (ticket === mb.planTicket && box.isConnected) box.replaceChildren(el("div", { className: "note err" }, e.message));
+        }
+      }, 200);
+    }
+    function planTable(p) {
+      const t = el("table", { className: "mb-report" });
+      const nm2 = a => a || a === 0 ? `${(a / 100).toFixed(1)} nm²` : "—";
+      const names = p.shape === "vesicle" || p.shape === "tube" ? { upper: "outer", lower: "inner" } : {};
+      t.append(el("tr", {}, ...["leaflet", "lipids", "protein area", "lipid area", "total area", "area / lipid"].map(h => el("th", {}, h))));
+      for (const leaf of p.leaflets) {
+        t.append(el("tr", {}, el("td", {}, names[leaf.leaflet] || leaf.leaflet),
+          el("td", {}, `${p.exact ? "" : "≈ "}${leaf.number}: ` + Object.entries(leaf.lipids).map(([n, c]) => `${c} ${n}`).join(", ")),
+          el("td", {}, leaf.protein_area ? nm2(leaf.protein_area) : "—"),
+          el("td", {}, nm2(leaf.lipid_area)), el("td", {}, nm2(leaf.total_area)),
+          el("td", {}, leaf.area_per_lipid ? `${leaf.area_per_lipid.toFixed(1)} Å²` : "—")));
+      }
+      const size = p.size ? `${p.size.map(v => v.toFixed(2)).join(" × ")} nm` : p.shape === "tube" ? `radius ${p.radius / 10} nm, ${p.length / 10} nm long` : `radius ${p.radius / 10} nm`;
+      return el("div", {}, el("div", { className: "mb-what", style: "margin-top:8px;width:auto" }, `Before building: ${size}`), t,
+        el("div", { className: "note" }, p.exact
+          ? "What Build will make of the fields as they are and the protein where it is now; it follows both."
+          : "About what Build will make: on a curved membrane a lipid that would touch the protein is left out, which only placing them tells."));
+    }
+    async function build() {
+      const asked = request();
+      if (asked.error) { app.message(asked.error, true); return; }
+      const { body, m } = asked;
       try {
         const out = await app.busy(`building the ${mb.shape}${m ? ` around ${m.name}` : ""}`, () => app.job("api/membrane", body));
         mb.report = out.report;
