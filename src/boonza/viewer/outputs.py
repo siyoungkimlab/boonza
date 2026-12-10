@@ -126,6 +126,13 @@ def _membrane_model(model: str) -> int:
     return MEMBRANE_MODELS[model]
 
 
+def _membrane_lipids(model: str) -> list[str]:
+    """The lipid files boonza carries for a builder's model."""
+    from .. import martini as mt
+
+    return [str(q) for q in mt.parameters(*mt.LIPIDS_FOR[_membrane_model(model)])]
+
+
 class Viewer:
     """The models a page shows; ``align`` fits each onto the first as it loads."""
 
@@ -368,16 +375,15 @@ class Viewer:
         the force field's own and is read again for each."""
         from .. import martini as mt
 
-        version = _membrane_model(model)
+        itps = _membrane_lipids(model)
         cache = self.__dict__.setdefault("_lipids", {})
-        if version not in cache:
-            itps = [str(q) for q in mt.parameters(*mt.LIPIDS_FOR[version])]
-            cache[version] = [
+        if model not in cache:
+            cache[model] = [
                 {"name": t.name, "charge": round(t.charge, 3), "beads": t.names,
                  "types": t.types, "xyz": np.round(t.xyz, 2).ravel().tolist(),
                  "bonds": [list(b) for b in t.bonds]}
                 for t in mt.lipid_templates(itps).values()]  # fmt: skip
-        return cache[version]
+        return cache[model]
 
     def build_membrane(self, shape: str = "bilayer", model: str = "martini3",
                        upper: dict | None = None, lower: dict | None = None,
@@ -408,7 +414,7 @@ class Viewer:
             raise ValueError(f"a membrane is one of {', '.join(MEMBRANE_SHAPES)}, not {shape!r}")
         if not upper:
             raise ValueError("give the lipids of the membrane, e.g. POPC")
-        itps = [str(q) for q in mt.parameters(*mt.LIPIDS_FOR[version])]
+        itps = _membrane_lipids(model)
         cg = None
         if protein is not None:
             a = self.session(int(protein))

@@ -96,3 +96,16 @@ def test_gromos_structure_matches_mdanalysis():
     assert len(set(s.fragids)) == len(set(a.molnums))
     with pytest.raises(GromacsError, match="bond function type 2"):
         load_top(top, include_dirs=include)  # GROMOS quartic bonds have no msys table
+
+
+def test_a_define_parts_its_name_from_its_value_at_a_tab(tmp_path):
+    """``#define b_x<TAB>1 0.4 7000``: the Martini 3 lipidome writes its named bonded
+    parameters this way, and the name is not ``b_x<TAB>1``."""
+    from boonza.io.gromacs import _Preprocessor
+
+    f = tmp_path / "named.itp"
+    f.write_text("#define b_x\t1 \t0.404\t7000.0\n#define FLAG\n[ bonds ]\n 1 2 b_x\n")
+    pre = _Preprocessor(None, [])
+    pre.read(str(f))
+    assert pre.defines["b_x"].split() == ["1", "0.404", "7000.0"] and pre.defines["FLAG"] == ""
+    assert pre.records == [("bonds", ["1", "2", "1", "0.404", "7000.0"])]

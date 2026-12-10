@@ -118,8 +118,9 @@ class _Preprocessor:
                 elif not active:
                     continue
                 elif word == "define":
-                    name, _, value = arg.partition(" ")
-                    self.defines[name] = value.strip()
+                    # name and value part at any white space: a tab as well as a space
+                    name, *value = arg.split(None, 1)
+                    self.defines[name] = value[0].strip() if value else ""
                 elif word == "undef":
                     self.defines.pop(arg.split()[0], None)
                 elif word == "include":

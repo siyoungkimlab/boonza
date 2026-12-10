@@ -802,6 +802,16 @@ def test_the_parameters_come_with_boonza(tmp_path):
     assert len(every) >= 7 and all(p.is_file() for p in every)
     assert parameters(NONBONDED)[0].name == NONBONDED
     assert [p.name for p in parameters(*LIPIDS)] == list(LIPIDS)
+    # Martini 3's lipids are the lipidome's, the file that names their bonded
+    # parameters first; the 2021 release's are still carried, under their own name
+    from boonza.martini import LIPIDS_2021, lipid_templates
+
+    assert LIPIDS[0] == "martini_v3.0.0_ffbonded_v2.itp" and len(LIPIDS) > 25
+    new = lipid_templates(parameters(*LIPIDS))
+    old = lipid_templates(parameters(*LIPIDS_2021))
+    assert len(new) > 600 and len(old) == 113 and {"POPC", "CHOL", "PSM", "POPI"} <= set(new)
+    # a name is not always the same lipid in both: DLPC was dilauroyl, and is dilinoleoyl
+    assert len(old["DLPC"].names) == 10 and len(new["DLPC"].names) == 12
     assert "10.1038" in (parameters(NONBONDED)[0].parent / "README.md").read_text(encoding="utf-8")
     with pytest.raises(FileNotFoundError, match="does not carry"):
         parameters("martini_v2.itp")

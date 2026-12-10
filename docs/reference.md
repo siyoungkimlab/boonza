@@ -830,8 +830,9 @@ sphere and so keep it from touching a third.
 
 Parameter files that came with boonza, by name; all of them with none.
 
-The Martini 3.0.0 release from cgmartini.nl, unchanged, so that martinizing
-and building a membrane need no separate download, and the Martini 2 files
+The Martini 3.0.0 release from cgmartini.nl and the Martini 3 lipidome
+(``LIPIDS``), unchanged, so that martinizing and building a membrane need
+no separate download, and the Martini 2 files
 for what has not been ported to Martini 3.  The two must not be mixed in
 one system.  Give a path of your own instead wherever one of these is
 taken, to use another version or a lipid boonza does not carry.

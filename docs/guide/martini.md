@@ -33,8 +33,23 @@ from boonza.martini import parameters, NONBONDED, LIPIDS
 
 parameters()  # every file carried
 parameters(NONBONDED)  # martini_v3.0.0.itp
-parameters(*LIPIDS)  # phospholipids and sterols
+parameters(*LIPIDS)  # the lipids, and the file naming their bonded parameters
 ```
+
+Martini 3's lipids are the Martini 3 lipidome's (Pedersen et al., ACS Central
+Science 2025, doi:10.1021/acscentsci.5c00755; `params/lipidome`, from
+github.com/Martini-Force-Field-Initiative/M3-Lipid-Parameters, unchanged):
+some 690 of them — sphingomyelins, ceramides, PI, cardiolipin, ether lipids,
+plasmalogens and glycerides beside the PC, PE, PS, PG and PA of every tail —
+with refined bonded parameters. They are what `--solvate membrane`, the
+viewer's Membrane Builder and `LIPIDS` use. The 113 lipids of the 2021 release
+are still carried, as `LIPIDS_2021`, for a run made with them to be made again:
+`--lipid-itp` with `parameters(*LIPIDS_2021)`'s two paths. The two sets are
+not given together, because 86 names are in both, and a name is not always the
+same lipid: DLPC was dilauroyl PC in 2021 and is dilinoleoyl PC (2021's DIPC)
+in the lipidome, and 42 other names moved likewise, so check a lipid's tails
+(the Membrane Builder draws them) before carrying a composition over. 27 of
+the 2021 names are in the lipidome under no name at all.
 
 Give a path of your own wherever one is taken — `m.system("…/martini_v3.0.0.itp")`,
 `--martini-itp`, `--lipid-itp` — to use another version, or a lipid boonza does
@@ -511,9 +526,9 @@ close.
 proteins, as insane does:
 
 ```python
-from boonza.martini import bilayer
+from boonza.martini import LIPIDS, bilayer, parameters
 
-lipids = ["martini_v3.0.0_phospholipids_v1.itp", "martini_v3.0_sterols_v1.0.itp"]
+lipids = parameters(*LIPIDS)  # or your own .itp files
 m = bilayer(lipids, {"POPC": 7, "CHOL": 3}, size=100.0)  # a 100 Å square membrane
 m = bilayer(lipids, {"POPC": 7, "CHOL": 3}, {"POPC": 5, "POPS": 2, "CHOL": 3})  # asymmetric
 protein = boonza.martinize(boonza.load("receptor_opm.pdb"), elastic=True)

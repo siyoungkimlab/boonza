@@ -4415,7 +4415,10 @@ def test_the_membrane_builder_lists_the_lipids_of_the_force_field_it_builds_in()
     popc = three["POPC"]
     assert popc["beads"][:2] == ["NC3", "PO4"] and popc["charge"] == 0
     assert len(popc["xyz"]) == 3 * len(popc["beads"]) == 3 * len(popc["types"])
-    assert len(popc["bonds"]) == len(popc["beads"]) - 1  # a tree: every bead reached
+    # every bead reached, and the lipidome's one bond more: PO4 to both glycerol beads
+    assert len(popc["bonds"]) == len(popc["beads"])
+    # Martini 3's are the lipidome's: sphingomyelin and PI among several hundred
+    assert len(three) > 600 and {"PSM", "POPI"} <= set(three)
     assert three["POPS"]["charge"] == -1
     assert three["POPC"]["types"] != two["POPC"]["types"]
     with pytest.raises(ValueError, match="all-atom membrane is not built yet"):
@@ -5419,3 +5422,15 @@ def test_a_built_membrane_is_where_its_guides_were(shape):
         if protein is not None:
             assert x[: len(cg.positions)] == pytest.approx(np.asarray(cg.positions), abs=1e-3)
             assert v.session(k).topology()["box_origin"] == list(origin)
+
+
+def test_a_membrane_of_the_lipidomes_lipids_is_built_and_run():
+    """Martini 3's lipids are the 2025 lipidome's: ones the 2021 release had no
+    topology for are built and run like any other."""
+    v = viewer.Viewer([])
+    (k,), report = v.build_membrane("bilayer", "martini3", {"POPC": 6, "CHOL": 2, "PSM": 2},
+                                    size=[4.0])  # fmt: skip
+    assert set(report["leaflets"][0]["lipids"]) == {"POPC", "CHOL", "PSM"}
+    out = v.run_membrane(k, nanoseconds=0.004)
+    assert np.isfinite(np.asarray(v.session(k).system.positions)).all()
+    assert out["energy_after"] < 0
