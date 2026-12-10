@@ -5648,3 +5648,67 @@ def test_a_settling_run_minimizes_quickly_and_says_what_it_is_at():
     out = v.run_membrane(k, nanoseconds=0.01, path=False, progress=progress)
     assert said == ["minimizing", "warming up", "running"]
     assert np.isfinite(out["energy_after"])
+
+
+def test_a_membrane_is_planned_before_it_is_built(tmp_path):
+    """The size, and each leaflet's protein area, lipid area and lipids, are to be read
+    before Build is clicked: the plan is the builder's own arithmetic, so it is what a
+    build then reports -- with shares or numbers, and with the protein wherever it has
+    been moved or turned to, its beads carried along and not mapped again."""
+    from boonza import martini as mt
+
+    path = tmp_path / "helix.pdb"
+    boonza.save(boonza.peptide("L" * 26, conformation="helix"), path)
+    v = viewer.from_paths([str(path)])
+    s = v.session(0)
+    x = np.asarray(s.frame(0)[0], float)
+    c, sn = np.cos(1.3), np.sin(1.3)
+    turn = np.array([[1, 0, 0], [0, c, -sn], [0, sn, c]])
+    lying = ((x - x.mean(0)) @ turn.T).tolist()
+    s.set_positions(list(range(len(x))), lying)  # lengthwise along z = 0 or near it
+
+    def same(plan, report):
+        keys = ("lipids", "protein_area", "lipid_area", "total_area", "area_per_lipid")
+        return [[a[k] for k in keys] for a in plan["leaflets"]] == [
+            [b[k] for k in keys] for b in report["leaflets"][:2]]  # fmt: skip
+
+    shares = {"shape": "bilayer", "model": "martini3", "upper": {"POPC": 7, "CHOL": 3},
+              "protein": 0, "size": [8.0]}  # fmt: skip
+    plan = v.plan_membrane(**shares)
+    assert plan["size"] == [8.0, 8.0] and plan["exact"]
+    assert all(leaf["protein_area"] > 0 and leaf["number"] for leaf in plan["leaflets"])
+    _, report = v.build_membrane(**shares)
+    assert same(plan, report)
+
+    # moved up: more of it in the upper leaflet, less in the lower, and no mapping again
+    calls = []
+    real = mt.martinize
+    mt.martinize = lambda *a, **kw: calls.append(1) or real(*a, **kw)
+    try:
+        s.set_positions(list(range(len(x))), (np.array(lying) + [0, 0, 8.0]).tolist())
+        moved = v.plan_membrane(**shares)
+    finally:
+        mt.martinize = real
+    assert not calls
+    assert moved["leaflets"][0]["protein_area"] > plan["leaflets"][0]["protein_area"]
+    assert moved["leaflets"][1]["protein_area"] < plan["leaflets"][1]["protein_area"]
+    assert moved["leaflets"][0]["number"] < moved["leaflets"][1]["number"]
+    _, report = v.build_membrane(**shares)
+    assert same(moved, report)
+
+    counted = {"shape": "bilayer", "model": "martini3", "upper": {"POPC": 90, "POPS": 10},
+               "lower": {"POPC": 80}, "protein": 0, "numbers": True}  # fmt: skip
+    plan = v.plan_membrane(**counted)
+    _, report = v.build_membrane(**counted)
+    assert same(plan, report) and plan["leaflets"][0]["lipids"] == {"POPC": 90, "POPS": 10}
+    assert plan["size"][0] == pytest.approx(report["box"][0], abs=0.01)
+
+    # a curved one is near, and says so
+    curved = v.plan_membrane(shape="vesicle", model="martini3", upper={"POPC": 1}, protein=0,
+                             radius=6.0)  # fmt: skip
+    assert not curved["exact"] and curved["leaflets"][0]["number"] > curved["leaflets"][1]["number"]
+    # the page asks at every change, and whenever atoms move
+    ui = (Path(boonza.__file__).parent / "data/viewer/ui.js").read_text(encoding="utf-8")
+    assert 'app.post("api/membrane_plan", asked.body)' in ui
+    assert "app.afterReload = showPlan;" in ui and "app.afterReload?.(m);" in ui
+    assert "showPlan();  // every field that is typed in comes through here" in ui

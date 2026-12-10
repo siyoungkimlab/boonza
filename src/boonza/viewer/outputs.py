@@ -491,6 +491,66 @@ class Viewer:
         self.session(k).box_origin = [round(float(v), 3) for v in origin]
         return [k], report
 
+    def plan_membrane(self, shape: str = "bilayer", model: str = "martini3",
+                      upper: dict | None = None, lower: dict | None = None,
+                      protein: int | None = None, frame: int = 0, copies: int = 1,
+                      distance: float | None = None, size=None, radius: float = 8.0,
+                      length: float = 10.0, area_per_lipid: float = 60.0, between=None,
+                      separation: float = 6.0, numbers: bool = False) -> dict:  # fmt: skip
+        """What :meth:`build_membrane` would build of the same arguments, without
+        building it: the size, and each leaflet's protein area, lipid area and lipids
+        (boonza.martini.plan, the builder's own arithmetic), with the protein where it
+        is now.  Quick enough to ask at every change: the protein is coarse-grained
+        once, and its beads are moved with it for as long as it only moves or turns."""
+        from .. import martini as mt
+
+        version = _membrane_model(model)
+        if not upper:
+            raise ValueError("give the lipids of the membrane, e.g. POPC")
+        points = None
+        if protein is not None:
+            a = self.session(int(protein))
+            if a.cg:
+                raise ValueError(f"{self.models[int(protein)].name} is coarse-grained already")
+            points = self._beads(int(protein), int(frame), version)
+        apart = points is not None and int(copies) > 1 and distance is not None
+        xy = [10 * float(v) for v in (size or [])]
+        out = mt.plan(_membrane_lipids(model), shape, upper, lower or None,
+                      size=None if not xy else xy[0] if len(xy) == 1 else tuple(xy[:2]),
+                      numbers=bool(numbers), between=between if shape == "trilayer" else None,
+                      separation=10 * float(separation), radius=10 * float(radius),
+                      length=10 * float(length), area_per_lipid=float(area_per_lipid),
+                      points=points, copies=int(copies),
+                      protein_distance=10 * float(distance) if apart else None)  # fmt: skip
+        if "size" in out:
+            out["size"] = [round(float(v) / 10, 2) for v in out["size"]]  # nm, as it was asked
+        return out
+
+    def _beads(self, m: int, frame: int, version: int) -> np.ndarray:
+        """Where model ``m``'s beads would be, coarse-grained as it stands in ``frame``.
+        Mapping it takes seconds and moving it against the guides changes nothing of
+        the mapping, so the beads are kept with the atoms they were made from and
+        carried by the turn and shift that take those atoms to where they are now;
+        anything else (an edit, another conformation) maps it again."""
+        from .. import martini as mt
+
+        piece = self._piece(m, None, frame)
+        now = np.asarray(piece.positions, float)
+        cache = self.__dict__.setdefault("_bead_cache", {})
+        kept = cache.get((m, version))
+        if kept is not None and kept[0].shape == now.shape:
+            then, beads = kept
+            p, q = then - then.mean(0), now - now.mean(0)
+            u, _, vt = np.linalg.svd(p.T @ q)
+            d = np.sign(np.linalg.det(u @ vt))
+            turn = (u * [1.0, 1.0, d]) @ vt  # then @ turn is now, as near as a turn gets
+            if np.abs(p @ turn - q).max() < 0.01:
+                return (beads - then.mean(0)) @ turn + now.mean(0)
+        cg = mt.martinize(piece, elastic=False, forcefield=mt.FORCEFIELD_FOR[version])
+        beads = np.asarray(cg.positions, float)
+        cache[(m, version)] = (now, beads)
+        return beads
+
     #: the most numbers a run sends the page to play back (beads x 3 x frames)
     MEMBRANE_PLAYBACK = 1_500_000
 

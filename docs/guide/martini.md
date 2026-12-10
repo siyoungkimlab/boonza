@@ -693,6 +693,17 @@ beside it. In the Membrane Builder it is the choice above the lipid lists,
 "shares of each" or "the number of each"; a vesicle and a tube take shares
 only, their size being their radius.
 
+**Before building.** Under the fields the panel says what Build would make of
+them as they stand: the size, and for each leaflet the area the protein covers
+in it, the area left to the lipids, how many lipids that holds and of which
+kinds, and the area each has. It is asked again at every change of a field and
+whenever the protein is moved or turned against the guides, so a tilt that
+puts more of the protein in one leaflet shows at once as fewer lipids there.
+The numbers are the builder's own (`boonza.martini.plan`), so for a flat
+membrane they are what the build then reports; for a vesicle or a tube they
+are near, and marked ≈, since a lipid that would touch the protein there is
+left out, which only placing them tells.
+
 A **trilayer** is the model of a lipid droplet's surface: two monolayers with
 neutral lipids between them. `bilayer(lipids, {"POPC": 1}, between={"TO": 1},
 separation=60.0)` puts the leaflets 60 Å apart and fills that with triolein

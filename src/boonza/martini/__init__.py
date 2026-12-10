@@ -4,7 +4,7 @@ from pathlib import Path
 
 from .build import Martinized, convert_dssp_to_martini, force_field, martinize
 from .md import equilibrate, in_the_box, settle
-from .membrane import bilayer, lipid_templates, membrane, tube, vesicle
+from .membrane import bilayer, lipid_templates, membrane, plan, tube, vesicle
 from .rcsu import contact_map
 from .solvate import solvate
 
@@ -110,5 +110,5 @@ __all__ = ["FORCEFIELD_FOR", "IONS_FOR", "LIPIDOME_LIPIDS", "LIPIDS", "LIPIDS_FO
            "NONBONDED_FOR", "OPENMM_OPTIONS",
            "PARAMETERS", "VERSIONS", "Martinized", "bilayer", "convert_dssp_to_martini",
            "equilibrate", "force_field", "in_the_box", "lipid_files", "lipid_templates",
-           "martinize", "membrane", "parameters",
+           "martinize", "membrane", "plan", "parameters",
            "settle", "solvate", "tube", "version", "vesicle"]  # fmt: skip

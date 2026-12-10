@@ -376,6 +376,140 @@ def _between(templates, between: dict, lx, ly, mid, separation):
     return leaves
 
 
+def _flat(local, upper, lower, size, numbers, area_per_lipid, copies, protein_distance,
+          reach, lift, overlap) -> dict:  # fmt: skip
+    """What a flat membrane comes to before a lipid is placed: its x and y, the lattice,
+    the area the protein takes of each leaflet and how many lipids each then holds
+    (``limits``; None where a leaflet takes every site).  :func:`bilayer` builds from
+    it and :func:`plan` reports it, so what is promised is what is built."""
+    nx = int(np.ceil(np.sqrt(copies)))
+    ny = int(np.ceil(copies / nx))
+    need = None
+    if local is not None and (copies > 1 or protein_distance is not None):
+        width = 2 * float(np.hypot(local[:, 0], local[:, 1]).max())
+        need = width + (DISTANCE if protein_distance is None else protein_distance)
+    if size is None:
+        lx, ly = (100.0, 100.0) if need is None else (max(100.0, nx * need),
+                                                      max(100.0, ny * need))  # fmt: skip
+    else:
+        lx, ly = np.broadcast_to(np.asarray(size, float), (2,))
+    areas = _areas(local, reach, lift)
+    wanted = None
+    if numbers:
+        # the lipids are counted out, and the box is what they and the protein cover
+        if size is not None:
+            raise ValueError("with numbers of lipids the size follows from them: leave it out")
+        wanted = []
+        for leaflet in (upper, lower):
+            if any(float(n) != int(n) or n < 0 for n in leaflet.values()):
+                raise ValueError("numbers of lipids are whole and not negative")
+            wanted.append(int(sum(leaflet.values())))
+        side = np.sqrt(max(n * area_per_lipid + copies * a
+                           for n, a in zip(wanted, areas, strict=True)))  # fmt: skip
+        lx = ly = float(side if need is None else max(side, nx * need, ny * need))
+    if overlap not in ("remove", "shift"):
+        raise ValueError(f"overlap is 'remove' or 'shift', not {overlap!r}")
+    per_row_x = max(1, round(lx / np.sqrt(area_per_lipid)))
+    per_row_y = max(1, round(lx * ly / area_per_lipid / per_row_x))
+    limits = None
+    if wanted is not None:
+        limits = list(wanted)
+    elif overlap == "shift" and local is not None:
+        # what each leaflet holds is the area the protein leaves it
+        limits = [round(per_row_x * per_row_y * max(0.0, 1 - copies * a / (lx * ly)))
+                  for a in areas]  # fmt: skip
+    return {"lx": float(lx), "ly": float(ly), "nx": nx, "ny": ny, "need": need, "areas": areas,
+            "per_row_x": per_row_x, "per_row_y": per_row_y, "limits": limits}  # fmt: skip
+
+
+def _shared(shares: dict, n: int) -> dict:
+    """``n`` lipids dealt out by ``shares`` as the lattice deals them: each the one
+    furthest behind its share."""
+    names = list(shares)
+    share = np.array([float(shares[k]) for k in names])
+    share = share / share.sum()
+    count = np.zeros(len(names), int)
+    for _ in range(int(n)):
+        count[int(np.argmax(share * (count.sum() + 1) - count))] += 1
+    return {k: int(c) for k, c in zip(names, count, strict=True) if c}
+
+
+def plan(lipid_itps, shape: str, upper: dict, lower: dict | None = None, *, size=None,
+         numbers: bool = False, between: dict | None = None, separation: float = 60.0,
+         radius: float = 80.0, length: float = 100.0, area_per_lipid: float = 60.0,
+         points=None, copies: int = 1, protein_distance: float | None = None) -> dict:  # fmt: skip
+    """What :func:`membrane` would build, without building it: the size, and for each
+    leaflet the area the protein covers in it, the area left to the lipids, how many
+    lipids that holds and of which kinds.  It is the builder's own arithmetic
+    (:func:`_flat`), so a flat membrane's numbers are the ones a build then reports; a
+    vesicle's or a tube's are near (``exact`` False with a protein), lipids there being
+    left out where they would touch it, which only placing them tells.
+
+    ``points``: the protein's particles (Å) as they will be built -- a coarse-grained
+    protein's beads -- in the membrane's frame, z = 0 its midplane (a vesicle's or a
+    tube's surface), one copy.  Areas are Å^2, lengths Å.
+    """
+    if shape not in SHAPES:
+        raise ValueError(f"a membrane is one of {', '.join(SHAPES)}, not {shape!r}")
+    flat = shape in ("bilayer", "trilayer")
+    lower = upper if not lower else lower
+    if not flat and numbers:
+        raise ValueError(f"a {shape} is the size of its radius: its lipids are shares")
+    between = (between or {}) if shape == "trilayer" else {}
+    templates = lipid_templates(lipid_itps, set(upper) | set(lower) | set(between))
+    reach = float(max(templates[n].xyz[:, 2].max() for n in set(upper) | set(lower)) + CORE)
+    local = None
+    if points is not None and len(points):
+        local = np.array(points, float)
+        local[:, :2] -= local[:, :2].mean(0)
+    copies = int(copies) if local is not None else 1
+    out = {"shape": shape, "numbers": bool(numbers), "exact": True}
+    if flat:
+        lift = float(separation) / 2 if shape == "trilayer" else 0.0
+        f = _flat(local, upper, lower, size, numbers, area_per_lipid, copies, protein_distance,
+                  reach, lift, "shift")  # fmt: skip
+        sites = f["per_row_x"] * f["per_row_y"]
+        held = f["limits"] or [sites, sites]
+        surfaces, areas = [f["lx"] * f["ly"]] * 2, f["areas"]
+        out["size"] = [f["lx"], f["ly"]]
+    else:
+        if radius < reach + LUMEN:
+            raise ValueError(f"a {shape} of these lipids needs a radius of "
+                             f"{(reach + LUMEN) / 10:.1f} nm at least")  # fmt: skip
+        areas = _areas(local, reach)
+        middle = reach / 2
+        if shape == "vesicle":
+            surfaces = [4 * np.pi * (radius + s * middle) ** 2 for s in (1, -1)]
+            sites = [max(1, round(a / area_per_lipid)) for a in surfaces]
+        else:
+            surfaces, sites = [], []
+            for s in (1, -1):
+                around = 2 * np.pi * (radius + s * middle)
+                ring = max(3, round(around / np.sqrt(area_per_lipid)))
+                surfaces.append(around * length)
+                sites.append(ring * max(1, round(around * length / area_per_lipid / ring)))
+        held = [round(n * max(0.0, 1 - copies * a / s))
+                for n, a, s in zip(sites, areas, surfaces, strict=True)]  # fmt: skip
+        out.update(radius=float(radius), exact=local is None)
+        if shape == "tube":
+            out["length"] = float(length)
+    out["leaflets"] = []
+    for label, shares, n, area, surface in zip(("upper", "lower"), (upper, lower), held, areas,
+                                               surfaces, strict=True):  # fmt: skip
+        lipid = surface - copies * area
+        out["leaflets"].append({
+            "leaflet": label,
+            "lipids": ({k: int(v) for k, v in shares.items() if v} if numbers
+                       else _shared(shares, n)),
+            "number": int(n),
+            "protein_area": round(copies * area, 1),
+            "total_area": round(float(surface), 1),
+            "lipid_area": round(float(lipid), 1),
+            "area_per_lipid": round(float(lipid) / n, 1) if n else None,
+        })  # fmt: skip
+    return out
+
+
 def bilayer(lipid_itps, upper: dict, lower: dict | None = None, size=None,
             area_per_lipid: float = 60.0, water: float = 25.0, salt: float = 0.15,
             protein: Martinized | None = None, protein_origin: bool = False,
@@ -464,37 +598,12 @@ def bilayer(lipid_itps, upper: dict, lower: dict | None = None, size=None,
                                      between)  # fmt: skip
     lift = separation / 2
     local = None if protein is None else _local(protein, protein_origin, protein_shift)
-    nx = int(np.ceil(np.sqrt(copies)))
-    ny = int(np.ceil(copies / nx))
-    need = None
-    if local is not None and (copies > 1 or protein_distance is not None):
-        width = 2 * float(np.hypot(local[:, 0], local[:, 1]).max())
-        need = width + (DISTANCE if protein_distance is None else protein_distance)
-    if size is None:
-        lx, ly = (100.0, 100.0) if need is None else (max(100.0, nx * need),
-                                                      max(100.0, ny * need))  # fmt: skip
-    else:
-        lx, ly = np.broadcast_to(np.asarray(size, float), (2,))
-    areas = _areas(local, reach, lift)
-    wanted = None
-    if numbers:
-        # the lipids are counted out, and the box is what they and the protein cover
-        if size is not None:
-            raise ValueError("with numbers of lipids the size follows from them: leave it out")
-        wanted = []
-        for leaflet in (upper, lower):
-            if any(float(n) != int(n) or n < 0 for n in leaflet.values()):
-                raise ValueError("numbers of lipids are whole and not negative")
-            wanted.append(int(sum(leaflet.values())))
-        side = np.sqrt(max(n * area_per_lipid + copies * a
-                           for n, a in zip(wanted, areas, strict=True)))  # fmt: skip
-        lx = ly = float(side if need is None else max(side, nx * need, ny * need))
-    if overlap not in ("remove", "shift"):
-        raise ValueError(f"overlap is 'remove' or 'shift', not {overlap!r}")
+    flat = _flat(local, upper, lower, size, numbers, area_per_lipid, copies, protein_distance,
+                 reach, lift, overlap)  # fmt: skip
+    lx, ly, nx, ny, need = flat["lx"], flat["ly"], flat["nx"], flat["ny"], flat["need"]
+    areas, per_row_x, per_row_y = flat["areas"], flat["per_row_x"], flat["per_row_y"]
     if lipid_clash is None:
         lipid_clash = CLOSE if overlap == "shift" else 4.5
-    per_row_x = max(1, round(lx / np.sqrt(area_per_lipid)))
-    per_row_y = max(1, round(lx * ly / area_per_lipid / per_row_x))
     gx, gy = lx / per_row_x, ly / per_row_y
     beyond = 0.0 if local is None else float(np.abs(local[:, 2]).max())
     height = 2 * (max(reach + lift, beyond) + water)
@@ -518,13 +627,7 @@ def bilayer(lipid_itps, upper: dict, lower: dict | None = None, size=None,
         return sites, np.tile([0.0, 0.0, float(sign)], (len(sites), 1)), shares
 
     leaves = [leaf(per_row_x, per_row_y, 1, upper), leaf(per_row_x, per_row_y, -1, lower)]
-    limits = None
-    if wanted is not None:
-        limits = list(wanted)
-    elif overlap == "shift" and local is not None:
-        # what each leaflet holds is the area the protein leaves it
-        limits = [round(per_row_x * per_row_y * max(0.0, 1 - copies * a / (lx * ly)))
-                  for a in areas]  # fmt: skip
+    limits = flat["limits"]
     filling = _between(templates, between, lx, ly, mid, separation) if between else []
     shape = {"shape": "bilayer", "size": [float(lx), float(ly)], "overlap": overlap,
              "numbers": bool(numbers)}  # fmt: skip
