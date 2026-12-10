@@ -574,7 +574,7 @@ boonza md receptor_opm.pdb --model martini3 --solvate membrane \
   add `salt`.
 - **Proteins** come from `martinize`, with the membrane normal along z.
   With `protein_origin` (`--opm`), the protein's z = 0 is the midplane, as
-  OPM orients structures; otherwise its centre is. No lipid is placed within 4.5 Å of a
+  OPM orients structures; otherwise its centre is. No lipid is placed within 3 Å of a
   protein bead (see below for where it goes instead), and the box is tall
   enough for the whole protein.
 
@@ -596,22 +596,26 @@ m = bilayer(
     lipids, {"POPC": 7, "CHOL": 3}, {"POPC": 5, "POPS": 2, "CHOL": 3}, protein=helix, copies=4
 )  # a 24-residue helix across the membrane
 m.membrane["leaflets"]
-# [{'leaflet': 'upper', 'lipids': {'POPC': 113, 'CHOL': 48}, 'sites': 196, 'protein_area': 472.0},
-#  {'leaflet': 'lower', 'lipids': {'POPC': 79, 'CHOL': 47, 'POPS': 32}, 'sites': 182, 'protein_area': 504.0}]
+# [{'leaflet': 'upper', 'lipids': {'POPC': 113, 'CHOL': 48}, 'sites': 169, 'protein_area': 472.0, ...},
+#  {'leaflet': 'lower', 'lipids': {'POPC': 79, 'CHOL': 47, 'POPS': 32}, 'sites': 169, 'protein_area': 504.0, ...}]
 ```
 
 `protein_area` is the area (Å²) the protein covers in that leaflet's slab,
 seen along the normal, pores included, and it is what decides how many lipids
 the leaflet holds: its lattice's sites, less the protein's share of the box.
 Here that is 169 × (1 − 472 / 10000) = 161 above and 158 below, so a protein
-that is wider on one side leaves that leaflet fewer lipids, by its area. A
-lipid that would touch the protein is moved aside, not left out
-(`overlap="shift"`, as mstool's builder does): the leaflet's lattice is drawn
-closer, a row at a time, until that many sites are clear of the protein
-(`sites`), in the same box. The lipids start a little closer than
-`area_per_lipid`, and a run spreads them into the ring around the protein
-that a lattice cannot reach. Each leaflet keeps the shares asked for among
-its lipids.
+that is wider on one side leaves that leaflet fewer lipids, by its area. Each
+leaflet also says its own area (`total_area`, the box's), what of it is the
+lipids' (`lipid_area`) and that for each lipid (`area_per_lipid`); the
+Membrane Builder's table shows them.
+
+A lipid that would touch the protein is moved aside, not left out
+(`overlap="shift"`, as mstool's builder does). The lipids on sites clear of
+the protein stay where they are; the ones the protein left no site go, one at
+a time, where there is most room, which is the ring around the protein that
+sites a lipid apart could not use. They stand as near the protein as 3 Å
+(`lipid_clash`), which beads allow and the first minimization parts. Each
+leaflet keeps the shares asked for among its lipids.
 
 `overlap="remove"` leaves out the lipids of the sites the protein touches
 and moves nothing, as insane does: the leaflet then lacks the lipids of that

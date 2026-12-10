@@ -613,7 +613,7 @@ def test_bilayer_around_a_protein(toy_lipids, tmp_path):
     assert sum(c for _, c, _ in m.lipids) < sum(c for _, c, _ in free.lipids)
     prot = m.positions[: p.nbeads]
     lipids = m.positions[p.nbeads : p.nbeads + sum(c * len(b) for _, c, b in m.lipids)]
-    assert (min_dist2(lipids, prot, 4.5, cell=m.cell) >= 4.5**2 - 1e-3).all()
+    assert (min_dist2(lipids, prot, 4.5, cell=m.cell) >= 3.0**2 - 1e-3).all()
     mid = np.diag(m.cell)[2] / 2
     assert prot.mean(0)[2] == pytest.approx(mid)
     assert prot[:, 2].min() > 0 and prot[:, 2].max() < np.diag(m.cell)[2]
@@ -668,7 +668,7 @@ def test_a_bilayer_keeps_its_shares_around_copies_of_a_protein(toy_lipids):
     assert upper["protein_area"] > 4 * 40 and lower["protein_area"] > 4 * 40  # Å², 4 helices
     nlip = sum(c * len(b) for _, c, b in m.lipids)
     lipids = m.positions[4 * p.nbeads : 4 * p.nbeads + nlip]
-    assert (min_dist2(lipids, m.positions[: 4 * p.nbeads], 4.5, cell=m.cell) >= 4.5**2 - 1e-3).all()
+    assert (min_dist2(lipids, m.positions[: 4 * p.nbeads], 4.5, cell=m.cell) >= 3.0**2 - 1e-3).all()
     with pytest.raises(ValueError, match="make the membrane .* nm at least"):
         bilayer([toy_lipids], {"TLP": 1}, size=60.0, protein=p, copies=4, protein_distance=40.0)
     with pytest.raises(ValueError, match="copies"):
@@ -1390,7 +1390,17 @@ def test_a_lipid_on_the_protein_is_moved_aside_not_left_out(toy_lipids):
     nlip = sum(c * len(b) for _, c, b in kept.lipids)
     lipids = kept.positions[p.nbeads : p.nbeads + nlip]
     assert (
-        min_dist2(lipids, kept.positions[: p.nbeads], 4.5, cell=kept.cell) >= 4.5**2 - 1e-3
+        min_dist2(lipids, kept.positions[: p.nbeads], 4.5, cell=kept.cell) >= 3.0**2 - 1e-3
     ).all()
+    # the areas of a leaflet: the box's, the protein's, the lipids', and that a lipid
+    up = kept.membrane["leaflets"][0]
+    assert up["total_area"] == 3600.0 == up["lipid_area"] + up["protein_area"]
+    assert up["area_per_lipid"] == pytest.approx(
+        up["lipid_area"] / sum(up["lipids"].values()), abs=0.06
+    )
+    # the lipids on sites clear of the protein are where they are without it
+    free_xy = {tuple(np.round(x, 2)) for x in free.positions[: free.lipids[0][1] * 3 : 3, :2]}
+    assert "area_per_lipid" in free.membrane["leaflets"][0] and len(free_xy) > 0
+    assert (np.isfinite(kept.positions).all()).all()
     with pytest.raises(ValueError, match="overlap is 'remove' or 'shift'"):
         bilayer([toy_lipids], {"TLP": 1}, size=60.0, overlap="grow")

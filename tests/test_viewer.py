@@ -5489,3 +5489,15 @@ def test_a_run_draws_each_molecule_in_the_box():
     assert centered[2:4].tolist() == [[-4, 2, -5], [-2, 2, -5]]
     src = (Path(boonza.__file__).parent / "viewer/outputs.py").read_text(encoding="utf-8")
     assert "xyz = boxed(xyz, np.diag(cell))" in src
+
+
+def test_the_membrane_report_has_each_leaflets_areas():
+    """Beside the protein's area in a leaflet: the lipids', the leaflet's whole, and the
+    area a lipid comes to, which is what says whether a leaflet is packed as asked."""
+    ui = (Path(boonza.__file__).parent / "data/viewer/ui.js").read_text(encoding="utf-8")
+    assert '["leaflet", "lipids", "protein area", "lipid area", "total area", "area / lipid"]' in ui
+    v = viewer.Viewer([])
+    _, report = v.build_membrane("bilayer", "martini3", {"POPC": 1}, size=[4.0])
+    leaf = report["leaflets"][0]
+    assert leaf["total_area"] == 1600.0 == leaf["lipid_area"]
+    assert leaf["area_per_lipid"] == round(1600.0 / sum(leaf["lipids"].values()), 1)

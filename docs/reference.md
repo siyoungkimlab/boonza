@@ -859,7 +859,7 @@ to ``salt`` mol/L, counted against the waters as boonza's all-atom
 ``ion_distance`` Å from the proteins, picked in an order fixed by
 ``seed``.
 
-### `boonza.martini.bilayer(lipid_itps, upper: 'dict', lower: 'dict | None' = None, size=None, area_per_lipid: 'float' = 60.0, water: 'float' = 25.0, salt: 'float' = 0.15, protein: 'Martinized | None' = None, protein_origin: 'bool' = False, protein_shift: 'float' = 0.0, martini: 'int' = 3, lipid_clash: 'float' = 4.5, seed: 'int' = 0, copies: 'int' = 1, protein_distance: 'float | None' = None, between: 'dict | None' = None, separation: 'float' = 0.0, overlap: 'str' = 'shift') -> 'Martinized'`
+### `boonza.martini.bilayer(lipid_itps, upper: 'dict', lower: 'dict | None' = None, size=None, area_per_lipid: 'float' = 60.0, water: 'float' = 25.0, salt: 'float' = 0.15, protein: 'Martinized | None' = None, protein_origin: 'bool' = False, protein_shift: 'float' = 0.0, martini: 'int' = 3, lipid_clash: 'float | None' = None, seed: 'int' = 0, copies: 'int' = 1, protein_distance: 'float | None' = None, between: 'dict | None' = None, separation: 'float' = 0.0, overlap: 'str' = 'shift') -> 'Martinized'`
 
 A Martini lipid bilayer in water, optionally around proteins, as insane builds one.
 
@@ -877,12 +877,16 @@ from the lipids already around it.
 oriented with the membrane normal along z.  Its center goes to the
 middle of the box; along z, its center goes to the midplane, or with
 ``protein_origin`` its z = 0 does (as OPM orients structures), then it
-moves by ``protein_shift`` Å.  Lipids with a bead within
-``lipid_clash`` Å of a protein bead are left out, leaflet by leaflet:
-the lipids that remain keep the shares asked for, so a protein that
+moves by ``protein_shift`` Å.  No lipid is put with a bead within
+``lipid_clash`` Å of a protein bead (3 by default, beads being soft and
+the first minimization parting them; 4.5 with ``overlap="remove"``), and
+the lipids of a leaflet keep the shares asked for, so a protein that
 takes more of one leaflet than of the other leaves that leaflet fewer
 lipids of the same composition.  The result's ``membrane`` says what was
-built: each leaflet's lipids and the area the protein covers in it.
+built: each leaflet's lipids, the area the protein covers in it
+(``protein_area``), the leaflet's own (``total_area``, the box's), what
+is left to the lipids (``lipid_area``) and that for each of them
+(``area_per_lipid``), in Å².
 Water and ions are then added as :func:`boonza.martini.solvate` adds them.
 
 ``copies`` of the protein go on a grid, as square as their number allows,
@@ -897,15 +901,15 @@ asked for only when ``protein_distance`` is given.
 ``overlap``: what becomes of a lipid that would touch the protein.
 ``"shift"`` (the default) moves it aside, as mstool's builder does.  Each
 leaflet holds what the area the protein leaves it holds -- the box's, less
-the protein's footprint in that leaflet, over ``area_per_lipid`` -- so a
-protein wider on one side leaves that leaflet fewer lipids, by its area and
-no more.  The leaflet's lattice is drawn closer, a row at a time, until
-that many sites are clear of the protein: the lipids stand a little closer
-than ``area_per_lipid`` at first, and a run spreads them into the ring a
-lattice cannot reach.  ``"remove"`` leaves out the lipids of the sites the
-protein touches and moves nothing, as insane does and as a vesicle or a
-tube always does: fewer lipids, by that ring, and a gap around the protein
-for the run to close.
+the protein's footprint in that leaflet, over the lattice's area a lipid --
+so a protein wider on one side leaves that leaflet fewer lipids, by its
+area and no more.  The lipids on sites clear of the protein stay on them;
+the ones the protein left no site go, one at a time, where there is most
+room, which is the ring around the protein that sites a lipid apart could
+not use, as near it as ``lipid_clash``.  ``"remove"`` leaves those out and
+moves nothing, as insane does and as a vesicle or a tube always does:
+fewer lipids, by that ring, and a gap around the protein for the run to
+close.
 
 ``between`` makes it a trilayer, the model of a lipid droplet's surface: the
 two leaflets ``separation`` Å apart, and the space between them filled with

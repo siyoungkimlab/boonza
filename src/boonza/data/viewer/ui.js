@@ -6169,12 +6169,15 @@ export function setupUI(app) {
 
     function reportTable(r) {
       const t = el("table", { className: "mb-report" });
-      t.append(el("tr", {}, el("th", {}, "leaflet"), el("th", {}, "lipids"), el("th", {}, "protein area")));
+      const nm2 = a => a || a === 0 ? `${(a / 100).toFixed(1)} nm²` : "—";
+      t.append(el("tr", {}, ...["leaflet", "lipids", "protein area", "lipid area", "total area", "area / lipid"].map(h => el("th", {}, h))));
       for (const leaf of r.leaflets) {
         const total = Object.values(leaf.lipids).reduce((a, b) => a + b, 0);
         t.append(el("tr", {}, el("td", {}, leaf.leaflet),
           el("td", {}, `${total}: ` + Object.entries(leaf.lipids).map(([n, c]) => `${c} ${n}`).join(", ")),
-          el("td", {}, r.copies && leaf.protein_area ? `${(leaf.protein_area / 100).toFixed(1)} nm²` : "—")));
+          el("td", {}, r.copies && leaf.protein_area ? nm2(leaf.protein_area) : "—"),
+          el("td", {}, nm2(leaf.lipid_area)), el("td", {}, nm2(leaf.total_area)),
+          el("td", {}, leaf.area_per_lipid ? `${leaf.area_per_lipid.toFixed(1)} Å²` : "—")));
       }
       const box = el("div", {}, t, el("div", { className: "note" },
         `${r.model}, ${r.beads} beads in ${r.box.join(" × ")} nm; ${r.solvent.W} water beads, ${r.solvent.NA} Na⁺, ${r.solvent.CL} Cl⁻.`

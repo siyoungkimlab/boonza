@@ -191,20 +191,25 @@ def _sphere_points(n: int) -> np.ndarray:
     return np.column_stack([r * np.cos(i * GOLDEN), r * np.sin(i * GOLDEN), z])
 
 
-def _lay(templates, leaves, prot, cell, spacing, lipid_clash, rng, limits=None) -> list:
+def _lay(
+    templates, leaves, prot, cell, spacing, lipid_clash, rng, limits=None, aside: bool = False
+) -> list:
     """The lipids of each leaflet, as (name, beads) lists.
 
     A leaflet is its lattice sites on the membrane's midsurface, the unit
     normal at each (toward the heads) and the shares of its lipids.  The
     sites are visited in a random order; each takes the lipid that is
     furthest behind its share, turned about its own axis the way, of 12 tried
-    at random, that keeps it farthest from the lipids already around it.  A
-    site whose lipid would touch the protein is left empty and counts for
+    at random, that keeps it farthest from the lipids already around it and
+    off the protein.  A site whose lipid would touch the protein however it
+    is turned is left empty and counts for
     nothing, so the lipids that are placed keep the shares asked for however
     much of a leaflet the protein takes -- and a protein wider on one side of
     the membrane simply leaves that leaflet fewer lipids.  ``limits``: the most
     lipids each leaflet takes (None: as many as fit), the sites past that left
-    empty wherever the random order happens to end.
+    empty wherever the random order happens to end.  ``aside`` (flat leaflets
+    only): a leaflet short of its limit when its sites are used up gets the
+    rest between them, each where there is most room.
     """
     from ..spatial import min_dist2, pairs_within
 
@@ -223,20 +228,22 @@ def _lay(templates, leaves, prot, cell, spacing, lipid_clash, rng, limits=None) 
         share = share / share.sum()
         count = np.zeros(len(names))
         placed = []
-        for k in rng.permutation(len(sites)).tolist():
-            if limit is not None and len(placed) >= limit:
-                break
+
+        def stand(k, at, others, share=share, count=count, names=names, normals=normals):
+            """The lipid next in turn at ``at``, turned to clear ``others`` the most
+            and the protein altogether; None when no turn of it does."""
             pick = int(np.argmax(share * (count.sum() + 1) - count))
             t = templates[names[pick]]
             up = (t.xyz + [0.0, 0.0, CORE]) @ _turn(normals[k]).T
             axis = normals[k]
-            others = [occupied[q] for q in near[start + k] if q in occupied]
-            others = np.vstack(others) if others else np.zeros((0, 3))
             best, best_d = None, -1.0
-            for a in rng.uniform(0, 2 * np.pi, ROTATIONS):  # the turn clearing the neighbors most
+            for a in rng.uniform(0, 2 * np.pi, ROTATIONS):
                 # Rodrigues: about the lipid's own axis, which is the normal here
                 xyz = (up * np.cos(a) + np.cross(axis, up) * np.sin(a)
-                       + np.outer(up @ axis, axis) * (1 - np.cos(a))) + sites[k]  # fmt: skip
+                       + np.outer(up @ axis, axis) * (1 - np.cos(a))) + at  # fmt: skip
+                if prot is not None and (min_dist2(xyz, prot, lipid_clash, cell=cell)
+                                         < lipid_clash**2).any():  # fmt: skip
+                    continue  # a turn that touches the protein is not one to take
                 if not len(others):
                     best = xyz
                     break
@@ -245,12 +252,49 @@ def _lay(templates, leaves, prot, cell, spacing, lipid_clash, rng, limits=None) 
                 closest = float(np.sqrt((d**2).sum(-1).min()))
                 if closest > best_d:
                     best, best_d = xyz, closest
-            if prot is not None and (min_dist2(best, prot, lipid_clash, cell=cell)
-                                     < lipid_clash**2).any():  # fmt: skip
-                continue
-            occupied[start + k] = best
+            if best is None:  # on the protein however it is turned
+                return None
             count[pick] += 1
-            placed.append((names[pick], best))
+            return names[pick], best
+
+        taken = []  # where the lipids stand, for the ones moved aside to keep off
+        for k in rng.permutation(len(sites)).tolist():
+            if limit is not None and len(placed) >= limit:
+                break
+            others = [occupied[q] for q in near[start + k] if q in occupied]
+            others = np.vstack(others) if others else np.zeros((0, 3))
+            lipid = stand(k, sites[k], others)
+            if lipid is None:
+                continue
+            occupied[start + k] = lipid[1]
+            placed.append(lipid)
+            taken.append(sites[k])
+        if aside and limit is not None and len(placed) < limit and len(sites):
+            # The lipids the protein left no site: each goes where there is most room,
+            # which is the ring around the protein that the lattice's sites, a lipid
+            # apart, could not use.  Nothing that was placed is moved for them.
+            gx, gy = (np.arange(0.5 * ASIDE, box[d], ASIDE) for d in (0, 1))
+            spots = np.array([(x, y, sites[0][2]) for x in gx for y in gy])
+
+            def reach(a, b):  # in the plane, through the box's edges
+                d = a[:, None, :2] - b[None, :, :2]
+                d -= np.round(d / box[:2]) * box[:2]
+                return np.sqrt((d**2).sum(-1))
+
+            room = reach(spots, np.array(taken)).min(1) if taken else np.full(len(spots), np.inf)
+            while len(placed) < limit:
+                k = int(np.argmax(room))
+                if room[k] < APART:
+                    break  # nowhere left that is not on another lipid
+                around = [xyz for (_, xyz), at in zip(placed, taken, strict=True)
+                          if reach(spots[k : k + 1], at[None])[0, 0] < 2.1 * spacing]  # fmt: skip
+                lipid = stand(0, spots[k], np.vstack(around) if around else np.zeros((0, 3)))
+                if lipid is None:
+                    room[k] = -1.0  # on the protein: not a place
+                    continue
+                placed.append(lipid)
+                taken.append(spots[k])
+                room = np.minimum(room, reach(spots, spots[k : k + 1])[:, 0])
         leaflets.append(placed)
         start += len(sites)
     return leaflets
@@ -316,7 +360,7 @@ def _apart(points, periods, need: float, copies: int, grow: str) -> None:
 
 def _fill(templates, lipid_itps, leaves, labels, height, cell, protein, placed, areas,
           salt, martini, lipid_clash, spacing, seed, shape: dict,
-          limits=None) -> Martinized:  # fmt: skip
+          limits=None, surface=None, aside=False) -> Martinized:  # fmt: skip
     """Lipids on ``leaves``, then water and ions: what the shapes have in common.
 
     ``height`` gives a point's distance from the midsurface, positive on the
@@ -327,7 +371,7 @@ def _fill(templates, lipid_itps, leaves, labels, height, cell, protein, placed, 
 
     rng = np.random.default_rng(seed)
     prot = np.vstack(placed) if placed else None
-    leaflets = _lay(templates, leaves, prot, cell, spacing, lipid_clash, rng, limits)
+    leaflets = _lay(templates, leaves, prot, cell, spacing, lipid_clash, rng, limits, aside)
     lipids = [xyz for leaflet in leaflets for _, xyz in leaflet]
     if not lipids:
         raise ValueError("no lipid fits: the membrane is too small for what is put in it")
@@ -403,6 +447,15 @@ def _fill(templates, lipid_itps, leaves, labels, height, cell, protein, placed, 
             counts[name] = len(same)
         report.append({"leaflet": label, "lipids": counts, "sites": len(sites),
                        "protein_area": round(area * copies, 1)})  # fmt: skip
+        if surface is not None and label != "between":
+            # the leaflet's own area, what of it is lipid, and that for each lipid
+            lipid = surface - area * copies
+            n = sum(counts.values())
+            report[-1].update(
+                total_area=round(surface, 1),
+                lipid_area=round(lipid, 1),
+                area_per_lipid=round(lipid / n, 1) if n else None,
+            )
     out.positions = np.vstack([*blocks, w, na, cl])
     out.cell = cell
     out.lipids = groups
@@ -442,6 +495,13 @@ def _areas(local, reach: float, lift: float = 0.0) -> list[float]:
     return [_footprint(local, lift, lift + reach), _footprint(local, -lift - reach, -lift)]
 
 
+#: How near (Å) a lipid's bead is put to a protein's when lipids are moved aside and
+#: not left out: beads are soft, and what matters is that the leaflet has its lipids.
+CLOSE = 3.0
+#: The grid (Å) of places tried for a lipid moved aside, and the least there is
+#: between it and the lipid nearest it, axis to axis.
+ASIDE = 1.5
+APART = 4.0
 #: How far in from a leaflet's outermost bead water is put: to about its phosphates.
 HEADS = 5.0
 #: The least distance (Å) from a water bead to one added to fill a hole -- bulk
@@ -497,7 +557,7 @@ def bilayer(lipid_itps, upper: dict, lower: dict | None = None, size=None,
             area_per_lipid: float = 60.0, water: float = 25.0, salt: float = 0.15,
             protein: Martinized | None = None, protein_origin: bool = False,
             protein_shift: float = 0.0, martini: int = 3,
-            lipid_clash: float = 4.5, seed: int = 0, copies: int = 1,
+            lipid_clash: float | None = None, seed: int = 0, copies: int = 1,
             protein_distance: float | None = None, between: dict | None = None,
             separation: float = 0.0, overlap: str = "shift") -> Martinized:  # fmt: skip
     """A Martini lipid bilayer in water, optionally around proteins, as insane builds one.
@@ -516,12 +576,16 @@ def bilayer(lipid_itps, upper: dict, lower: dict | None = None, size=None,
     oriented with the membrane normal along z.  Its center goes to the
     middle of the box; along z, its center goes to the midplane, or with
     ``protein_origin`` its z = 0 does (as OPM orients structures), then it
-    moves by ``protein_shift`` Å.  Lipids with a bead within
-    ``lipid_clash`` Å of a protein bead are left out, leaflet by leaflet:
-    the lipids that remain keep the shares asked for, so a protein that
+    moves by ``protein_shift`` Å.  No lipid is put with a bead within
+    ``lipid_clash`` Å of a protein bead (3 by default, beads being soft and
+    the first minimization parting them; 4.5 with ``overlap="remove"``), and
+    the lipids of a leaflet keep the shares asked for, so a protein that
     takes more of one leaflet than of the other leaves that leaflet fewer
     lipids of the same composition.  The result's ``membrane`` says what was
-    built: each leaflet's lipids and the area the protein covers in it.
+    built: each leaflet's lipids, the area the protein covers in it
+    (``protein_area``), the leaflet's own (``total_area``, the box's), what
+    is left to the lipids (``lipid_area``) and that for each of them
+    (``area_per_lipid``), in Å².
     Water and ions are then added as :func:`boonza.martini.solvate` adds them.
 
     ``copies`` of the protein go on a grid, as square as their number allows,
@@ -536,15 +600,15 @@ def bilayer(lipid_itps, upper: dict, lower: dict | None = None, size=None,
     ``overlap``: what becomes of a lipid that would touch the protein.
     ``"shift"`` (the default) moves it aside, as mstool's builder does.  Each
     leaflet holds what the area the protein leaves it holds -- the box's, less
-    the protein's footprint in that leaflet, over ``area_per_lipid`` -- so a
-    protein wider on one side leaves that leaflet fewer lipids, by its area and
-    no more.  The leaflet's lattice is drawn closer, a row at a time, until
-    that many sites are clear of the protein: the lipids stand a little closer
-    than ``area_per_lipid`` at first, and a run spreads them into the ring a
-    lattice cannot reach.  ``"remove"`` leaves out the lipids of the sites the
-    protein touches and moves nothing, as insane does and as a vesicle or a
-    tube always does: fewer lipids, by that ring, and a gap around the protein
-    for the run to close.
+    the protein's footprint in that leaflet, over the lattice's area a lipid --
+    so a protein wider on one side leaves that leaflet fewer lipids, by its
+    area and no more.  The lipids on sites clear of the protein stay on them;
+    the ones the protein left no site go, one at a time, where there is most
+    room, which is the ring around the protein that sites a lipid apart could
+    not use, as near it as ``lipid_clash``.  ``"remove"`` leaves those out and
+    moves nothing, as insane does and as a vesicle or a tube always does:
+    fewer lipids, by that ring, and a gap around the protein for the run to
+    close.
 
     ``between`` makes it a trilayer, the model of a lipid droplet's surface: the
     two leaflets ``separation`` Å apart, and the space between them filled with
@@ -582,6 +646,8 @@ def bilayer(lipid_itps, upper: dict, lower: dict | None = None, size=None,
         lx, ly = np.broadcast_to(np.asarray(size, float), (2,))
     if overlap not in ("remove", "shift"):
         raise ValueError(f"overlap is 'remove' or 'shift', not {overlap!r}")
+    if lipid_clash is None:
+        lipid_clash = CLOSE if overlap == "shift" else 4.5
     per_row_x = max(1, round(lx / np.sqrt(area_per_lipid)))
     per_row_y = max(1, round(lx * ly / area_per_lipid / per_row_x))
     gx, gy = lx / per_row_x, ly / per_row_y
@@ -610,24 +676,9 @@ def bilayer(lipid_itps, upper: dict, lower: dict | None = None, size=None,
     areas = _areas(local, reach, lift)
     limits = None
     if overlap == "shift" and local is not None:
-        # what each leaflet holds is the area the protein leaves it; the lattice is
-        # drawn closer, a row at a time, until that many sites are clear of the protein
-        limits, prot = [], np.vstack(placed)
-        for k, (sign, shares) in enumerate(((1, upper), (-1, lower))):
-            free = max(0.0, 1 - copies * areas[k] / (lx * ly))  # of the leaflet
-            want = round(per_row_x * per_row_y * free)
-            rows_x, rows_y = per_row_x, per_row_y
-            for _ in range(40):
-                leaves[k] = leaf(rows_x, rows_y, sign, shares)
-                got = _lay(templates, [leaves[k]], prot, cell, max(gx, gy), lipid_clash,
-                           np.random.default_rng(seed), [want])  # fmt: skip
-                if len(got[0]) >= want:
-                    break
-                if lx / rows_x >= ly / rows_y:
-                    rows_x += 1
-                else:
-                    rows_y += 1
-            limits.append(want)
+        # what each leaflet holds is the area the protein leaves it
+        limits = [round(per_row_x * per_row_y * max(0.0, 1 - copies * a / (lx * ly)))
+                  for a in areas]  # fmt: skip
     filling = _between(templates, between, lx, ly, mid, separation) if between else []
     shape = {"shape": "bilayer", "size": [float(lx), float(ly)], "overlap": overlap}
     if limits is not None:
@@ -637,7 +688,8 @@ def bilayer(lipid_itps, upper: dict, lower: dict | None = None, size=None,
     out = _fill(templates, lipid_itps, leaves + filling,
                 ("upper", "lower", *["between"] * len(filling)), lambda x: x[:, 2] - mid,
                 cell, protein, placed, areas + [0.0] * len(filling),
-                salt, martini, lipid_clash, max(gx, gy), seed, shape, limits)  # fmt: skip
+                salt, martini, lipid_clash, max(gx, gy), seed, shape, limits,
+                surface=float(lx * ly), aside=limits is not None)  # fmt: skip
     if between:  # the layers were a way to fill it: one entry for what is between
         layers = [x for x in out.membrane["leaflets"] if x["leaflet"] == "between"]
         counts: dict[str, int] = {}
