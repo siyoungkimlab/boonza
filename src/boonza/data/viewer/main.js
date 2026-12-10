@@ -59,7 +59,8 @@ const state = {
   surfaceGrid: +(localStorage.getItem("boonza.surfaceGrid") || 0.5),  // A, View | Add Surface | Resolution
   // the ligand's MW, heavy atoms, logP and logD, top left: on unless turned off
   ligProps: localStorage.getItem("boonza.ligprops") !== "0",
-  // the membrane guides: null (off) or {d, radius, span} in A -- View | Membrane Guides
+  // the membrane guides: null (off) or {d, radius, span} in A, and for a curved membrane
+  // {shape: vesicle|tube, R, length} -- Build | Membrane Builder
   membrane: null,
 };
 
@@ -97,6 +98,45 @@ async function post(url, body = {}) {
   return out;
 }
 
+// A request that may take minutes (building a membrane, running one): the server answers
+// at once with a job, asked after until it is done -- a browser gives one request about a
+// minute before it reports that loading failed.  ``progress`` hears how far it is (0..1).
+async function job(url, body = {}, progress = null) {
+  const began = Date.now();
+  showProgress(0, began);  // at once: that it is running is the first thing to be sure of
+  try {
+    const { job: id } = await post(url, body);
+    for (;;) {
+      await new Promise(r => setTimeout(r, 500));
+      const s = await getJSON(`api/job?id=${id}`);
+      if ("done" in s) {  // the page still has it to load and draw: said, not left at 98%
+        showProgress(1, began, "done: loading it");
+        return s.done;
+      }
+      showProgress(s.progress || 0, began, null, s.stage);
+      if (progress) progress(s.progress || 0);
+    }
+  } catch (e) {
+    $("progress").hidden = true;
+    throw e;
+  }
+}
+
+// What a job is doing, in the view's top right corner: its name, how far it is, how long
+// it has run and about how long it has to go.  Before its first step is counted (a run
+// minimizes and warms up first) the bar moves from side to side: running, nothing to count.
+const clock = s => s < 60 ? `${Math.round(s)} s` : `${Math.floor(s / 60)} min ${String(Math.round(s % 60)).padStart(2, "0")} s`;
+function showProgress(f, began, said = null, stage = null) {
+  const box = $("progress"), spent = (Date.now() - began) / 1000;
+  box.hidden = false;
+  box.querySelector(".what").textContent = state.doing || "working";
+  box.querySelector(".bar").classList.toggle("waiting", !(f > 0));
+  box.querySelector(".bar i").style.width = f > 0 ? `${(100 * f).toFixed(1)}%` : "";
+  box.querySelector(".how").textContent = said ? `${said} · ${clock(spent)}` : f > 0
+    ? `${Math.round(100 * f)}% · ${clock(spent)}${f < 1 && spent > 3 ? ` · about ${clock(spent * (1 - f) / f)} left` : ""}`
+    : `${stage || "starting"} · ${clock(spent)}`;
+}
+
 async function getFrame(model, i) {
   if (model.frames.has(i)) return model.frames.get(i);
   const r = await fetch(apiURL(`api/frame?m=${model.index}&i=${i}`));
@@ -132,12 +172,14 @@ async function drawnFrame(model, i, nframes = model.topo.nframes) {
 // a long call (minimize, a profile): the Cancel button lights while it runs
 async function busy(what, call) {
   state.busy++;
+  state.doing = what;
   $("btn-cancel").disabled = false;
   message(`${what}…`);
   try {
     return await call();
   } finally {
     state.busy--;
+    $("progress").hidden = true;
     $("btn-cancel").disabled = state.busy === 0;
   }
 }
@@ -645,10 +687,10 @@ function draw() {
   requestAnimationFrame(() => { drawQueued = false; renderer.draw(camera); placeLabels(); });  // (placeLabels: app.onDraw too)
 }
 
-function cellLines(box) {
+function cellLines(box, origin = null) {
   if (!box || !box.flat().some(x => x)) return [];
-  const [a, b, c] = box, out = [];
-  const corner = (i, j, k) => [0, 1, 2].map(d => i * a[d] + j * b[d] + k * c[d]);
+  const [a, b, c] = box, out = [], o = origin || [0, 0, 0];
+  const corner = (i, j, k) => [0, 1, 2].map(d => o[d] + i * a[d] + j * b[d] + k * c[d]);
   for (const [i, j, k] of [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 0], [1, 0, 1], [0, 1, 1], [1, 1, 1]])
     for (const [di, dj, dk] of [[1, 0, 0], [0, 1, 0], [0, 0, 1]]) {
       if (i + di > 1 || j + dj > 1 || k + dk > 1) continue;
@@ -710,15 +752,60 @@ function membraneSpan(models) {
 // layer is drawn front-fragment-only (gl.js), so a single one would let the fill swallow
 // its own lines.
 const MEMBRANE_GRID = 10;  // Å between the grid lines on each plane
+// A curved membrane's guides: the same two surfaces, d apart about the midsurface, as
+// the two spheres of a vesicle or the two cylinders of a tube.  The protein stays where
+// it is -- the origin is still the point of the midsurface it sits at and +z is still the
+// normal, now pointing out of the vesicle or the tube -- so the centre of curvature is at
+// z = -R, and a tube runs along x.  Lines only, as the planes' grid is.
+function curvedGuides(models, g) {
+  const wire = emptyLayer(0.8, 1, true), line = [], lc = [];
+  const PLANE = [0.35, 0.62, 1.0], N = 72, R = g.R;
+  const arc = (at, n = N) => {  // a closed curve from a function of its angle
+    for (let k = 0; k < n; k++) {
+      line.push(...at((k / n) * 2 * Math.PI), ...at(((k + 1) / n) * 2 * Math.PI));
+      lc.push(...PLANE, ...PLANE);
+    }
+  };
+  for (const r of [R + g.d / 2, R - g.d / 2]) {
+    if (r <= 0) continue;
+    if (g.shape === "vesicle") {
+      for (let k = 0; k < 6; k++) {  // meridians through the pole the protein is at
+        const c = Math.cos(k * Math.PI / 6), s = Math.sin(k * Math.PI / 6);
+        arc(a => [r * Math.sin(a) * c, r * Math.sin(a) * s, r * Math.cos(a) - R]);
+      }
+      for (let k = 1; k < 6; k++) {  // and parallels
+        const z = r * Math.cos(k * Math.PI / 6), q = r * Math.sin(k * Math.PI / 6);
+        arc(a => [q * Math.cos(a), q * Math.sin(a), z - R]);
+      }
+    } else {
+      const half = Math.max((g.length || 0) / 2, 25);
+      for (let x = -half; x <= half + 1e-6; x += Math.min(MEMBRANE_GRID, 2 * half))
+        arc(a => [x, r * Math.sin(a), r * Math.cos(a) - R]);
+      for (let k = 0; k < 12; k++) {
+        const y = r * Math.sin(k * Math.PI / 6), z = r * Math.cos(k * Math.PI / 6) - R;
+        line.push(-half, y, z, half, y, z);
+        lc.push(...PLANE, ...PLANE);
+      }
+    }
+  }
+  wire.lines = { position: new Float32Array(line), color: new Float32Array(lc) };
+  return [wire];
+}
 function membraneGuides(models, g) {
-  const half = g.d / 2, span = g.span || membraneSpan(models);
+  if (g.shape === "vesicle" || g.shape === "tube") return curvedGuides(models, g);
+  // the planes reach past what is shown, or to the size asked for (g.span: half of x and y)
+  const half = g.d / 2, fit = g.span || membraneSpan(models);
+  const [sx, sy] = Array.isArray(fit) ? fit : [fit, fit];
   const radius = g.radius ?? half;
   const fill = emptyLayer(0.1, 0, true), wire = emptyLayer(0.8, 1, true);
   const pos = [], nrm = [], col = [], idx = [], line = [], lc = [];
   const PLANE = [0.35, 0.62, 1.0], BALL = [1.0, 0.72, 0.2];
-  const corners = [[-span, -span], [span, -span], [span, span], [-span, span]];
-  for (const side of [1, -1]) {
-    const z = side * half, base = pos.length / 3;
+  const corners = [[-sx, -sy], [sx, -sy], [sx, sy], [-sx, sy]];
+  // a trilayer: each monolayer's pair of planes, g.sep of neutral lipids between them
+  const lift = (g.sep || 0) / 2;
+  const levels = lift > 0 ? [[1, lift + half], [1, lift], [-1, -lift], [-1, -lift - half]] : [[1, half], [-1, -half]];
+  for (const [side, z] of levels) {
+    const base = pos.length / 3;
     for (const [x, y] of corners) { pos.push(x, y, z); nrm.push(0, 0, side); col.push(...PLANE); }
     idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
     for (let k = 0; k < 4; k++) {  // the border, so a plane seen edge on is still there
@@ -727,9 +814,13 @@ function membraneGuides(models, g) {
     }
     // and a grid across it, which is what makes the plane read as a surface face-on
     const step = MEMBRANE_GRID;
-    for (let t = -Math.floor(span / step) * step; t <= span; t += step) {
-      line.push(t, -span, z, t, span, z, -span, t, z, span, t, z);
-      for (let k = 0; k < 4; k++) lc.push(...PLANE);
+    for (let t = -Math.floor(sx / step) * step; t <= sx; t += step) {
+      line.push(t, -sy, z, t, sy, z);
+      lc.push(...PLANE, ...PLANE);
+    }
+    for (let t = -Math.floor(sy / step) * step; t <= sy; t += step) {
+      line.push(-sx, t, z, sx, t, z);
+      lc.push(...PLANE, ...PLANE);
     }
   }
   fill.mesh = { position: new Float32Array(pos), normal: new Float32Array(nrm),
@@ -748,6 +839,12 @@ function membraneGuides(models, g) {
       }
     }
   }
+  // which side is up: an arrow from the origin out through the +z plane.  The two planes
+  // are alike, and a protein goes in one way round
+  const top = levels[0][1], tip = top + 16, head = 5, UP = [1.0, 0.35, 0.3];
+  const stroke = (...p) => { line.push(...p); lc.push(...UP, ...UP); };
+  stroke(0, 0, 0, 0, 0, tip);
+  for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) stroke(0, 0, tip, x * head * 0.5, y * head * 0.5, tip - head);
   wire.lines = { position: new Float32Array(line), color: new Float32Array(lc) };
   return [fill, wire];
 }
@@ -990,7 +1087,7 @@ function rebuild() {
   const scene = buildScene(models.flatMap(modelItems));
   showSummary();
   if (state.cell) {
-    const extra = models.flatMap(m => cellLines(m.box));
+    const extra = models.flatMap(m => cellLines(m.box, m.topo?.box_origin));
     if (extra.length) {
       const base = scene.layers[0];  // opaque, plain
       const p = new Float32Array(base.lines.position.length + extra.length);
@@ -1409,11 +1506,26 @@ let moving = null;
 function beginMove() {
   const sel = selection();
   if (!sel.length) return false;
-  const [m, ids] = sel[0];
+  const [m, picked] = sel[0];
   if (!m.topo.editable) { message("this model cannot be edited", true); return false; }
   m.pos = m.pos.slice();  // a working copy: the cached frame stays as it was
-  moving = { model: m, ids, start: m.pos.slice() };
+  moving = { model: m, ids: withHydrogens(m, picked), start: m.pos.slice() };
   return true;
+}
+
+// The atoms to move with `ids`: a hydrogen goes where the atom it is on goes.  With the
+// nonpolar hydrogens hidden they are not in a selection made in the view, and left behind
+// they are bonds stretched across the screen.  A hydrogen selected by itself moves alone.
+function withHydrogens(m, ids) {
+  const B = m.topo.bonds, el = m.topo.atoms.element, on = new Uint8Array(m.topo.natoms);
+  for (const a of ids) on[a] = 1;
+  const more = [];
+  for (let k = 0; k < B.i.length; k++) {
+    for (const [h, heavy] of [[B.i[k], B.j[k]], [B.j[k], B.i[k]]]) {
+      if (el[h] === "H" && el[heavy] !== "H" && on[heavy] && !on[h]) { on[h] = 1; more.push(h); }
+    }
+  }
+  return more.length ? [...ids, ...more] : ids;
 }
 
 // rotate the selected atoms about their center: view-space axis and angle
@@ -1698,7 +1810,7 @@ async function restorePage(page) {
 
 const app = {
   state, camera, renderer, canvas,
-  getJSON, post, busy, message, atomLabel, residueLabel, setColorBy,
+  getJSON, post, job, busy, message, atomLabel, residueLabel, setColorBy,
   live, shownModels, currentModel, load, show, solo, reloadModel, selectIds, newModel, applyReps,
   selected, selection, targets, select, clearSelection, visibleAtom, setNoClip, setSelectionColor, pocketSelection, pocketReps,
   rebuild, redraw, draw, flyTo, flyToView, cameraView, stopFlight, centerView, resetView, viewAll, bounds, measure, xyz,

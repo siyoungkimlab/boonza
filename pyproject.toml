@@ -38,7 +38,8 @@ boonza = ["data/*.dms", "data/*.zip", "data/admet/*", "data/cg_radii/*.csv",
           "data/cavity/presets/*.json", "data/viewer/*",
           "data/martini/LICENSE",
           "data/martini/README.md", "data/martini/*.gro",
-          "data/martini/*/*", "data/martini/mappings/*/*"]
+          "data/martini/*/*", "data/martini/mappings/*/*",
+          "data/martini/params/lipidome/*"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -1452,3 +1452,58 @@ def test_charge_geometry_reaches_gaff2(tmp_path, dipeptide, monkeypatch):
         parse_arguments(["x.pdb", "--model", "martini3", "--charge-geometry", "reference"])
     with pytest.raises(SystemExit):
         parse_arguments(["x.pdb", "--charge-geometry", "fast"])
+
+
+def test_the_opm_option_is_gone_and_old_configurations_still_read():
+    """--opm put the protein's own z = 0 at the midplane and did nothing else, under a
+    name that promised an orientation; --shift-nm sets the depth.  A run written while
+    it existed names it in its settings, and reads."""
+    from boonza.md import config
+
+    assert "opm" not in config.DEFAULTS and "opm" in config.RETIRED
+    kept = config.check_settings({"opm": False, "temperature": 310.0}, "run.toml")
+    assert "opm" not in kept and kept["temperature"] == 310.0
+    with pytest.raises(SystemExit):
+        config.build_parser().parse_args(["x.pdb", "--opm"])
+
+
+@pytest.mark.parametrize(
+    "extra, shape, lipids",
+    [
+        (["--upper", "POPC:40,POPS:4", "--lower", "POPC:36", "--lipid-numbers"], "bilayer",
+         [{"POPC": 40, "POPS": 4}, {"POPC": 36}]),
+        (["--upper", "POPC:1", "--membrane-shape", "trilayer", "--between", "TO:1", "--between-nm",
+          "4", "--size-nm", "5", "--lipid-itp", "martini3.lipidome"], "trilayer", None),
+        (["--upper", "POPC:1", "--membrane-shape", "vesicle", "--radius-nm", "4"], "vesicle", None),
+        (["--upper", "POPC:1", "--membrane-shape", "tube", "--radius-nm", "4", "--length-nm", "5"],
+         "tube", None),
+    ],
+)  # fmt: skip
+def test_boonza_md_builds_what_the_membrane_builder_builds(tmp_path, extra, shape, lipids):
+    """Every membrane the viewer's builder can be asked for, boonza md can: a trilayer,
+    a vesicle, a tube, the lipids counted out.  Both build with boonza.martini.membrane."""
+    from boonza.md.prepare import build_system
+
+    args = parse_arguments(["--model", "martini3", "--solvate", "membrane", *extra,
+                            "--workdir", str(tmp_path / "run")])  # fmt: skip
+    s, _ = build_system(args, tmp_path / "run", quiet)
+    names = set(s.residues["name"].tolist())
+    assert "POPC" in names and "W" in names and ("TO" in names) == (shape == "trilayer")
+    if lipids:  # counted out: exactly these, the size theirs
+        n = lambda name: len(s.select(f"resname {name} and name PO4").ids)  # noqa: E731
+        assert n("POPC") == 76 and n("POPS") == 4
+        assert s.cell[0, 0] == pytest.approx(np.sqrt(44 * 60.0), abs=0.01)
+
+
+def test_boonza_md_refuses_membrane_options_that_do_not_go_together(capsys):
+    for extra, message in (
+        (["--lipid-numbers", "--size-nm", "8"], "leave size_nm out"),
+        (["--membrane-shape", "vesicle", "--lipid-numbers"], "not lipid_numbers"),
+        (["--membrane-shape", "trilayer"], "go together"),
+        (["--between", "TO:1"], "go together"),
+        (["--membrane-shape", "tube", "--barostat", "membrane"], "takes 'isotropic'"),
+    ):
+        with pytest.raises(SystemExit):
+            parse_arguments(["--model", "martini3", "--solvate", "membrane", "--upper", "POPC:1",
+                             *extra])  # fmt: skip
+        assert message in capsys.readouterr().err

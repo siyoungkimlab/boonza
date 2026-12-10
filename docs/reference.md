@@ -93,7 +93,7 @@ Pairwise replacement parameters, keyed by a pair of param ids (NBFIX-style).
 
 ### `boonza.TERM_SCHEMAS`
 
-81 entries: `alchemical_angle_harm`, `alchemical_angle_harm_soft`, `alchemical_dihedral_trig`, `alchemical_dihedral_trig_soft`, `alchemical_improper_harm`, `alchemical_improper_harm_soft`, `alchemical_pair_12_6_es`, `alchemical_pair_exp_6_es`, `alchemical_softstretch_harm`, `alchemical_stretch_harm`, `alchemical_stretch_morse`, `alchemical_torsiontorsion_cmap`, `angle_anharm`, `angle_cosine_harm`, `angle_fbhw`, `angle_harm`, `angle_linear`, `angle_restricted`, `constraint_ah1`, `constraint_ah1R`, `constraint_ah2`, `constraint_ah2R`, `constraint_ah3`, `constraint_ah3R`, `constraint_ah4`, `constraint_ah4R`, `constraint_ah5`, `constraint_ah6`, `constraint_ah7`, `constraint_ah8`, `constraint_hoh`, `dihedral6_trig`, `dihedral_fourier`, `dihedral_periodic`, `dihedral_trig`, `exclusion`, `improper_anharm`, `improper_fbhw`, `improper_harm`, `inplanewag_harm`, `pair_12_6_es`, `pair_buf14_7_es`, `pair_exp_6_es`, `pair_softcore_es`, `posre_fbhw`, `posre_harm`, `pseudopol_fermi`, `rigid_explicit2`, `rigid_explicit3`, `rigid_explicit4`, `rigid_explicit5`, `rigid_explicit6`, `rigid_explicit7`, `rigid_explicit8`, `rigid_explicit9`, `softened_stretch_harm`, `softstretch_harm`, `stretch_anharm`, `stretch_harm`, `stretch_morse`, `stretchbend_harm`, `torsiontorsion_cmap`, `virtual_fdat3`, `virtual_lc1`, `virtual_lc2`, `virtual_lc2n`, `virtual_lc3`, `virtual_lc3n`, `virtual_lc4`, `virtual_lc4n`, `virtual_lc5`, `virtual_lc5n`, `virtual_lc6`, `virtual_lc6n`, `virtual_lc7`, `virtual_lc7n`, `virtual_midpoint`, `virtual_out3`, `virtual_out3n`, `virtual_sp3`, `wilson_harm`
+82 entries: `alchemical_angle_harm`, `alchemical_angle_harm_soft`, `alchemical_dihedral_trig`, `alchemical_dihedral_trig_soft`, `alchemical_improper_harm`, `alchemical_improper_harm_soft`, `alchemical_pair_12_6_es`, `alchemical_pair_exp_6_es`, `alchemical_softstretch_harm`, `alchemical_stretch_harm`, `alchemical_stretch_morse`, `alchemical_torsiontorsion_cmap`, `angle_anharm`, `angle_cosine_harm`, `angle_fbhw`, `angle_harm`, `angle_linear`, `angle_quartic`, `angle_restricted`, `constraint_ah1`, `constraint_ah1R`, `constraint_ah2`, `constraint_ah2R`, `constraint_ah3`, `constraint_ah3R`, `constraint_ah4`, `constraint_ah4R`, `constraint_ah5`, `constraint_ah6`, `constraint_ah7`, `constraint_ah8`, `constraint_hoh`, `dihedral6_trig`, `dihedral_fourier`, `dihedral_periodic`, `dihedral_trig`, `exclusion`, `improper_anharm`, `improper_fbhw`, `improper_harm`, `inplanewag_harm`, `pair_12_6_es`, `pair_buf14_7_es`, `pair_exp_6_es`, `pair_softcore_es`, `posre_fbhw`, `posre_harm`, `pseudopol_fermi`, `rigid_explicit2`, `rigid_explicit3`, `rigid_explicit4`, `rigid_explicit5`, `rigid_explicit6`, `rigid_explicit7`, `rigid_explicit8`, `rigid_explicit9`, `softened_stretch_harm`, `softstretch_harm`, `stretch_anharm`, `stretch_harm`, `stretch_morse`, `stretchbend_harm`, `torsiontorsion_cmap`, `virtual_fdat3`, `virtual_lc1`, `virtual_lc2`, `virtual_lc2n`, `virtual_lc3`, `virtual_lc3n`, `virtual_lc4`, `virtual_lc4n`, `virtual_lc5`, `virtual_lc5n`, `virtual_lc6`, `virtual_lc6n`, `virtual_lc7`, `virtual_lc7n`, `virtual_midpoint`, `virtual_out3`, `virtual_out3n`, `virtual_sp3`, `wilson_harm`
 
 ### `boonza.NONBONDED_SCHEMAS`
 
@@ -446,7 +446,7 @@ added, with coordinates when the molecule has a conformer).
 
 One RDKit molecule per molecule (fragment) touching ``atoms``.
 
-### `boonza.assign_bond_orders(system, atoms=None, charge: 'int | None' = None) -> 'None'`
+### `boonza.assign_bond_orders(system, atoms=None, charge: 'int | None' = None, max_iterations: 'int' = 100000) -> 'None'`
 
 Perceive bond orders and formal charges from connectivity and geometry, in place.
 
@@ -454,6 +454,11 @@ Uses RDKit's DetermineBondOrders (xyz2mol) on each molecule touching
 ``atoms``; hydrogens must be present.  The total charge of each molecule
 is its current formal charge sum unless ``charge`` is given (only for a
 single molecule).  Best suited to ligands and other small molecules.
+
+The search tries arrangements of double bonds one after another, and on a
+large molecule with many unsaturated atoms (a peptide) there are more than
+can ever be tried: after ``max_iterations`` of them it is given up with a
+:class:`BondOrderSearchError`, the system as it was (0: never given up).
 
 ## OpenMM
 
@@ -796,7 +801,7 @@ is already at, between virtual sites of their backbone beads
 contact can break and come back where a rubber band cannot; it is what the
 network would otherwise be and not something to add to it.
 
-### `class boonza.Martinized(molecules: 'list', positions: 'np.ndarray', cell: 'np.ndarray | None', names: 'list' = <factory>, ss: 'str' = '', solvent: 'list' = <factory>, copies: 'list' = <factory>, lipids: 'list' = <factory>, includes: 'list' = <factory>, martini: 'int' = 3, go: 'object | None' = None) -> None`
+### `class boonza.Martinized(molecules: 'list', positions: 'np.ndarray', cell: 'np.ndarray | None', names: 'list' = <factory>, ss: 'str' = '', solvent: 'list' = <factory>, copies: 'list' = <factory>, lipids: 'list' = <factory>, includes: 'list' = <factory>, martini: 'int' = 3, go: 'object | None' = None, membrane: 'dict' = <factory>) -> None`
 
 The Martini beads of a system and their GROMACS topology.
 
@@ -825,8 +830,9 @@ sphere and so keep it from touching a third.
 
 Parameter files that came with boonza, by name; all of them with none.
 
-The Martini 3.0.0 release from cgmartini.nl, unchanged, so that martinizing
-and building a membrane need no separate download, and the Martini 2 files
+The Martini 3.0.0 release from cgmartini.nl and the Martini 3 lipidome
+(``LIPIDS``), unchanged, so that martinizing and building a membrane need
+no separate download, and the Martini 2 files
 for what has not been ported to Martini 3.  The two must not be mixed in
 one system.  Give a path of your own instead wherever one of these is
 taken, to use another version or a lipid boonza does not carry.
@@ -853,7 +859,7 @@ to ``salt`` mol/L, counted against the waters as boonza's all-atom
 ``ion_distance`` Å from the proteins, picked in an order fixed by
 ``seed``.
 
-### `boonza.martini.bilayer(lipid_itps, upper: 'dict', lower: 'dict | None' = None, size=100.0, area_per_lipid: 'float' = 60.0, water: 'float' = 25.0, salt: 'float' = 0.15, protein: 'Martinized | None' = None, protein_origin: 'bool' = False, protein_shift: 'float' = 0.0, martini: 'int' = 3, lipid_clash: 'float' = 4.5, seed: 'int' = 0) -> 'Martinized'`
+### `boonza.martini.bilayer(lipid_itps, upper: 'dict', lower: 'dict | None' = None, size=None, area_per_lipid: 'float' = 60.0, water: 'float' = 25.0, salt: 'float' = 0.15, protein: 'Martinized | None' = None, protein_origin: 'bool' = False, protein_shift: 'float' = 0.0, martini: 'int' = 3, lipid_clash: 'float | None' = None, seed: 'int' = 0, copies: 'int' = 1, protein_distance: 'float | None' = None, between: 'dict | None' = None, separation: 'float' = 0.0, overlap: 'str' = 'shift', numbers: 'bool' = False) -> 'Martinized'`
 
 A Martini lipid bilayer in water, optionally around proteins, as insane builds one.
 
@@ -861,19 +867,65 @@ A Martini lipid bilayer in water, optionally around proteins, as insane builds o
 ``upper`` by default), for molecule types in ``lipid_itps`` (Martini's
 lipid and sterol topologies).  The membrane is ``size`` Å square (or
 (x, y)) with lipids on the lattice nearest ``area_per_lipid`` Å² per
-lipid (counts in the ratios given, rounded), lies in the xy plane with
-its midplane at the box's center, and has ``water`` Å of water beyond
-its lipids on each side (and beyond the protein).  Each lipid is a
-straight template from its topology, turned about z the way, of 12 tried
-at random, that keeps it farthest from the lipids already around it.
+lipid, lies in the xy plane with its midplane at the box's center, and
+has ``water`` Å of water beyond its lipids on each side (and beyond the
+protein).  Each lipid is a straight template from its topology, turned
+about its axis the way, of 12 tried at random, that keeps it farthest
+from the lipids already around it.
 
 ``protein``: a martinized system (from :func:`boonza.martinize`),
 oriented with the membrane normal along z.  Its center goes to the
 middle of the box; along z, its center goes to the midplane, or with
 ``protein_origin`` its z = 0 does (as OPM orients structures), then it
-moves by ``protein_shift`` Å.  Lipids with a bead within
-``lipid_clash`` Å of a protein bead are left out.  Water and ions
-are then added as :func:`boonza.martini.solvate` adds them.
+moves by ``protein_shift`` Å.  No lipid is put with a bead within
+``lipid_clash`` Å of a protein bead (3 by default, beads being soft and
+the first minimization parting them; 4.5 with ``overlap="remove"``), and
+the lipids of a leaflet keep the shares asked for, so a protein that
+takes more of one leaflet than of the other leaves that leaflet fewer
+lipids of the same composition.  The result's ``membrane`` says what was
+built: each leaflet's lipids, the area the protein covers in it
+(``protein_area``), the leaflet's own (``total_area``, the box's), what
+is left to the lipids (``lipid_area``) and that for each of them
+(``area_per_lipid``), in Å².
+Water and ions are then added as :func:`boonza.martini.solvate` adds them.
+
+``copies`` of the protein go on a grid, as square as their number allows,
+with ``protein_distance`` Å (30 by default) at least between one copy and
+the next -- and between a copy and its own periodic image, which is what
+the distance means for a single protein.  A copy's width is that of the
+circle around it, so the distance holds however the copies turn.  Without
+``size`` the membrane is as large as the copies need (100 Å at least); a
+``size`` too small for them is an error.  For one protein the distance is
+asked for only when ``protein_distance`` is given.
+
+``overlap``: what becomes of a lipid that would touch the protein.
+``"shift"`` (the default) moves it aside, as mstool's builder does.  Each
+leaflet holds what the area the protein leaves it holds -- the box's, less
+the protein's footprint in that leaflet, over the lattice's area a lipid --
+so a protein wider on one side leaves that leaflet fewer lipids, by its
+area and no more.  The lipids on sites clear of the protein stay on them;
+the ones the protein left no site go, one at a time, where there is most
+room, which is the ring around the protein that sites a lipid apart could
+not use, as near it as ``lipid_clash``.  ``"remove"`` leaves those out and
+moves nothing, as insane does and as a vesicle or a tube always does:
+fewer lipids, by that ring, and a gap around the protein for the run to
+close.
+
+``numbers``: ``upper`` and ``lower`` are then how many of each lipid a
+leaflet has, not shares, and ``size`` is left out: the box is the square
+that the larger leaflet covers, its lipids at ``area_per_lipid`` and the
+protein's footprint beside them, so the other leaflet, given fewer than
+that holds, starts with room to spare.  Every lipid asked for is placed,
+on the lattice and, past its sites, where there is most room.
+
+``between`` makes it a trilayer, the model of a lipid droplet's surface: the
+two leaflets ``separation`` Å apart, and the space between them filled with
+the molecules named, by share -- ``between={"TO": 1}, separation=60.0`` for
+six nanometers of triolein under two monolayers.  As many molecules go in as
+that volume holds (counted from their beads, so roughly: let the pressure
+settle it), in layers on lattices, straight as the lipids are; a run melts
+them.  z = 0 is still the middle of it all, so a protein meant for one
+monolayer is put there with ``protein_shift`` or by its own coordinates.
 
 ``martini``: which Martini the lipid topologies are, 3 or 2.  It picks
 the water and ions written beside them and the parameter file the
@@ -892,7 +944,7 @@ side by side.  Constraints are then brought to their lengths, virtual
 sites put where their parents place them, and the molecule turned so its
 long axis is along z, head up.  Minimization does the rest.
 
-### `boonza.martini.equilibrate(simulation, temperature: 'float' = 298.0, timestep: 'float' = 0.02, steps: 'int' = 2000, seed: 'int' = 1) -> 'None'`
+### `boonza.martini.equilibrate(simulation, temperature: 'float' = 298.0, timestep: 'float' = 0.02, steps: 'int' = 2000, seed: 'int' = 1, tolerance: 'float' = 1.0, iterations: 'int' = 20000, stage=None) -> 'None'`
 
 Minimize, give velocities at ``temperature`` (K), and step up to ``timestep`` (ps).
 
@@ -902,7 +954,8 @@ the first large steps meet the strain it leaves.  So after a tight
 minimization (1 kJ/mol/nm) this runs ``steps`` steps at each of 2, 5 and
 10 fs before leaving the integrator at ``timestep``, as Martini
 tutorials do.  The integrator must have a step size to set (Langevin
-middle, Verlet, ...).
+middle, Verlet, ...).  ``tolerance`` (kJ/mol/nm) and ``iterations`` are the
+minimizer's; ``stage`` is told "minimizing", then "warming up".
 
 ### `boonza.probe_contacts(system, runs, probes, cutoff: 'float' = 6.0, stride: 'int' = 1, periodic: 'bool' = True) -> 'ProbeMap'`
 
@@ -1585,7 +1638,7 @@ holding ``quantile`` of the site's own frames -- and leaves only past
 ``hysteresis`` times that.  The first and last stretch of every copy are
 censored: they were cut by the trajectory, not by the ligand.
 
-### `boonza.feature_maps(system, runs=None, reference=None, ligand: 'str' = 'not (polymer or water or ions) and noh', align: 'str' = 'protein and name CA', families=('Donor', 'Acceptor', 'Aromatic', 'Hydrophobe', 'PosIonizable', 'NegIonizable'), spacing: 'float' = 1.0, periodic: 'bool' = True, backbone: 'bool' = False) -> 'dict[str, Density]'`
+### `boonza.feature_maps(system, runs=None, reference=None, ligand: 'str' = 'not (polymer or water or ions) and noh', align: 'str' = 'protein and name CA', families=('Donor', 'Acceptor', 'Aromatic', 'Hydrophobe', 'PosIonizable', 'NegIonizable'), spacing: 'float' = 1.0, periodic: 'bool' = True, backbone: 'bool' = False, glue: 'str | None' = None) -> 'dict[str, Density]'`
 
 A map per feature family: how much more often than bulk each kind is found where.
 
@@ -1594,7 +1647,7 @@ place that wants an acceptor and not a donor is the interesting kind.
 Bulk is worked out per family, from that family's own count, so a ligand
 set rich in one kind does not make its map look hot everywhere.
 
-### `boonza.feature_points(system, positions=None, reference=None, ligand: 'str' = 'not (polymer or water or ions) and noh', align: 'str' = 'protein and name CA', families=('Donor', 'Acceptor', 'Aromatic', 'Hydrophobe', 'PosIonizable', 'NegIonizable'), periodic: 'bool' = True, backbone: 'bool' = False) -> 'tuple[dict, np.ndarray]'`
+### `boonza.feature_points(system, positions=None, reference=None, ligand: 'str' = 'not (polymer or water or ions) and noh', align: 'str' = 'protein and name CA', families=('Donor', 'Acceptor', 'Aromatic', 'Hydrophobe', 'PosIonizable', 'NegIonizable'), periodic: 'bool' = True, backbone: 'bool' = False, glue: 'str | None' = None) -> 'tuple[dict, np.ndarray]'`
 
 ``({family: (n, 3) positions}, {family: (n,) which copy})`` in the reference's frame.
 
@@ -1745,7 +1798,7 @@ neither protein nor nucleic nor one of :data:`NOT_A_LIGAND`.  A structure with
 several copies of the protein is fitted by each in turn and the closest kept,
 since a crystal's chains are the same protein in different places.
 
-### `boonza.ligand_centroids(system, positions=None, reference=None, ligand: 'str' = 'not (polymer or water or ions) and noh', align: 'str' = 'protein and name CA', periodic: 'bool' = True, occupancy: 'Occupancy | None' = None, radius: 'str | None' = 'sigma', drift: 'list | None' = None) -> 'tuple[np.ndarray, np.ndarray, np.ndarray]'`
+### `boonza.ligand_centroids(system, positions=None, reference=None, ligand: 'str' = 'not (polymer or water or ions) and noh', align: 'str' = 'protein and name CA', periodic: 'bool' = True, occupancy: 'Occupancy | None' = None, radius: 'str | None' = 'sigma', drift: 'list | None' = None, glue: 'str | None' = None) -> 'tuple[np.ndarray, np.ndarray, np.ndarray]'`
 
 ``(centroids (nframes ncopies, 3), (frame, copy) of each, the box volume of each)``.
 
@@ -2086,7 +2139,7 @@ when the reference was taken.  Hand the result to :func:`boonza.poses` as
 burial and the polar share of the features in it.  Pass ``DSCORE`` for the
 druggability weighting instead.
 
-### `boonza.sites(system, runs=None, reference=None, ligand: 'str' = 'not (polymer or water or ions) and noh', align: 'str' = 'protein and name CA', spacing: 'float' = 1.0, enrichment: 'float' = 20.0, periodic: 'bool' = True, pocket_protein: 'str | None' = None, rank: 'str' = 'pocket', radius: 'str | None' = 'sigma', buried: 'float' = 0.4, min_volume: 'float' = 20.0, shell: 'str' = 'center') -> 'SiteSet'`
+### `boonza.sites(system, runs=None, reference=None, ligand: 'str' = 'not (polymer or water or ions) and noh', align: 'str' = 'protein and name CA', spacing: 'float' = 1.0, enrichment: 'float' = 20.0, periodic: 'bool' = True, pocket_protein: 'str | None' = None, rank: 'str' = 'occupied', radius: 'str | None' = 'sigma', buried: 'float' = 0.4, min_volume: 'float' = 20.0, shell: 'str' = 'center', glue: 'str | None' = None) -> 'SiteSet'`
 
 Where the ligand is found across ``runs``, most occupied first.
 
@@ -2097,11 +2150,20 @@ cells the ligand visits at least ``enrichment`` times more often than
 bulk solvent would explain; everything else is bulk, and is labelled -1
 rather than forced into a site.
 
-``rank`` orders what is found: ``"pocket"`` (the default) by how much room the
-pocket has and how enclosed it is, ``"occupied"`` by dwell, ``"agreement"`` by
-how many copies chose it, ``"burial"`` by enclosure alone.  Dwell is the
-tempting one and the wrong one: a sticky patch of surface holds something for
-most of a run without being anywhere a ligand could sit.
+``rank`` orders what is found: ``"occupied"`` (the default) by dwell, the share
+of the frames something is there; ``"pocket"`` by how much room the pocket has
+and how enclosed it is; ``"agreement"`` by how many copies chose it;
+``"burial"`` by enclosure alone.  Dwell is what the run measured, and it can
+mislead: a sticky patch of surface holds something for most of a run without
+being anywhere a ligand could sit, which is what ``"pocket"`` is there to ask.
+
+Each frame is read with the molecules ``align`` is in made whole and put
+together across the box before it is superposed (:class:`Together`), and the
+reference likewise: a receptor of several chains is otherwise in several
+periodic images, and a fit on those measures every site against a protein
+that is not one.  ``glue`` names what is kept together instead, where it is more
+than ``align`` reaches: a fit on one domain of a receptor whose other chains
+should still come along.
 
 The result carries ``drift``: how far each frame's ``align`` atoms end up from
 the reference's once superposed.  Every site and every pocket is measured in

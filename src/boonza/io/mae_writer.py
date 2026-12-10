@@ -489,6 +489,7 @@ _TUPLES = {
 _CANNOT_CARRY = {
     "dihedral_periodic": "multiplicity above 6, which proper_trig has no column for",
     "angle_restricted": "Martini's restricted bending angle, which no ffio funct covers",
+    "angle_quartic": "a quartic angle, which no ffio funct covers",
     "angle_cosine_harm": "an angle harmonic in cos(theta), which no ffio funct covers",
     **dict.fromkeys(
         (

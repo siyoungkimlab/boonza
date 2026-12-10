@@ -55,6 +55,17 @@ The page (``data/viewer``, plain WebGL2, no libraries) only draws.  It asks:
                               (only on 127.0.0.1; every POST carries the page's token)
     POST /api/surface_charges {"m": M} -> the force field's charges for the surface
     POST /api/fetch           {"id": PDB ID} -> downloads it (mmCIF) and opens it
+    GET  /api/lipids?model=martini3   the lipids that force field has, each with its beads
+    POST /api/membrane        {"shape": bilayer|vesicle|tube, "model": martini3|martini2,
+                              "upper": {lipid: share}, "lower", "protein": M, "copies",
+                              "distance", "size"|"radius"|"length" (nm), ...} ->
+                              {"job": J}; done, a new model of that membrane, and
+                              "report": what was built
+    GET  /api/job?id=J        a long request's state: {"progress": 0..1}, then once
+                              {"done": its answer} or an error
+    POST /api/membrane_run    {"m": M, "nanoseconds", "temperature", "pressure": bool} ->
+                              {"job": J}; done, coarse-grained dynamics of a membrane
+                              built here, and the run to play back
     POST /api/align           {"m": mobile, "ref": reference, "method", "sel", "ref_sel",
                                "chain", "ref_chain", "ref_frame"}; method:
                                matchmaker|cealign|superpose|pair
@@ -114,6 +125,11 @@ TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css"}
 #: the process when two threads run its parallel code at once (two models loading)
 WORK = threading.RLock()
 
+#: work too long for one request (a browser gives a request about a minute, then reports
+#: that loading failed): started by a POST, which answers with its number, and asked
+#: after by GET /api/job until it is done.  {number: {"progress", "result" | "error"}}
+JOBS: dict = {}
+
 
 class _Handler(BaseHTTPRequestHandler):
     viewer: Viewer  # set on the subclass made by make_server
@@ -149,6 +165,44 @@ class _Handler(BaseHTTPRequestHandler):
             self._json({"error": f"{type(e).__name__}: {e}"}, 500)
             raise
 
+    def _job(self, work) -> None:
+        """Start ``work(progress)`` on a thread of its own and answer with its number.
+        It waits its turn at the models like any request; ``progress`` takes a
+        fraction, for the page to show."""
+        number = secrets.token_hex(8)
+        job = JOBS[number] = {"progress": 0.0}
+
+        def report(f):
+            job.update(progress=float(f))
+
+        report.stage = lambda s: job.update(stage=str(s))  # what it is at, before a step counts
+
+        def run():
+            try:
+                with WORK:
+                    job["result"] = work(report)
+            except (ValueError, IndexError, KeyError, FileNotFoundError) as e:
+                job["error"] = str(e)
+            except Exception as e:
+                job["error"] = f"{type(e).__name__}: {e}"
+                raise
+
+        threading.Thread(target=run, daemon=True).start()
+        self._json({"job": number})
+
+    def _job_state(self, number: str) -> None:
+        job = JOBS.get(number)
+        if job is None:
+            self._json({"error": "no such job: the viewer was restarted while it ran"}, 404)
+        elif "error" in job:
+            del JOBS[number]
+            self._json({"error": job["error"]}, 400)
+        elif "result" in job:
+            del JOBS[number]
+            self._json({"done": job["result"]})
+        else:
+            self._json({"progress": job["progress"], "stage": job.get("stage")})
+
     def _where(self, e) -> dict:
         """The atoms an error is about and the model they are in, when it names them
         (edit.AtomsError: the residues no force field could be made for)."""
@@ -163,6 +217,10 @@ class _Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         if not self.path.startswith("/api/"):
             self._guard(self._get)
+            return
+        if self.path.startswith("/api/job?"):  # asked while the job itself holds WORK
+            number = parse_qs(urlparse(self.path).query).get("id", [""])[0]
+            self._guard(lambda: self._job_state(number))
             return
         with WORK:
             self._guard(self._get)
@@ -195,6 +253,9 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json({"error": f"no map {arg('i')}"}, 404)
             else:
                 self._send(maps[arg("i")].data(), "application/octet-stream")
+        elif url.path == "/api/lipids":
+            model = query.get("model", ["martini3"])[0]
+            self._json({"model": model, "lipids": self.viewer.lipids(model)})
         elif url.path == "/api/ss":
             self._json({"ss": self.viewer.session(arg("m")).ss(arg("i"))})
         elif url.path == "/api/ligands":
@@ -297,6 +358,27 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if url.path == "/api/fetch":
             self._json({"added": self.viewer.fetch(body["id"]), **self.viewer.listing()})
+            return
+        if url.path == "/api/membrane":
+            keys = ("shape", "model", "upper", "lower", "protein", "frame", "copies", "distance",
+                    "size", "radius", "length", "area_per_lipid", "water", "salt", "elastic",
+                    "folder", "seed", "between", "separation", "numbers", "elastic_kJ",
+                    "elastic_nm", "elastic_lower_nm")  # fmt: skip
+            given = {k: body[k] for k in keys if body.get(k) is not None}
+
+            def build(progress):
+                added, report = self.viewer.build_membrane(**given)
+                return {"added": added, "report": report, **self.viewer.listing()}
+
+            self._job(build)
+            return
+        if url.path == "/api/membrane_run":
+            self._job(lambda progress: self.viewer.run_membrane(
+                int(body["m"]), nanoseconds=float(body.get("nanoseconds", 1.0)),
+                temperature=float(body.get("temperature", 310.0)),
+                pressure=bool(body.get("pressure", True)), path=bool(body.get("path", True)),
+                progress=progress,
+            ))  # fmt: skip
             return
         if url.path == "/api/align":
             mobile = self.viewer.session(int(body["m"]))

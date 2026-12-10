@@ -4379,7 +4379,102 @@ def test_the_membrane_guides_are_three_nanometres_apart_about_z_equals_zero():
     assert "if (state.membrane) scene.layers.push(...membraneGuides(" in main
     # the default, and the number that is not the one to use, are both written down
     assert "[30, " in ui and "hydrophobic" in ui and "phosphate" in ui
-    assert '{ label: "Membrane Guides' in ui and "function membranePanel()" in ui
+    # the guides are part of the builder they place a protein for, under Build; View
+    # keeps the bilayer's alone, planes and sphere, for seeing where a structure lies
+    assert '{ label: "Membrane Guides…", run: () => guidesPanel()' in ui
+    assert 'panel("guides", "Membrane Guides"' in ui and "sphere inscribed" in ui
+    # a bilayer's planes are the size typed, x and y each, and follow it as it is typed
+    assert "span: x > 0 ? [x, y] : null" in ui and "i.onchange = i.oninput = " in ui
+    assert "const [sx, sy] = Array.isArray(fit) ? fit : [fit, fit];" in main
+    assert '{ label: "Membrane Builder…", run: () => membranePanel()' in ui
+    build = ui[ui.index("    Build: () => [") :][:900]
+    assert "Membrane Builder" in build
+    assert "Membrane Builder" not in ui[ui.index("const viewItems") :][:3500]
+
+
+def test_a_curved_membrane_has_guides_of_its_own_shape():
+    """A vesicle's guides are two spheres and a tube's two cylinders, the hydrophobic
+    thickness apart about the midsurface.  The protein does not move: the origin is still
+    where it sits and +z still the normal, so the centre of curvature is at z = -R."""
+    main = (Path(boonza.__file__).parent / "data/viewer/main.js").read_text(encoding="utf-8")
+    body = main[main.index("function curvedGuides(") :][:2200]
+    assert "[R + g.d / 2, R - g.d / 2]" in body and "- R]" in body
+    assert "mesh" not in body and "spheres" not in body  # lines, hiding nothing
+    assert 'if (g.shape === "vesicle" || g.shape === "tube") return curvedGuides(' in main
+
+
+def test_the_membrane_builder_lists_the_lipids_of_the_force_field_it_builds_in():
+    """What a membrane can be made of is read from the force field's own lipid files, so
+    the list differs with the resolution, and each lipid comes with its beads there --
+    Martini 3's POPC is not Martini 2's -- for the page to draw."""
+    v = viewer.Viewer([])
+    three = {x["name"]: x for x in v.lipids("martini3")}
+    two = {x["name"]: x for x in v.lipids("martini2")}
+    assert {"POPC", "POPS", "CHOL"} <= set(three) and "POPC" in two
+    assert set(two) != set(three) and "DLIPC" in two and "DLIPC" not in three
+    popc = three["POPC"]
+    assert popc["beads"][:2] == ["NC3", "PO4"] and popc["charge"] == 0
+    assert len(popc["xyz"]) == 3 * len(popc["beads"]) == 3 * len(popc["types"])
+    assert len(popc["bonds"]) == len(popc["beads"]) - 1  # every bead reached
+    # the lipidome is a resolution of its own: sphingomyelin and PI among several
+    # hundred, and its POPC with one bond more, PO4 to both glycerol beads
+    more = {x["name"]: x for x in v.lipids("martini3.lipidome")}
+    assert len(three) == 113 and len(more) > 600 and {"PSM", "POPI", "TO"} <= set(more)
+    assert "PSM" not in three and len(more["POPC"]["bonds"]) == len(more["POPC"]["beads"])
+    assert three["POPS"]["charge"] == -1
+    assert three["POPC"]["types"] != two["POPC"]["types"]
+    with pytest.raises(ValueError, match="all-atom membrane is not built yet"):
+        v.lipids("aa")
+    ui = (Path(boonza.__file__).parent / "data/viewer/ui.js").read_text(encoding="utf-8")
+    assert "api/lipids?model=" in ui and "function drawLipid(" in ui
+    assert '["aa", "All-atom (not yet)"]' in ui and 'o.disabled = v === "aa"' in ui
+
+
+@pytest.mark.parametrize("shape", ["bilayer", "vesicle", "tube"])
+def test_the_membrane_builder_builds_each_shape_around_copies_of_a_protein(shape, tmp_path):
+    """Build | Membrane Builder: the protein model coarse-grained where it lies against
+    the guides, copies of it kept apart, lipids in the shares asked for in each leaflet,
+    and a report of what each leaflet got and how much of it the protein takes."""
+    v = viewer.Viewer([])
+    v.build_peptide("L" * 22, "helix")
+    s = v.models[0].load().system
+    x = np.asarray(s.positions, float)
+    axis = np.linalg.svd(x - x.mean(0))[2][0]
+    z = np.array([0.0, 0.0, 1.0])
+    c, k = float(axis @ z), np.cross(axis, z)
+    K = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]])
+    s.positions = (x - x.mean(0)) @ (np.eye(3) + K + K @ K / (1 + c)).T  # across the membrane
+    added, report = v.build_membrane(
+        shape,
+        "martini3",
+        {"POPC": 3, "CHOL": 1},
+        {"POPC": 1},
+        protein=0,
+        copies=2,
+        distance=2.0,
+        radius=4.5,
+        length=7.0,
+        water=1.5,
+        folder=str(tmp_path / "run"),
+    )
+    assert report["shape"] == shape and report["copies"] == 2
+    first, second = report["leaflets"]
+    assert abs(first["lipids"]["POPC"] - 3 * first["lipids"]["CHOL"]) <= 3
+    assert set(second["lipids"]) == {"POPC"}
+    assert first["protein_area"] > 50 and second["protein_area"] > 50  # Å², two helices
+    if shape != "bilayer":  # the outer leaflet is the larger one
+        assert sum(first["lipids"].values()) > sum(second["lipids"].values())
+    model = v.models[added[0]]
+    built = model.load()
+    assert built.cg and model.group == "built" and shape in model.name
+    assert built.system.natoms == report["beads"]
+    assert len(built.system.select("name BB").ids) == 2 * 22
+    assert (tmp_path / "run" / "cg.dms").exists() and (tmp_path / "run" / "view.dms").exists()
+    with pytest.raises(ValueError, match="coarse-grained already"):
+        v.build_membrane(shape, "martini3", {"POPC": 1}, protein=added[0])
+    with pytest.raises(ValueError, match="nm apart|needed"):
+        v.build_membrane(shape, "martini3", {"POPC": 1}, protein=0, copies=40, distance=3.0,
+                         radius=4.5, length=7.0, size=[6.0])  # fmt: skip
 
 
 def test_the_guides_are_wireframe_so_they_never_hide_what_is_being_placed():
@@ -5238,3 +5333,318 @@ def test_the_sequence_shows_a_ligand_and_copies_only_the_chain():
     # and what is not freed is frozen unless the panel says springs
     assert 'localStorage.getItem("boonza.minRest") === "springs" ? "springs" : "frozen"' in ui
     assert ui.count("rest: restNow(),") == 2  # Minimize and Dynamics
+
+
+def test_a_built_membrane_is_run_where_it_was_built():
+    from boonza.viewer.outputs import Viewer
+
+    v = Viewer([])
+    (k,), _ = v.build_membrane("bilayer", "martini3", {"POPC": 1}, size=[4.0])
+    start = np.array(v.session(k).system.positions)
+    box = np.diag(np.asarray(v.session(k).system.cell)).copy()
+    out = v.run_membrane(k, nanoseconds=0.004, temperature=310.0)
+    after = np.array(v.session(k).system.positions)
+    assert np.isfinite(after).all() and np.abs(after - start).max() > 0.1
+    assert out["steps"] == 200 and out["energy_after"] < out["energy_before"]
+    # the barostat is the bilayer's: x and y move together, and the model's box follows
+    now = np.diag(np.asarray(v.session(k).system.cell))
+    assert now[0] == pytest.approx(now[1]) and not np.allclose(now, box)
+    # what plays back is the lipids and ions: no water bead among them
+    part = out["path"]["models"][0]
+    names = np.asarray(v.session(k).system.residues["name"])[
+        np.asarray(v.session(k).system.atoms["residue"])[part["atoms"]]
+    ]
+    assert part["m"] == k and "W" not in {str(n).strip() for n in names}
+    assert len(part["frames"][0]) == 3 * len(part["atoms"])
+    # the all-atom Dynamics has no force field for it, and says where to go
+    with pytest.raises(ValueError, match="Membrane Builder"):
+        v.dynamics(k)
+    with pytest.raises(ValueError, match="needs a length"):
+        v.run_membrane(k, nanoseconds=0)
+
+
+def test_building_and_running_a_membrane_are_jobs_the_page_asks_after(served):
+    """Either can take longer than the minute a browser gives one request, so each
+    answers at once with a job and /api/job says how far it is, then what it made."""
+    import time
+
+    get, post = served(viewer.Session(boonza.load(DATA / "1LYZ.cif")))
+
+    def finished(code, out):
+        assert code == 200 and set(out) == {"job"}
+        for _ in range(600):
+            code, _, raw = get(f"api/job?id={out['job']}")
+            state = json.loads(raw)
+            if code != 200 or "done" in state:
+                return code, state
+            assert 0.0 <= state["progress"] <= 1.0
+            time.sleep(0.2)
+        raise AssertionError("the job never ended")
+
+    body = {"shape": "bilayer", "model": "martini3", "upper": {"POPC": 1}, "size": [4.0]}
+    code, state = finished(*post("api/membrane", body))
+    assert code == 200
+    (k,) = state["done"]["added"]
+    assert state["done"]["report"]["shape"] == "bilayer" and len(state["done"]["models"]) == k + 1
+    # asked after once it has answered, a job is gone
+    assert get(f"api/job?id={'0' * 16}")[0] == 404
+    code, state = finished(*post("api/membrane_run", {"m": k, "nanoseconds": 0.004}))
+    assert code == 200 and state["done"]["steps"] == 200 and state["done"]["path"]["models"]
+    # what goes wrong in a job is its answer, as a request's would be
+    code, state = finished(*post("api/membrane_run", {"m": 0, "nanoseconds": 0.004}))
+    assert code == 400 and "not a membrane built here" in state["error"]
+
+
+@pytest.mark.parametrize("shape", ["bilayer", "vesicle", "tube"])
+def test_a_built_membrane_is_where_its_guides_were(shape):
+    """The files are in the box; the model is about the origin, where the protein was
+    placed against the guides: a bilayer's midplane at z = 0, a curved wall through the
+    origin with its center below, a tube along x.  The protein has not moved at all."""
+    from boonza import martini as mt
+    from boonza.viewer.outputs import Viewer
+
+    v = Viewer([])
+    v.build_peptide("L" * 22, "helix")
+    piece = v._piece(0, None, 0)
+    cg = mt.martinize(piece, elastic=True, forcefield=mt.FORCEFIELD_FOR[3])
+    for protein in (None, 0):
+        (k,), report = v.build_membrane(shape, "martini3", {"POPC": 1}, protein=protein,
+                                        radius=4.0, length=8.0)  # fmt: skip
+        s = v.session(k).system
+        x = np.asarray(s.positions)
+        center = x[s.select("resname POPC").ids].mean(0)
+        assert center[:2] == pytest.approx([0, 0], abs=1.5)
+        assert center[2] == pytest.approx(0 if shape == "bilayer" else -40, abs=2.0)
+        # the box is drawn around it, and for a tube its long axis is x
+        box = np.diag(np.asarray(s.cell))
+        origin = np.asarray(v.session(k).box_origin)
+        assert (x.min(0) > origin - 3).all() and (x.max(0) < origin + box + 3).all()
+        if shape == "tube":
+            assert box[0] == pytest.approx(80.0)
+        if protein is not None:
+            assert x[: len(cg.positions)] == pytest.approx(np.asarray(cg.positions), abs=1e-3)
+            assert v.session(k).topology()["box_origin"] == list(origin)
+
+
+def test_a_membrane_of_the_lipidomes_lipids_is_built_and_run():
+    """The 2025 lipidome is a resolution of its own, "martini3.lipidome": lipids the
+    2021 release has no topology for are built and run like any other."""
+    v = viewer.Viewer([])
+    with pytest.raises(ValueError, match="PSM"):
+        v.build_membrane("bilayer", "martini3", {"POPC": 6, "PSM": 2}, size=[4.0])
+    shares = {"POPC": 6, "CHOL": 2, "PSM": 2}
+    (k,), report = v.build_membrane("bilayer", "martini3.lipidome", shares, size=[4.0])
+    assert set(report["leaflets"][0]["lipids"]) == {"POPC", "CHOL", "PSM"}
+    out = v.run_membrane(k, nanoseconds=0.004)
+    assert np.isfinite(np.asarray(v.session(k).system.positions)).all()
+    assert out["energy_after"] < 0
+
+
+def test_a_trilayer_is_built_and_run_from_the_membrane_builder():
+    """The lipid droplet shape: flat like a bilayer, with a third list of what goes
+    between the leaflets and how thick it is; built about the origin and run at the
+    bilayer's pressure coupling."""
+    v = viewer.Viewer([])
+    (k,), report = v.build_membrane("trilayer", "martini3.lipidome", {"POPC": 1}, size=[5.0],
+                                    between={"TO": 1}, separation=4.0)  # fmt: skip
+    assert report["shape"] == "trilayer" and [x["leaflet"] for x in report["leaflets"]] == [
+        "upper", "lower", "between"]  # fmt: skip
+    s = v.session(k).system
+    z = np.asarray(s.positions)[:, 2]
+    assert abs(z[s.select("resname TO").ids].mean()) < 2.0  # the middle of it is z = 0
+    out = v.run_membrane(k, nanoseconds=0.004)
+    now = np.diag(np.asarray(v.session(k).system.cell))
+    assert now[0] == pytest.approx(now[1]) and out["energy_after"] < 0
+    with pytest.raises(ValueError, match="neutral lipids between"):
+        v.build_membrane("trilayer", "martini3.lipidome", {"POPC": 1}, size=[5.0])
+    ui = (Path(boonza.__file__).parent / "data/viewer/ui.js").read_text(encoding="utf-8")
+    main = (Path(boonza.__file__).parent / "data/viewer/main.js").read_text(encoding="utf-8")
+    assert '["trilayer", "Trilayer (lipid droplet)"]' in ui and 'leaflet("between"' in ui
+    assert "sep: oil ? 10 * (+mb.sep || 0) : 0" in ui and "const lift = (g.sep || 0) / 2;" in main
+
+
+def test_hydrogens_move_with_the_atoms_they_are_on():
+    """Alt + drag moves the selection, and a selection made with the nonpolar hydrogens
+    hidden has none of them in it: they ride with their heavy atoms, or the protein
+    leaves them behind on bonds stretched across the screen."""
+    main = (Path(boonza.__file__).parent / "data/viewer/main.js").read_text(encoding="utf-8")
+    assert "moving = { model: m, ids: withHydrogens(m, picked), start: m.pos.slice() };" in main
+    body = main[main.index("function withHydrogens(m, ids) {") :][:700]
+    assert 'el[h] === "H" && el[heavy] !== "H" && on[heavy] && !on[h]' in body
+
+
+def test_a_run_draws_each_molecule_in_the_box():
+    """A run leaves molecules wherever they wandered, out through the box's faces: drawn
+    so, a membrane seems to leak.  Each is moved, whole, by box lengths to where its
+    center is in the box, whose corner need not be the origin."""
+    from boonza.martini import in_the_box as _in_the_box
+
+    xyz = np.array([[1.0, 1, 1], [3, 1, 1], [-4.0, 12, 5], [-2, 12, 5], [9.5, 0, 0], [11.5, 0, 0]])
+    molecule = np.array([0, 0, 7, 7, 9, 9])
+    out = _in_the_box(xyz, molecule, np.array([0.0, 0, 0]), np.array([10.0, 10, 10]))
+    assert out[:2].tolist() == xyz[:2].tolist()  # inside: left alone
+    assert out[2:4].tolist() == [[6, 2, 5], [8, 2, 5]]  # brought back whole
+    assert out[4:].tolist() == [[-0.5, 0, 0], [1.5, 0, 0]]  # by its center: not cut in two
+    centered = _in_the_box(xyz, molecule, np.array([-5.0, -5, -5]), np.array([10.0, 10, 10]))
+    assert centered[2:4].tolist() == [[-4, 2, -5], [-2, 2, -5]]
+    src = (Path(boonza.__file__).parent / "martini/md.py").read_text(encoding="utf-8")
+    assert "xyz = boxed(xyz, np.diag(cell))" in src
+
+
+def test_the_membrane_report_has_each_leaflets_areas():
+    """Beside the protein's area in a leaflet: the lipids', the leaflet's whole, and the
+    area a lipid comes to, which is what says whether a leaflet is packed as asked."""
+    ui = (Path(boonza.__file__).parent / "data/viewer/ui.js").read_text(encoding="utf-8")
+    assert '["leaflet", "lipids", "protein area", "lipid area", "total area", "area / lipid"]' in ui
+    v = viewer.Viewer([])
+    _, report = v.build_membrane("bilayer", "martini3", {"POPC": 1}, size=[4.0])
+    leaf = report["leaflets"][0]
+    assert leaf["total_area"] == 1600.0 == leaf["lipid_area"]
+    assert leaf["area_per_lipid"] == round(1600.0 / sum(leaf["lipids"].values()), 1)
+
+
+def test_a_built_membranes_run_tries_the_box_every_five_steps():
+    """A membrane just built has its box to settle, and the barostat's usual try every
+    25 steps takes twice the time over it that one every 5 does."""
+    from boonza.martini import md
+
+    src = (Path(boonza.__file__).parent / "martini/md.py").read_text(encoding="utf-8")
+    assert md.SETTLE_BAROSTAT == 5
+    assert src.count("SETTLE_BAROSTAT)") == 2  # the flat barostat and the isotropic one
+
+
+def test_the_viewer_builds_and_runs_a_membrane_with_the_librarys_engine():
+    """boonza view shows and asks; what builds a membrane and what runs it are the
+    library's (boonza.martini.membrane and settle), which boonza md builds with too --
+    so there is one builder, and nothing of an engine in the viewer."""
+    src = (Path(boonza.__file__).parent / "viewer/outputs.py").read_text(encoding="utf-8")
+    assert "built = mt.membrane(itps, shape, upper, lower or None," in src
+    assert "ran = mt.settle(system, nanoseconds, temperature," in src
+    body = src[src.index("    def build_membrane") :]
+    body = body[: body.index("\n    def ", body.index("    def run_membrane") + 10)]
+    for engine in ("import openmm", "mt.bilayer(", "mt.vesicle(", "mt.tube(", "MonteCarlo"):
+        assert engine not in body, engine
+    prepare = (Path(boonza.__file__).parent / "md/prepare.py").read_text(encoding="utf-8")
+    assert "m = mt.membrane(lipid_itps, shape, upper, lower," in prepare
+    # the network of a protein in a built membrane: boonza md's --elastic-kJ and -nm
+    ui = (Path(boonza.__file__).parent / "data/viewer/ui.js").read_text(encoding="utf-8")
+    assert "elastic_kJ: +mb.ekJ || 700, elastic_nm: +mb.enm || 0.9" in ui
+
+
+def test_the_membrane_builder_takes_the_number_of_each_lipid():
+    """Shares of a membrane of the size typed, or the lipids counted out: then the size is
+    theirs, and the report has exactly what was asked for."""
+    v = viewer.Viewer([])
+    _, report = v.build_membrane("bilayer", "martini3", {"POPC": 30, "POPS": 4},
+                                 {"POPC": 28, "CHOL": 3}, numbers=True, size=[9.0])  # fmt: skip
+    upper, lower = report["leaflets"]
+    assert upper["lipids"] == {"POPC": 30, "POPS": 4} and lower["lipids"] == {"POPC": 28, "CHOL": 3}
+    assert report["box"][0] == pytest.approx(np.sqrt(34 * 60.0) / 10, abs=0.01)  # not the 9 typed
+    ui = (Path(boonza.__file__).parent / "data/viewer/ui.js").read_text(encoding="utf-8")
+    assert '["numbers", "the number of each"]' in ui and "numbers: flat && mb.numbers" in ui
+    assert "function countedSide()" in ui
+    server = (Path(boonza.__file__).parent / "viewer/server.py").read_text(encoding="utf-8")
+    assert '"between", "separation", "numbers"' in server
+
+
+def test_one_protein_in_a_built_membrane_is_asked_no_distance():
+    """The distance is between copies.  A single protein is not held from its own images,
+    so the size typed stands, however small, and the panel shows the distance only when
+    there are several."""
+    from boonza.viewer.outputs import from_paths as open_paths
+
+    v = open_paths([str(Path(__file__).parent / "data" / "1LYZ.cif")])
+    _, report = v.build_membrane("bilayer", "martini3", {"POPC": 1}, protein=0, size=[6.0],
+                                 distance=5.0)  # fmt: skip
+    assert report["box"][:2] == [6.0, 6.0]
+    with pytest.raises(ValueError, match="make the membrane"):
+        v.build_membrane("bilayer", "martini3", {"POPC": 1}, protein=0, size=[6.0], copies=2,
+                         distance=5.0)  # fmt: skip
+    ui = (Path(boonza.__file__).parent / "data/viewer/ui.js").read_text(encoding="utf-8")
+    assert "distance: m && Math.round(+mb.copies || 1) > 1 ? +mb.distance || 0 : null" in ui
+
+
+def test_the_membrane_guides_say_which_way_is_up():
+    """The two planes are alike: an arrow from the origin through the +z one says which
+    leaflet is the upper."""
+    main = (Path(boonza.__file__).parent / "data/viewer/main.js").read_text(encoding="utf-8")
+    body = main[main.index("function membraneGuides(models, g) {") :]
+    body = body[: body.index("\n}\n")]
+    assert "stroke(0, 0, 0, 0, 0, tip);" in body and "const top = levels[0][1]" in body
+
+
+@pytest.mark.parametrize("shape", ["bilayer", "tube"])
+def test_a_run_writes_the_membranes_folder_again(shape, tmp_path):
+    """A membrane written to a folder when it was built is written there again when a
+    run ends, so ``boonza md FOLDER/topol.top`` goes on from the settled membrane and
+    not from the lattice: the same beads, in the box (the model is where the guides
+    were), with the box the run left."""
+    from boonza.io import load
+
+    v = viewer.Viewer([])
+    kw = {"size": [5.0]} if shape == "bilayer" else {"radius": 4.0, "length": 5.0}
+    (k,), report = v.build_membrane(
+        shape, "martini3", {"POPC": 1}, folder=str(tmp_path / "m"), **kw
+    )
+    before = (tmp_path / "m" / "cg.gro").read_text()
+    out = v.run_membrane(k, nanoseconds=0.004, path=False)
+    assert (
+        out["folder"] == str(tmp_path / "m") and (tmp_path / "m" / "cg.gro").read_text() != before
+    )
+    s = load(tmp_path / "m" / "topol.top", coordinates=tmp_path / "m" / "cg.gro")
+    shown = v.session(k).system
+    box = np.diag(np.asarray(s.cell))
+    assert np.sort(box) == pytest.approx(np.sort(np.diag(np.asarray(shown.cell))), abs=0.02)
+    x = np.asarray(s.positions)
+    assert s.natoms == shown.natoms and x.min() > -15 and (x.max(0) < box + 15).all()
+    # the same structure, turned and moved: every distance within a lipid is kept
+    lipid = shown.select("resid 1 and resname POPC").ids
+    d = lambda p: np.linalg.norm(p[lipid][:, None] - p[lipid][None], axis=-1)  # noqa: E731
+    assert d(x) == pytest.approx(d(np.asarray(shown.positions)), abs=0.03)  # .gro: 0.01 A
+    # and a membrane built without a folder writes none
+    (j,), _ = v.build_membrane("bilayer", "martini3", {"POPC": 1}, size=[4.0])
+    assert "folder" not in v.run_membrane(j, nanoseconds=0.004, path=False)
+
+
+def test_a_long_job_shows_how_far_it_is_in_the_views_corner():
+    """A run of a membrane takes minutes, and a line of small text was all that said it
+    was running: every job has a box at the view's top right with its name, a bar, the
+    time spent and about how long is left -- there from the click, before a step is counted."""
+    data = Path(boonza.__file__).parent / "data/viewer"
+    main = (data / "main.js").read_text(encoding="utf-8")
+    assert '<div id="progress" hidden>' in (data / "index.html").read_text(encoding="utf-8")
+    assert "#progress { position: absolute; top: 8px; right: 10px;" in (
+        data / "style.css").read_text(encoding="utf-8")  # fmt: skip
+    work = main[main.index("async function job(") : main.index("function showProgress")]
+    assert work.index("showProgress(0, began)") < work.index("await post(url, body)")
+    assert 'showProgress(1, began, "done: loading it")' in work and "about ${clock(" in main
+    busy = main[main.index("async function busy(") : main.index("// --- messages")]
+    assert '$("progress").hidden = true' in busy  # it goes when the whole of it is done
+
+
+def test_a_settling_run_minimizes_quickly_and_says_what_it_is_at():
+    """To 1 kJ/mol/nm a 10 nm bilayer minimized for 38 s (minutes, with a protein) while
+    the page said "starting"; to 10, 4 s, and the small steps after take up the rest.
+    A production run's minimizer (boonza md's) is as it was."""
+    import inspect
+
+    from boonza.martini import md
+
+    assert md.SETTLE_MINIMIZE == (10.0, 5000)
+    sig = inspect.signature(md.equilibrate).parameters
+    assert sig["tolerance"].default == 1.0 and sig["iterations"].default == 20000
+    data = Path(boonza.__file__).parent
+    assert '"stage": job.get("stage")' in (data / "viewer/server.py").read_text(encoding="utf-8")
+    assert "showProgress(s.progress || 0, began, null, s.stage)" in (
+        data / "data/viewer/main.js").read_text(encoding="utf-8")  # fmt: skip
+    v = viewer.Viewer([])
+    (k,), _ = v.build_membrane("bilayer", "martini3", {"POPC": 1}, size=[4.0])
+    said = []
+
+    def progress(f):
+        pass
+
+    progress.stage = said.append
+    out = v.run_membrane(k, nanoseconds=0.01, path=False, progress=progress)
+    assert said == ["minimizing", "warming up", "running"]
+    assert np.isfinite(out["energy_after"])

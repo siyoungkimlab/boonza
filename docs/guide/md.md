@@ -300,7 +300,7 @@ cylinder or a vesicle is not a planar membrane:
 
 ```bash
 boonza md receptor.pdb --model martini3 \
-    --solvate membrane --upper "POPC:7,CHOL:3" --size-nm 12 --opm \
+    --solvate membrane --upper "POPC:7,CHOL:3" --size-nm 12 \
     --barostat membrane --production-ns 5000
 
 boonza md --model martini3 --solvate membrane --upper "POPC:7,CHOL:3" \

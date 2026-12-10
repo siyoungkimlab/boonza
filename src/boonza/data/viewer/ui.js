@@ -423,7 +423,7 @@ export function setupUI(app) {
       checked: () => !!state.ssEachFrame },
     { label: "2D Ligand", run: toggle2D, checked: () => !$("lig2d").hidden },
     { label: "Ligand Numbers", run: toggleLigProps, checked: () => state.ligProps !== false },
-    { label: "Membrane Guides…", run: membranePanel, checked: () => !!state.membrane },
+    { label: "Membrane Guides…", run: () => guidesPanel(), checked: () => !!state.membrane },
     { label: "Trackball", run: toggleTrackball, checked: () => !$("trackball").hidden },
     "-",
     { label: "Fog…", run: fogPanel },
@@ -1545,6 +1545,7 @@ export function setupUI(app) {
     // where each model is now (after the minimization), and what playback last drew
     const base = parts.map(x => x.model.pos), drawn = parts.map(x => x.model.pos);
     const last = path.iterations.length - 1;
+    const ran = (path.stages || [])[0]?.[0] === "dynamics";  // a run, not a minimization
     const E = path.energy, eMin = Math.min(...E.map(([, e]) => e)), eMax = Math.max(...E.map(([, e]) => e));
     const energyAt = it => { let e = E[0][1]; for (const [k, v] of E) { if (k > it) break; e = v; } return e; };
     const pb = { frame: last, timer: null };
@@ -1562,7 +1563,7 @@ export function setupUI(app) {
     const div = el("div", { className: "plot" });
     div.innerHTML = `<svg viewBox="0 0 ${W} ${H}"><text x="4" y="${T + 8}">${Math.round(eMax)}</text>`
       + `<text x="4" y="${H - B}">${Math.round(eMin)}</text><text x="${W - R}" y="${H - 8}" text-anchor="end">${itMax}</text>`
-      + `<text x="${L}" y="${H - 8}">0</text><text x="${(L + W) / 2}" y="${H - 8}" text-anchor="middle">iteration</text>`
+      + `<text x="${L}" y="${H - 8}">0</text><text x="${(L + W) / 2}" y="${H - 8}" text-anchor="middle">${ran ? "step" : "iteration"}</text>`
       + (path.stages || []).slice(1).map(([name, k]) => `<line x1="${x(k)}" x2="${x(k)}" y1="${T}" y2="${H - B}" `
         + `stroke="rgba(128,128,128,0.6)" stroke-dasharray="3,3"/><text x="${x(k) + 3}" y="${T + 18}">${name}</text>`).join("")
       + ((path.stages || []).length > 1 ? `<text x="${L + 3}" y="${T + 18}">${path.stages[0][0]}</text>` : "")
@@ -1591,7 +1592,7 @@ export function setupUI(app) {
       const it = path.iterations[f];
       now.setAttribute("x1", x(it)); now.setAttribute("x2", x(it));
       slider.value = f;
-      label.textContent = `iteration ${it} · E ${energyAt(it).toFixed(1)} kJ/mol`;
+      label.textContent = `${ran ? "step" : "iteration"} ${it} · E ${energyAt(it).toFixed(1)} kJ/mol`;
     }
     slider.oninput = () => show(+slider.value);
     svg.onclick = e => {  // the frame nearest the iteration clicked
@@ -1600,11 +1601,11 @@ export function setupUI(app) {
       path.iterations.forEach((k, i) => { if (Math.abs(k - it) < Math.abs(path.iterations[f] - it)) f = i; });
       show(f);
     };
-    const pn = panel("minpath", `Minimization of ${m.name}`, body => {
+    const pn = panel("minpath", `${ran ? "Dynamics" : "Minimization"} of ${m.name}`, body => {
       body.append(div, row(play, slider), row(label));
-      body.append(el("p", { className: "help" }, "Potential energy (kJ/mol, log scale above the lowest) by iteration "
-        + "of the minimizer; the atoms as they were at that point. Click the plot or drag the slider; "
-        + "closing this puts them where the minimization ended."
+      body.append(el("p", { className: "help" }, `Potential energy (kJ/mol, log scale above the lowest) by ${ran ? "step of the run" : "iteration of the minimizer"}; `
+        + "the atoms as they were at that point. Click the plot or drag the slider; "
+        + `closing this puts them where the ${ran ? "run" : "minimization"} ended.`
         + ((path.stages || []).length > 1 ? " With REM the first stage's energy is the soft one, not the force field's." : "")));
     });
     pn.querySelector(".title button").addEventListener("click", stopPath);
@@ -1673,6 +1674,7 @@ export function setupUI(app) {
     Build: () => [
       { label: "Molecule Builder", run: builderPanel, checked: () => !$("ldock").hidden && dockTab === "builder" },
       { label: "Protein Builder", run: () => openDock("protein"), checked: () => !$("ldock").hidden && dockTab === "protein" },
+      { label: "Membrane Builder…", run: () => membranePanel(), checked: () => !!panels.membrane },
       { label: "Clean Up Geometry", run: cleanUp },
       "-",
       { label: "Superpose Models…", run: () => alignPanel(), off: () => app.live().length < 2 },
@@ -5936,21 +5938,340 @@ export function setupUI(app) {
     }, where);
   }
 
-  // The membrane guides: two planes perpendicular to z and a sphere at the origin, for
-  // turning and sliding a protein into a bilayer.  The separation is a hydrophobic
-  // thickness, because that is what the midplane-at-z=0 convention in
-  // martini/membrane.py (protein_origin, "as OPM orients structures") is about -- see
-  // membraneGuides() in main.js.  30 Å is the default and the one to use; the panel says
-  // what the other common value means rather than leaving it to be guessed.
+  // Build | Membrane Builder: a coarse-grained membrane in water, flat, a vesicle or a
+  // tube, of lipids picked from the force field's own files, around copies of a protein
+  // or with none.  The guides are part of it: two surfaces a hydrophobic thickness apart
+  // about the midsurface, which is z = 0 at the origin with +z the normal -- the frame
+  // boonza's builders take the protein in (martini/membrane.py, protein_origin, "as OPM
+  // orients structures"), so a protein turned and slid against the guides is placed for
+  // the build with nothing to convert.  See membraneGuides() in main.js.  30 Å is the
+  // default and the one to use; the panel says what the other common values mean.
   const MEMBRANE_PRESETS = [
     [30, "3.0 nm — hydrophobic core of a fluid POPC/POPE bilayer, and the mean hydrophobic thickness in OPM"],
     [34, "3.4 nm — a cholesterol-rich plasma membrane"],
     [38, "3.8 nm — phosphate to phosphate, not the hydrophobic core: a TM domain aligned to this buries polar surface"],
   ];
-  function membranePanel() {
-    panel("membrane", "Membrane Guides", body => {
+  const MEMBRANE_SHAPES = [["bilayer", "Bilayer (flat)"], ["trilayer", "Trilayer (lipid droplet)"], ["vesicle", "Sphere (vesicle)"], ["tube", "Cylinder (tube)"]];
+  // the resolutions: an all-atom membrane is to be built in Martini 3, equilibrated and
+  // mapped back, which is not written yet, so it is listed and cannot be chosen
+  const MEMBRANE_MODELS = [["aa", "All-atom (not yet)"], ["martini2", "Martini 2"], ["martini3", "Martini 3"],
+                           ["martini3.lipidome", "Martini 3, lipidome"]];
+  // a Martini bead's kind is the letter of its type after the size (S, T): what the
+  // drawing of a lipid is coloured by
+  const BEAD_KINDS = { Q: ["#e8a33d", "charged"], P: ["#4a90d9", "polar"], N: ["#5fb878", "intermediate"],
+                       C: ["#9aa0a6", "apolar"] };
+  const beadKind = type => BEAD_KINDS[String(type).replace(/^[ST]/, "")[0]] || ["#b48ad8", "other"];
+  // what the builder is set to, kept while the page is open so the panel comes back as
+  // it was left; the guides are state.membrane, which a saved session carries
+  const mb = { shape: "bilayer", model: "martini3", upper: [["POPC", 1]], lower: [["POPC", 1]], same: true,
+               protein: "", copies: 1, distance: 3, x: "", y: "", radius: 8, length: 10, apl: 60, water: 2.5,
+               salt: 0.15, elastic: true, folder: "", d: 30, query: "", shown: null, report: null, lipids: {},
+               made: [], ns: 1, T: 310, npt: true, between: [["TO", 1]], sep: 6, numbers: false, ekJ: 700, enm: 0.9 };
+  // one lipid as its force field has it: the beads of its topology, laid out straight
+  // with the head up, bonded as it bonds them, each named and coloured by its kind
+  function drawLipid(canvas, lipid) {
+    const g = canvas.getContext("2d"), W = canvas.width, H = canvas.height;
+    g.clearRect(0, 0, W, H);
+    if (!lipid) return;
+    // seen from the side its tails are widest apart from: the layout stacks the beads
+    // along z and sets the tails side by side, in whichever direction it came out
+    const n = lipid.beads.length, Z = k => lipid.xyz[3 * k + 2];
+    let sxx = 0, sxy = 0, syy = 0, mx = 0, my = 0;
+    for (let k = 0; k < n; k++) { mx += lipid.xyz[3 * k] / n; my += lipid.xyz[3 * k + 1] / n; }
+    for (let k = 0; k < n; k++) {
+      const x = lipid.xyz[3 * k] - mx, y = lipid.xyz[3 * k + 1] - my;
+      sxx += x * x; sxy += x * y; syy += y * y;
+    }
+    const turn = 0.5 * Math.atan2(2 * sxy, sxx - syy), cx = Math.cos(turn), cy = Math.sin(turn);
+    const X = k => 2 * ((lipid.xyz[3 * k] - mx) * cx + (lipid.xyz[3 * k + 1] - my) * cy);  // twice as wide: room for the names
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (let k = 0; k < n; k++) { x0 = Math.min(x0, X(k)); x1 = Math.max(x1, X(k)); z0 = Math.min(z0, Z(k)); z1 = Math.max(z1, Z(k)); }
+    const scale = Math.min((W - 90) / Math.max(x1 - x0, 1), (H - 30) / Math.max(z1 - z0, 1), 9);
+    const px = k => W / 2 + (X(k) - (x0 + x1) / 2) * scale, py = k => H / 2 - (Z(k) - (z0 + z1) / 2) * scale;
+    g.strokeStyle = getComputedStyle(canvas).color; g.lineWidth = 2; g.globalAlpha = 0.55;
+    for (const [i, j] of lipid.bonds) { g.beginPath(); g.moveTo(px(i), py(i)); g.lineTo(px(j), py(j)); g.stroke(); }
+    g.globalAlpha = 1; g.font = "10px sans-serif"; g.textBaseline = "middle";
+    const r = 6.5;
+    for (let k = 0; k < n; k++) {
+      g.fillStyle = beadKind(lipid.types[k])[0];
+      g.beginPath(); g.arc(px(k), py(k), r, 0, 2 * Math.PI); g.fill();
+    }
+    g.fillStyle = getComputedStyle(canvas).color;
+    for (let k = 0; k < n; k++) {  // a name on the outer side of its bead
+      const left = px(k) < W / 2 - 1;
+      g.textAlign = left ? "right" : "left";
+      g.fillText(lipid.beads[k], px(k) + (left ? -r - 3 : r + 3), py(k));
+    }
+  }
+  // the side (nm) of the square the lipids counted out cover, the larger leaflet's; the
+  // protein's own area is added when it is built
+  function countedSide() {
+    const sum = l => l.reduce((a, p) => a + (+p[1] || 0), 0);
+    return Math.sqrt(Math.max(sum(mb.upper), mb.same ? 0 : sum(mb.lower)) * (+mb.apl || 60)) / 10;
+  }
+  async function membranePanel(where = null) {
+    if (mb.model !== "aa" && !mb.lipids[mb.model]) {
+      try { mb.lipids[mb.model] = (await app.getJSON(`api/lipids?model=${mb.model}`)).lipids; }
+      catch (e) { app.message(e.message, true); mb.lipids[mb.model] = []; }
+    }
+    const lipids = mb.lipids[mb.model] || [], byName = new Map(lipids.map(l => [l.name, l]));
+    const flat = mb.shape === "bilayer" || mb.shape === "trilayer", oil = mb.shape === "trilayer";
+    const curved = !flat, leafName = curved ? ["Outer", "Inner"] : ["Upper", "Lower"];
+    const again = () => membranePanel();
+    panel("membrane", "Membrane Builder", whole => {
+      // what is built on the left, what it is made of on the right
+      const body = el("div", { className: "mb-col" }), right = el("div", { className: "mb-col" });
+      whole.append(el("div", { className: "mb-cols" }, body, right));
+      const pick = (pairs, value, set) => {
+        const s = el("select");
+        for (const [v, l] of pairs) { const o = new Option(l, v, false, v === value); o.disabled = v === "aa"; s.add(o); }
+        s.onchange = () => { set(s.value); again(); };
+        return s;
+      };
+      const number = (key, props = {}) => {
+        const i = el("input", { type: "number", value: mb[key], style: "width:62px", ...props });
+        i.onchange = i.oninput = () => { mb[key] = i.value === "" ? "" : +i.value; guides(); };
+        return i;
+      };
+      const what = text => el("span", { className: "mb-what" }, text);
+      // the guides: on while the box is ticked, and following the shape and its radius
+      if (mb.guides === undefined) mb.guides = true;  // on when the builder is first opened
+      else mb.guides = !!state.membrane;
+      const on = el("input", { type: "checkbox", checked: mb.guides });
+      const d = el("input", { type: "range", min: 20, max: 45, step: 0.5, value: mb.d });
+      const shown = el("output", {}, `${(mb.d / 10).toFixed(1)} nm`);
+      const note = el("div", { className: "note" }, "");
+      const guides = () => {
+        mb.d = +d.value;
+        shown.textContent = `${(mb.d / 10).toFixed(1)} nm`;
+        const near = MEMBRANE_PRESETS.reduce((a, b) => Math.abs(b[0] - mb.d) < Math.abs(a[0] - mb.d) ? b : a);
+        note.textContent = oil ? "a trilayer: z = 0 is the middle of the neutral lipids, and each monolayer lies between a pair of planes — move the protein up or down to the one it belongs in"
+          : Math.abs(near[0] - mb.d) <= 1 ? near[1]
+          : "the guides are the hydrophobic boundary; the midsurface is z = 0 at the origin, +z the normal (the outside of a curved membrane)";
+        // a bilayer's planes are the size asked for, and follow it as it is typed
+        const counted = flat && mb.numbers;
+        const x = counted ? 5 * countedSide() : 5 * (+mb.x || 0), y = counted ? x : 5 * (+mb.y || 0) || x;
+        state.membrane = !on.checked ? null : { d: mb.d, radius: null, span: x > 0 ? [x, y] : null, shape: mb.shape,
+                                                sep: oil ? 10 * (+mb.sep || 0) : 0,
+                                                R: 10 * (+mb.radius || 0), length: 10 * (+mb.length || 0) };
+        app.rebuild();
+      };
+      on.onchange = d.oninput = guides;
+      body.append(row(what("Shape"), pick(MEMBRANE_SHAPES, mb.shape, v => { mb.shape = v; mb.report = null;
+                    // the neutral lipids of a trilayer are the lipidome's
+                    if (v === "trilayer" && mb.model === "martini3") { mb.model = "martini3.lipidome"; mb.shown = null; } })),
+                  row(what("Resolution"), pick(MEMBRANE_MODELS, mb.model, v => { mb.model = v; mb.report = null; mb.shown = null; })));
+      if (flat) {
+        if (mb.numbers) body.append(row(what("Size (nm)"), el("span", { className: "note" },
+          `about ${countedSide().toFixed(1)} × ${countedSide().toFixed(1)}: what the lipids counted out cover, and the protein beside them`)));
+        else body.append(row(what("Size (nm)"), number("x", { placeholder: "fit", min: 3, step: 1 }), " × ",
+                             number("y", { placeholder: "= x", min: 3, step: 1 })));
+        if (oil) body.append(row(what("Between (nm)"), number("sep", { min: 2, step: 1 }),
+                                 el("span", { className: "note" }, " of neutral lipids between the two leaflets")));
+      } else {
+        const r = [what("Radius (nm)"), number("radius", { min: 3, step: 1 })];
+        if (mb.shape === "tube") r.push(" length ", number("length", { min: 3, step: 1 }));
+        body.append(row(...r));
+      }
+      // the protein: an all-atom model, as it lies against the guides
+      const models = app.live().filter(m => !m.topo || !m.topo.cg);
+      const prot = el("select");
+      prot.add(new Option("none: the membrane alone", "", false, mb.protein === ""));
+      for (const m of models) prot.add(new Option(m.name, String(m.index), false, String(m.index) === String(mb.protein)));
+      if (!models.some(m => String(m.index) === String(mb.protein))) mb.protein = "";
+      prot.onchange = () => { mb.protein = prot.value; again(); };
+      body.append(row(what("Protein"), prot));
+      if (mb.protein !== "") {
+        const net = el("input", { type: "checkbox", checked: mb.elastic, title: "an elastic network holds the fold of the coarse-grained protein" });
+        net.onchange = () => { mb.elastic = net.checked; };
+        // a distance is between copies: one protein is asked to keep none (from its own
+        // images through the box), and the size typed or the lipids counted out stand
+        const several = Math.round(+mb.copies || 1) > 1;
+        const copies = number("copies", { min: 1, step: 1 });
+        copies.addEventListener("change", () => { if ((Math.round(+mb.copies || 1) > 1) !== several) again(); });
+        body.append(row(what("Copies"), copies, ...(several ? [" at least ", number("distance", { min: 0, step: 0.5 }), " nm apart"] : [])),
+                    row(what(""), el("label", {}, net, " elastic network"), " ",
+                        number("ekJ", { min: 0, step: 50 }), " kJ/mol/nm² within ", number("enm", { min: 0.3, step: 0.1 }), " nm"));
+      }
+      body.append(row(el("label", {}, on, " guides"), d, shown), note);
+
+      // the lipids: each leaflet a list of name and share
+      const leaflet = (key, title) => {
+        const box = el("div", { className: "mb-leaflet" }, el("div", { className: "mb-what", style: "width:auto" }, title));
+        mb[key].forEach(([name, share], k) => {
+          const n = el("input", { type: "number", min: 0, step: 1, value: share, style: "width:48px" });
+          n.onchange = () => { mb[key][k][1] = Math.max(0, +n.value || 0); if (flat && mb.numbers && key !== "between") again(); };
+          const tag = el("span", { className: "mb-lipid", title: "show this lipid" }, name);
+          tag.onclick = () => { mb.shown = name; again(); };
+          const x = el("button", { title: "take it out" }, "✕");
+          x.onclick = () => { mb[key].splice(k, 1); again(); };
+          box.append(row(tag, n, x));
+        });
+        if (!mb[key].length) box.append(el("div", { className: "note" }, "no lipid yet: find one below"));
+        return box;
+      };
+      const same = el("input", { type: "checkbox", checked: mb.same });
+      same.onchange = () => { mb.same = same.checked; if (!mb.same) mb.lower = mb.upper.map(p => [...p]); again(); };
+      const leaves = el("div", { className: "mb-leaflets" }, leaflet("upper", mb.same ? "Both leaflets" : `${leafName[0]} leaflet`));
+      if (!mb.same) leaves.append(leaflet("lower", `${leafName[1]} leaflet`));
+      if (oil) leaves.append(leaflet("between", "Between them"));
+      // shares of a membrane of the size typed, or the lipids counted out and the size theirs
+      const counting = pick([["shares", "shares of each, in any unit"], ["numbers", "the number of each"]],
+                            flat && mb.numbers ? "numbers" : "shares", v => { mb.numbers = v === "numbers"; mb.report = null; });
+      counting.disabled = !flat;
+      counting.title = flat ? "" : "a vesicle or a tube is the size of its radius: its lipids are given as shares";
+      right.append(el("div", { className: "mb-head", style: "margin-top:0" }, "Lipids — ", counting,
+                      flat && mb.numbers && oil ? " (between: shares)" : ""), leaves,
+                  row(el("label", {}, same, ` ${leafName[1].toLowerCase()} leaflet as the ${leafName[0].toLowerCase()} one`)));
+
+      // find a lipid: what the force field's files hold, by name as it is typed, and the
+      // one under the pointer drawn as that force field has it
+      const find = el("input", { placeholder: `find a lipid (${lipids.length} in ${MEMBRANE_MODELS.find(p => p[0] === mb.model)[1]})`,
+                                 value: mb.query, spellcheck: false, style: "width:150px" });
+      const list = el("div", { className: "mb-list" }), canvas = el("canvas", { width: 190, height: 200, className: "mb-canvas" });
+      const caption = el("div", { className: "note" }, "");
+      const add = key => { if (mb.shown && !mb[key].some(p => p[0] === mb.shown)) { mb[key].push([mb.shown, 1]); again(); } };
+      const adders = mb.same ? [button("Add", () => add("upper"))]
+        : [button(`Add to ${leafName[0].toLowerCase()}`, () => add("upper")), button(`Add to ${leafName[1].toLowerCase()}`, () => add("lower"))];
+      if (oil) adders.push(button("Add between", () => add("between")));
+      const show = name => {
+        mb.shown = name;
+        const l = byName.get(name);
+        drawLipid(canvas, l);
+        caption.textContent = !l ? "" : `${l.name}: ${l.beads.length} beads, charge ${l.charge > 0 ? "+" : ""}${l.charge}`;
+        for (const b of adders) b.disabled = !l;
+        for (const item of list.children) item.classList.toggle("on", item.textContent === name);
+      };
+      const fill = () => {
+        mb.query = find.value;
+        const q = find.value.trim().toUpperCase();
+        const hits = lipids.filter(l => l.name.toUpperCase().includes(q))
+          .sort((a, b) => (b.name.toUpperCase().startsWith(q) - a.name.toUpperCase().startsWith(q)) || a.name.localeCompare(b.name));
+        list.replaceChildren(...hits.map(l => {
+          const item = el("div", { className: "mb-item" }, l.name);
+          item.onmouseenter = () => show(l.name);
+          item.onclick = () => show(l.name);
+          item.ondblclick = () => add("upper");
+          return item;
+        }));
+        if (!hits.length) list.append(el("div", { className: "note" }, "no lipid of that name in this force field"));
+        if (q && hits.length) show(hits[0].name);
+      };
+      find.oninput = fill;
+      find.onkeydown = e => { if (e.key === "Enter") add("upper"); };
+      right.append(row(find, ...adders),
+                  el("div", { className: "mb-find" }, list, el("div", {}, canvas, caption)),
+                  el("div", { className: "note" }, ...Object.values(BEAD_KINDS).flatMap(([c, n]) =>
+                    [el("span", { style: `color:${c}` }, "● "), `${n}  `]),
+                    el("br"), "A lipid is drawn as this force field has it: its beads, read from the force field's own lipid files."));
+      fill();
+      show(byName.has(mb.shown) ? mb.shown : (mb.upper[0] && byName.has(mb.upper[0][0]) ? mb.upper[0][0] : null));
+
+      const folder = el("input", { value: mb.folder, placeholder: "folder for boonza md (optional)", style: "width:230px", spellcheck: false });
+      folder.onchange = () => { mb.folder = folder.value.trim(); };
+      body.append(row(what("Area / lipid"), number("apl", { min: 30, step: 1 }), " Å²  water ", number("water", { min: 0.5, step: 0.5 }),
+                      " nm  salt ", number("salt", { min: 0, step: 0.05 }), " M"),
+                  row(what("Write to"), folder),
+                  row(button("Build", build, "blue")));
+      if (mb.report) body.append(reportTable(mb.report));
+      const made = builtModel();
+      if (made) {
+        const ns = number("ns", { min: 0.01, step: 0.5 }), T = number("T", { min: 1, step: 10 });
+        const npt = el("input", { type: "checkbox", checked: mb.npt });
+        npt.onchange = () => { mb.npt = npt.checked; };
+        body.append(row(what("Run"), ns, " ns at ", T, " K ",
+                        el("label", { title: "1 bar: a bilayer's x and y together and its z free, a vesicle's or a tube's box as one. Off: the box stays as built" }, npt, " 1 bar"),
+                        button("Run", run, "blue")),
+                    el("div", { className: "note" }, `Coarse-grained dynamics of ${made.name} from where it is now: minimized, stepped up to 20 fs, `
+                      + "then run here, on this machine. It plays back after; Edit | Undo takes the start back. A long run is boonza md's."));
+      }
+      guides();
+    }, where || [Math.max(10, innerWidth - 1120), 60]);
+
+    function reportTable(r) {
+      const t = el("table", { className: "mb-report" });
+      const nm2 = a => a || a === 0 ? `${(a / 100).toFixed(1)} nm²` : "—";
+      t.append(el("tr", {}, ...["leaflet", "lipids", "protein area", "lipid area", "total area", "area / lipid"].map(h => el("th", {}, h))));
+      for (const leaf of r.leaflets) {
+        const total = Object.values(leaf.lipids).reduce((a, b) => a + b, 0);
+        t.append(el("tr", {}, el("td", {}, leaf.leaflet),
+          el("td", {}, `${total}: ` + Object.entries(leaf.lipids).map(([n, c]) => `${c} ${n}`).join(", ")),
+          el("td", {}, r.copies && leaf.protein_area ? nm2(leaf.protein_area) : "—"),
+          el("td", {}, nm2(leaf.lipid_area)), el("td", {}, nm2(leaf.total_area)),
+          el("td", {}, leaf.area_per_lipid ? `${leaf.area_per_lipid.toFixed(1)} Å²` : "—")));
+      }
+      const box = el("div", {}, t, el("div", { className: "note" },
+        `${r.model}, ${r.beads} beads in ${r.box.join(" × ")} nm; ${r.solvent.W} water beads, ${r.solvent.NA} Na⁺, ${r.solvent.CL} Cl⁻.`
+        + (r.numbers ? " The lipids are the numbers asked for, and the box is what they cover."
+           : r.copies ? " A leaflet the protein takes more of holds fewer lipids, in the shares asked for." : "")
+        + (r.folder ? ` Written to ${r.folder}: boonza md ${r.folder}/topol.top --model ${mb.model.split(".")[0]}`
+                      + (r.shape === "bilayer" || r.shape === "trilayer" ? " --barostat membrane" : "") + " runs it." : "")));
+      return box;
+    }
+    // the membrane Run acts on: the current model if it was built here, else the last one built
+    function builtModel() {
+      const live = m => m && !m.closed && mb.made.includes(m.index);
+      const now = app.currentModel();
+      return live(now) ? now : state.models.filter(live).pop() || null;
+    }
+    async function run() {
+      const m = builtModel();
+      if (!m) return;
+      const body = { m: m.index, nanoseconds: +mb.ns, temperature: +mb.T, pressure: mb.npt, path: true };
+      try {
+        // the whole of it is the job: the run, then loading what it left -- the corner's box
+        // stays until the membrane is drawn as it is now
+        const out = await app.busy(`running ${body.nanoseconds} ns of ${m.name}`, async () => {
+          const ran = await app.job("api/membrane_run", body,
+            f => { if (f > 0) app.message(`running ${m.name}: ${(f * body.nanoseconds).toFixed(2)} of ${body.nanoseconds} ns…`); });
+          app.message(`${m.name}: the run is done, loading it…`);
+          await app.reloadModel(m, false);
+          return ran;
+        });
+        app.message(`${m.name}: ${out.nanoseconds} ns at ${out.temperature} K (${out.steps} steps of 20 fs), `
+          + `E ${out.energy_before} → ${out.energy_after} kJ/mol, box ${out.box.join(" × ")} nm`
+          + (out.folder ? `; ${out.folder} is written again as it is now, for boonza md to go on from` : ""));
+        if (out.path) showPath(out.path, m);
+      } catch (e) { app.message(e.message, true); }
+    }
+    async function build() {
+      const shares = pairs => Object.fromEntries(pairs.filter(p => p[1] > 0));
+      const upper = shares(mb.upper), lower = mb.same ? null : shares(mb.lower);
+      if (!Object.keys(upper).length || (lower && !Object.keys(lower).length)) {
+        app.message("a leaflet needs a lipid: find one in the list and add it", true); return;
+      }
+      const m = mb.protein === "" ? null : state.models[+mb.protein];
+      const body = { shape: mb.shape, model: mb.model, upper, lower, protein: m ? m.index : null,
+                     frame: m && m === app.currentModel() ? state.frame : 0, copies: m ? Math.max(1, Math.round(+mb.copies || 1)) : 1,
+                     distance: m && Math.round(+mb.copies || 1) > 1 ? +mb.distance || 0 : null, size: mb.x === "" ? null : [+mb.x, ...(mb.y === "" ? [] : [+mb.y])],
+                     radius: +mb.radius, length: +mb.length, area_per_lipid: +mb.apl, water: +mb.water, salt: +mb.salt,
+                     elastic: mb.elastic, elastic_kJ: +mb.ekJ || 700, elastic_nm: +mb.enm || 0.9, folder: mb.folder || null,
+                     between: oil ? shares(mb.between) : null, separation: oil ? +mb.sep : null,
+                     numbers: flat && mb.numbers };
+      if (body.numbers && [upper, lower || {}].some(l => Object.values(l).some(n => n !== Math.round(n)))) {
+        app.message("numbers of lipids are whole: 120 POPC, not 7.5", true); return;
+      }
+      if (oil && !Object.keys(body.between).length) {
+        app.message("a trilayer needs a neutral lipid between its leaflets: find one (TO is triolein) and add it between", true); return;
+      }
+      try {
+        const out = await app.busy(`building the ${mb.shape}${m ? ` around ${m.name}` : ""}`, () => app.job("api/membrane", body));
+        mb.report = out.report;
+        mb.made.push(...out.added);
+        state.membrane = null;  // the guides are about the protein where it was, not the box that was built
+        await addModels(out);
+        membranePanel();
+        const n = out.report.leaflets.reduce((a, l) => a + Object.values(l.lipids).reduce((x, y) => x + y, 0), 0);
+        app.message(`${state.models[out.added[0]].name}: ${n} lipids, ${out.report.beads} beads`);
+      } catch (e) { app.message(e.message, true); }
+    }
+  }
+  // View | Membrane Guides: the bilayer's planes and the sphere alone, for looking at where
+  // a structure lies; the builder (below) has them too, for each shape it builds
+  function guidesPanel() {
+    panel("guides", "Membrane Guides", body => {
       const g = state.membrane || { d: 30, radius: null, span: null };
-      const on = el("input", { type: "checkbox", checked: !!state.membrane });
+      const on = el("input", { type: "checkbox", checked: true });
       const d = el("input", { type: "range", min: 20, max: 45, step: 0.5, value: g.d });
       const shown = el("output", {}, `${(g.d / 10).toFixed(1)} nm`);
       const tied = el("input", { type: "checkbox", checked: g.radius == null,
@@ -5972,8 +6293,9 @@ export function setupUI(app) {
       };
       on.onchange = tied.onchange = apply;
       d.oninput = r.oninput = apply;
-      r.disabled = tied.checked;
-      say();
+      apply();  // opening it shows them
+      body.append(el("p", { className: "help" }, "Two planes about z = 0 and a sphere at the origin (0, 0, 0): where a bilayer "
+        + "is, to see where a structure lies in x, y and z. Build | Membrane Builder has the guides of a vesicle and a tube, and sizes these to the membrane it will build."));
       body.append(row(el("label", {}, on, " show the guides")),
                   row(el("span", { className: "what" }, "Apart"), d, shown),
                   row(el("label", {}, tied, " sphere inscribed"), r),

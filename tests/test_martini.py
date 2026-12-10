@@ -191,6 +191,28 @@ def test_martini_angles(tmp_path, funct, table, form):
     assert e[table] == pytest.approx(form(theta), rel=1e-5)
 
 
+def test_a_quartic_angle(tmp_path):
+    """GROMACS's type 6, a polynomial in theta - theta0 to the fourth power: the Martini 3
+    lipidome's angle at the hydroxyl of 3,3'-BMP, a double well with these numbers."""
+    top = ANGLES.replace("{funct} 120.0 25.0", "6 130.0 1.5 0.0 -4.0 0.0 0.5")
+    for deg in (95.0, 130.0, 170.0):
+        gro, theta = _bent(deg)
+        s = _load(tmp_path, top, gro)
+        assert len(s.tables["angle_quartic"]) == 1
+        d = theta - math.radians(130.0)
+        e, _, _ = _energies(s, **MARTINI)
+        assert e["angle_quartic"] == pytest.approx(1.5 - 4.0 * d**2 + 0.5 * d**4, abs=1e-4)
+
+
+def test_the_lipidomes_bmp_with_its_quartic_angle_is_built(tmp_path):
+    from boonza.martini import LIPIDOME_LIPIDS, bilayer, parameters
+
+    m = bilayer(parameters(*LIPIDOME_LIPIDS), {"POPC": 3, "DO3B": 1}, size=40.0)
+    s = m.system()
+    n = m.membrane["leaflets"][0]["lipids"]["DO3B"] + m.membrane["leaflets"][1]["lipids"]["DO3B"]
+    assert len(s.tables["angle_quartic"]) == 2 * n  # one at each of its two hydroxyls
+
+
 def test_restricted_bending_resists_straightening(tmp_path):
     """Why Martini uses it: the energy grows without bound toward 180 degrees."""
 
@@ -518,3 +540,87 @@ def test_martini_2_membrane_and_solvent_against_gromacs(tmp_path):
     coulomb = e["nonbonded"] + e["nonbonded_rf_exclusions"] + e["nonbonded_rf_self"]
     assert coulomb == pytest.approx(-960.358, abs=0.01)
     assert e["total"] == pytest.approx(-67283.4, abs=0.1)
+
+
+def test_every_lipid_of_the_lipidome_has_a_force_field_boonza_reads(tmp_path):
+    """One of each in one topology: no bond, angle or dihedral type among some 690
+    lipids that boonza has no table for (3,3'-BMP's quartic angle was one)."""
+    from boonza.martini import LIPIDOME_LIPIDS, NONBONDED, lipid_templates, parameters
+
+    files = parameters(*LIPIDOME_LIPIDS)
+    names = list(lipid_templates(files))
+    top = tmp_path / "all.top"
+    top.write_text(
+        "".join(f'#include "{f}"\n' for f in [*parameters(NONBONDED), *files])
+        + "[ system ]\nall\n[ molecules ]\n"
+        + "".join(f"{n} 1\n" for n in names),
+        encoding="utf-8",
+    )
+    s = load_top(top)
+    assert len(names) > 600 and s.natoms > 8000 and "angle_quartic" in s.tables
+
+
+def test_lysops_is_one_arm_of_bmp_under_the_head_of_ps():
+    """boonza's own 18:1 lysoPS (OPS): no term of its own but the names of the
+    lipidome's, the glycerol and tail of 3,3'-BMP and the head of DOPS."""
+    from boonza.martini import LIPIDOME_LIPIDS, LYSOLIPIDS, bilayer, lipid_templates, parameters
+
+    assert LIPIDOME_LIPIDS[-1] == LYSOLIPIDS
+    text = parameters(LYSOLIPIDS)[0].read_text(encoding="utf-8")
+    assert "NOT part of any Martini release" in text and "validated" in text
+    t = lipid_templates(parameters(*LIPIDOME_LIPIDS), {"OPS", "DOPS", "DO3B"})
+    ops, dops, bmp = t["OPS"], t["DOPS"], t["DO3B"]
+    assert ops.names == ["CNO", "PO4", "OH1", "GL1", "C1A", "D2A", "C3A", "C4A"]
+    assert ops.charge == dops.charge == -1 and ops.types[:2] == dops.types[:2]
+    assert ops.types[2:] == bmp.types[1:7] and len(ops.bonds) == 7  # one chain
+    m = bilayer(parameters(*LIPIDOME_LIPIDS), {"POPC": 9, "OPS": 1}, size=50.0)
+    s = m.system()
+    n = sum(leaf["lipids"]["OPS"] for leaf in m.membrane["leaflets"])
+    assert n > 0 and len(s.tables["angle_quartic"]) == n
+    assert float(np.asarray(s.atoms["charge"]).sum()) == pytest.approx(0, abs=1e-6)
+
+
+@pytest.mark.parametrize("version", [2, 3])
+def test_both_tails_of_a_lipid_end_at_the_midplane(version):
+    """POPC's second tail hangs from a bead a level above the first one's and has as
+    many beads, so laid out a level at a time it ended 3.3 Å short: half the tail ends
+    of each leaflet stood off the midplane, a gap to see between the leaflets."""
+    import sys
+
+    from boonza import martini as mt
+
+    core = sys.modules["boonza.martini.membrane"].CORE
+    assert core == 2.0
+    m = mt.bilayer(mt.lipid_files(version), {"POPC": 1}, size=50.0, martini=version)
+    s = m.system()
+    z = np.asarray(s.positions)[:, 2] - m.cell[2, 2] / 2
+    names = np.asarray(s.atoms["name"])
+    for tail in ("C4A", "C4B"):
+        ends = z[names == tail]
+        assert np.allclose(np.abs(ends), core, atol=0.6), tail
+
+
+def test_where_lipids_go_is_no_force_fields():
+    """The lattice, the lipids moved aside, a protein's area in a leaflet and the
+    copies' distance are in boonza.membrane, which imports nothing of a model: Martini's
+    builder brings its templates, water and lengths to it, as another model's will."""
+    import sys
+    from pathlib import Path
+
+    import boonza.membrane as neutral
+    from boonza import martini  # noqa: F401
+
+    src = Path(neutral.__file__).read_text(encoding="utf-8")
+    assert "martini" not in src.split('"""')[2] and "sirah" not in src
+    built = sys.modules["boonza.martini.membrane"]
+    assert built._lay is neutral.lay and built._areas is neutral.areas
+    assert built.Lipid is neutral.Lipid and built.SHAPES == neutral.SHAPES
+    # a model's lengths are arguments, a Martini bead's the defaults
+    lipid = neutral.Lipid("X", ["A", "B"], np.array([[0.0, 0, 0], [0, 0, 4.0]]), 0.0)
+    sites = np.array([[5.0, 5.0, 20.0]])
+    leaves = [(sites, np.array([[0.0, 0, 1.0]]), {"X": 1})]
+    cell = np.diag([10.0, 10.0, 40.0])
+    for core in (2.0, 0.5):
+        (leaf,) = neutral.lay({"X": lipid}, leaves, np.zeros((0, 3)), cell, 8.0, 3.0,
+                              np.random.default_rng(0), core=core)  # fmt: skip
+        assert leaf[0][1][:, 2].min() == pytest.approx(20.0 + core)

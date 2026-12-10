@@ -33,8 +33,38 @@ from boonza.martini import parameters, NONBONDED, LIPIDS
 
 parameters()  # every file carried
 parameters(NONBONDED)  # martini_v3.0.0.itp
-parameters(*LIPIDS)  # phospholipids and sterols
+parameters(*LIPIDS)  # the lipids of the 2021 release
 ```
+
+Martini 3's lipids (`LIPIDS`) are the 113 of the 2021 release. The **Martini 3
+lipidome** (Pedersen et al., ACS Central Science 2025,
+doi:10.1021/acscentsci.5c00755; `params/lipidome`, from
+github.com/Martini-Force-Field-Initiative/M3-Lipid-Parameters, unchanged) is
+a second set for the same beads, `martini3.lipidome` (`LIPIDOME_LIPIDS`): some
+690 lipids — sphingomyelins, ceramides, PI, cardiolipin, ether lipids,
+plasmalogens and glycerides beside the PC, PE, PS, PG and PA of every tail —
+with refined bonded parameters. Ask for it by that name: `--lipid-itp
+martini3.lipidome` with `boonza md --solvate membrane`, "Martini 3, lipidome"
+in the viewer's Membrane Builder, `lipid_files("martini3.lipidome")` in
+Python. The protein, water and ions are Martini 3's either way.
+
+The two are kept apart because they are not the same lipids. 86 names are in
+both with other parameters — a lipidome POPC bilayer built here settles at
+61 Å² a lipid in GROMACS (310 K, 100 ns), where the 2021 one is 64 or more —
+and a name is not always the same molecule: DLPC is dilauroyl PC in 2021 and
+dilinoleoyl PC (2021's DIPC) in the lipidome, and 42 other names moved
+likewise, so check a lipid's tails (the Membrane Builder draws them) before
+carrying a composition over. 27 of the 2021 names are in the lipidome under
+no name at all.
+
+The lipidome has no lysolipid. boonza adds one of its own, in
+`boonza_martini3_lysolipids.itp`: `OPS`, 18:1 lysoPS, made of the PS head of
+the lipidome's DOPS and one arm of its 3,3'-BMP (a glycerol with a free
+hydroxyl and one oleoyl ester), with the lipidome's parameters for both. It
+runs and stays in a bilayer as a minor component, and it is **not validated**
+against all-atom simulation or experiment: use it for a qualitative picture,
+a few percent in a bilayer, not as a leaflet of its own (lysolipids form
+micelles).
 
 Give a path of your own wherever one is taken — `m.system("…/martini_v3.0.0.itp")`,
 `--martini-itp`, `--lipid-itp` — to use another version, or a lipid boonza does
@@ -511,9 +541,9 @@ close.
 proteins, as insane does:
 
 ```python
-from boonza.martini import bilayer
+from boonza.martini import LIPIDS, bilayer, parameters
 
-lipids = ["martini_v3.0.0_phospholipids_v1.itp", "martini_v3.0_sterols_v1.0.itp"]
+lipids = parameters(*LIPIDS)  # or your own .itp files
 m = bilayer(lipids, {"POPC": 7, "CHOL": 3}, size=100.0)  # a 100 Å square membrane
 m = bilayer(lipids, {"POPC": 7, "CHOL": 3}, {"POPC": 5, "POPS": 2, "CHOL": 3})  # asymmetric
 protein = boonza.martinize(boonza.load("receptor_opm.pdb"), elastic=True)
@@ -525,9 +555,30 @@ From the command line the same membrane is built and run by `boonza md`
 ([MD](md.md#martini-runs)); there is no separate build command:
 
 ```bash
-boonza md receptor_opm.pdb --model martini3 --solvate membrane \
-    --upper POPC:7,CHOL:3 --opm --barostat membrane --workdir run
+boonza md receptor.pdb --model martini3 --solvate membrane \
+    --upper POPC:7,CHOL:3 --barostat membrane --workdir run
 ```
+
+The command and the viewer's Membrane Builder build with one function,
+`boonza.martini.membrane`, so each takes what the other does:
+
+| | `boonza md` | Membrane Builder |
+|---|---|---|
+| shape | `--membrane-shape bilayer\|trilayer\|vesicle\|tube` | Shape |
+| lipids as shares | `--upper POPC:7,CHOL:3 --lower ...` | "shares of each" |
+| lipids as numbers | the same with `--lipid-numbers` | "the number of each" |
+| lipid set | `--lipid-itp martini3.lipidome` | Resolution |
+| size | `--size-nm X [Y]` | Size |
+| trilayer | `--between TO:1 --between-nm 6` | Between them, Between (nm) |
+| vesicle, tube | `--radius-nm 8 --length-nm 10` | Radius, length |
+| copies of the protein | `--protein-copies 4 --protein-distance-nm 3` | Copies |
+| elastic network | `--elastic-kJ 700 --elastic-nm 0.9` | elastic network |
+| area, water, salt | `--area-per-lipid --water-nm --saltM` | the same fields |
+
+They differ in one thing, where the protein goes: the builder leaves it where
+it was put against the guides, and the command puts its centre at the
+midplane, moved along z by `--shift-nm`. A vesicle or a tube runs with the
+default barostat, not `--barostat membrane`.
 
 - **Lipids.** Any molecule type in the lipid files works: phospholipids,
   sterols, or your own. boonza builds a straight template from the
@@ -536,19 +587,144 @@ boonza md receptor_opm.pdb --model martini3 --solvate membrane \
   Constraints are set to their lengths and virtual sites placed from their
   parents (cholesterol's rigid core, for instance).
 - **Leaflets.** Each leaflet is a lattice at `area_per_lipid` (60 Å²),
-  filled in the ratios given, with each lipid turned about the membrane
-  normal the way that best clears its neighbours. Water fills `water` Å
-  beyond the lipids on each side, then Na⁺ and Cl⁻ neutralize the system and
+  filled in the ratios given in a random order, with each lipid turned about
+  the membrane normal the way that best clears its neighbours. Water fills `water` Å
+  beyond the lipids on each side and reaches in among their heads, to about
+  the phosphates, with the holes that cutting it out of a box of water leaves
+  filled in; then Na⁺ and Cl⁻ neutralize the system and
   add `salt`.
 - **Proteins** come from `martinize`, with the membrane normal along z.
-  With `protein_origin` (`--opm`), the protein's z = 0 is the midplane, as
-  OPM orients structures; otherwise its centre is. Lipids within 4.5 Å of a
-  protein bead are left out, and the box is tall enough for the whole
-  protein.
+  Its centre goes to the midplane, and `protein_shift` (`--shift-nm`) moves
+  it along z from there; with `protein_origin` in Python its own z = 0 is the
+  midplane, which is how the Membrane Builder keeps a protein where it was
+  put against the guides. No lipid is placed within 3 Å of a
+  protein bead (see below for where it goes instead), and the box is tall
+  enough for the whole protein.
 
 Run membranes with semi-isotropic pressure: OpenMM's
 `MonteCarloMembraneBarostat` with `XYIsotropic` and `ZFree`, as
 `Pcoupltype = semiisotropic` in GROMACS.
+
+### Copies of a protein, and what it takes of each leaflet
+
+`copies` puts several of the protein in one membrane, on a grid, with
+`protein_distance` Å (30 by default) at least between one and the next.
+The distance is between the circles around the copies, so it holds however
+they turn, and it counts periodic images: for a single protein it is the
+distance to its own image. Leave `size` out and the membrane is as large
+as the copies need.
+
+```python
+m = bilayer(
+    lipids, {"POPC": 7, "CHOL": 3}, {"POPC": 5, "POPS": 2, "CHOL": 3}, protein=helix, copies=4
+)  # a 24-residue helix across the membrane
+m.membrane["leaflets"]
+# [{'leaflet': 'upper', 'lipids': {'POPC': 113, 'CHOL': 48}, 'sites': 169, 'protein_area': 472.0, ...},
+#  {'leaflet': 'lower', 'lipids': {'POPC': 79, 'CHOL': 47, 'POPS': 32}, 'sites': 169, 'protein_area': 504.0, ...}]
+```
+
+`protein_area` is the area (Å²) the protein covers in that leaflet's slab,
+seen along the normal, pores included, and it is what decides how many lipids
+the leaflet holds: its lattice's sites, less the protein's share of the box.
+Here that is 169 × (1 − 472 / 10000) = 161 above and 158 below, so a protein
+that is wider on one side leaves that leaflet fewer lipids, by its area. Each
+leaflet also says its own area (`total_area`, the box's), what of it is the
+lipids' (`lipid_area`) and that for each lipid (`area_per_lipid`); the
+Membrane Builder's table shows them.
+
+A lipid that would touch the protein is moved aside, not left out
+(`overlap="shift"`, as mstool's builder does). The lipids on sites clear of
+the protein stay where they are; the ones the protein left no site go, one at
+a time, where there is most room, which is the ring around the protein that
+sites a lipid apart could not use. They stand as near the protein as 3 Å
+(`lipid_clash`), which beads allow and the first minimization parts. Each
+leaflet keeps the shares asked for among its lipids.
+
+`overlap="remove"` leaves out the lipids of the sites the protein touches
+and moves nothing, as insane does: the leaflet then lacks the lipids of that
+ring too (150 and 149 here), and starts with a gap around each protein. A
+vesicle and a tube always do this.
+
+### Vesicles and tubes
+
+`vesicle` closes the bilayer into a sphere and `tube` rolls it into a
+cylinder along z, endless through the periodic boundary. `radius` is that of
+the midsurface. The leaflets are `outer` and `inner`; each holds as many
+lipids as `area_per_lipid` allows on the surface through its own middle, so
+the outer one holds more.
+
+```python
+from boonza.martini import tube, vesicle
+
+m = vesicle(lipids, {"POPC": 7, "CHOL": 3}, {"POPC": 5, "POPS": 2, "CHOL": 3}, radius=80.0)
+m = tube(
+    lipids, {"POPC": 1}, radius=50.0, length=120.0, protein=protein, protein_origin=True, copies=3
+)
+```
+
+A protein keeps the convention it has in a bilayer: its z is the membrane
+normal and its z = 0 the midsurface, with +z the outside. One copy sits at
+the vesicle's +z pole; several are spread evenly over the sphere, or wind
+around the tube, each turned so that its own z points outward.
+
+Neither water nor lipids cross a closed membrane in a simulation of ordinary
+length, so a vesicle keeps the lipids of each leaflet and the water inside
+it as built. Run a vesicle with isotropic pressure.
+
+### In the viewer
+
+`boonza view` builds all three under **Build | Membrane Builder**: the shape,
+the resolution (Martini 2 or Martini 3; all-atom is not built yet), the
+protein model and its copies, and each leaflet's lipids. The lipid list is
+read from the lipid files of the force field chosen, and typing in it finds
+a lipid by name and draws it as that force field has it, bead by bead. The
+guides (two surfaces a hydrophobic thickness apart about z = 0) show where
+the membrane will be, so the protein is turned and slid against them first.
+The result is a new model, with a table of each leaflet's lipids and the
+protein's area in it; give a folder and the topology is written there, which
+`boonza md FOLDER/topol.top --model martini3 --barostat membrane` runs as it
+is (leave `--barostat membrane` out for a vesicle or a tube).
+
+To give the lipids by number, not by share, pass `numbers=True` and leave
+`size` out: `bilayer(lipids, {"POPC": 123, "OPS": 12}, {"POPC": 111, "OPS":
+11}, numbers=True)` has exactly those in each leaflet, in the square box that
+the larger leaflet covers at `area_per_lipid` with the protein's footprint
+beside it. In the Membrane Builder it is the choice above the lipid lists,
+"shares of each" or "the number of each"; a vesicle and a tube take shares
+only, their size being their radius.
+
+A **trilayer** is the model of a lipid droplet's surface: two monolayers with
+neutral lipids between them. `bilayer(lipids, {"POPC": 1}, between={"TO": 1},
+separation=60.0)` puts the leaflets 60 Å apart and fills that with triolein
+(`TO`, of the lipidome, which is where the neutral lipids are: build with
+`lipid_files("martini3.lipidome")`; it also has `TL`, `TLN`, `TS`, `TP`, `TM`, `TLA` and the
+diglyceride `DODG`, and `between` takes shares of several). As many molecules
+go in as the volume holds, counted from their beads, so the thickness settles
+by a few percent once the pressure is coupled. They are laid in straight
+layers, which a run melts. In the Membrane Builder it is the shape "Trilayer
+(lipid droplet)", with a thickness and a third list of what goes between; the
+guides then show each monolayer between its own pair of planes, about z = 0
+in the middle of the neutral lipids, so a protein that belongs on one
+monolayer is moved up or down to it before building.
+
+A bilayer's guides are the size typed for it, and follow it as it changes.
+View | Membrane Guides shows the bilayer's alone, two planes about z = 0 and
+a sphere at the origin, for seeing where a structure lies without building
+anything.
+
+The model is built where the guides were, not in the corner of its box: a
+bilayer's midplane at z = 0, a vesicle's or a tube's wall through the origin
+with its center below, and the protein exactly where it was placed (the files
+in the folder are in the box, as `boonza md` runs them). **Run** then runs
+it there and then: coarse-grained dynamics from where the beads are, minimized
+and stepped up to 20 fs, at 1 bar unless that is turned off (a bilayer's x and
+y together and its z free, the box tried every 5 steps so that it settles in
+half the time the usual 25 take), and played back when it ends, each molecule drawn
+whole in the box however far it wandered through its faces. A membrane that was written to a
+folder is written there again as the run leaves it, so `boonza md
+FOLDER/topol.top` goes on from the settled membrane. It is for seeing
+that a membrane holds together and letting it settle for a nanosecond or so;
+a real run is `boonza md`'s.
 
 ## Probes
 

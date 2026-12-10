@@ -45,6 +45,9 @@ _TERM = [
     # fc (cos theta - cos theta0)^2 / sin^2 theta: GROMACS type 10, Martini's restricted
     # bending, which grows without bound as the angle straightens and so keeps it from doing so
     _s("angle_restricted", "bond", 3, ["theta0", "fc"]),
+    # c0 + c1 d + c2 d^2 + c3 d^3 + c4 d^4, d = theta - theta0 in radians: GROMACS angle
+    # type 6, which the Martini 3 lipidome gives the phosphate-hydroxyl-glycerol angle of BMP
+    _s("angle_quartic", "bond", 3, ["theta0", "c0", "c1", "c2", "c3", "c4"]),
     _s("dihedral_trig", "bond", 4, ["phi0", *_fc("fc", 0, 6)]),
     # fc (1 + cos(n phi - phi0)) for one term of any multiplicity: dihedral_trig
     # holds n up to 6, as msys's does, and SIRAH's backbone goes to 9

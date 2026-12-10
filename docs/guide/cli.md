@@ -30,7 +30,7 @@ boonza martinize protein.pdb cg [--elastic] [--ss CODES]   # Martini 3 topology,
 boonza martinize protein.pdb cg --model martini2 --elastic   # ... Martini 2.2 instead
 boonza martinize protein.pdb cg --elastic --solvate [--salt 0.15]   # ... in water with NaCl
 boonza md protein.pdb --workdir run   # prepare and run MD; the same command resumes it
-boonza md p.pdb --model martini3 --solvate membrane --upper POPC:7,CHOL:3 --opm   # in a membrane
+boonza md p.pdb --model martini3 --solvate membrane --upper POPC:7,CHOL:3   # in a membrane
 boonza md topol.top --model sirah   # a SIRAH topology, coarse-grained with PME
 boonza ctmd run equilibrated.dms -r docked.mae -w out/lig1   # metadynamics c(t) of one docked pose
 boonza ctmd score out/* --hits hits.csv   # ... rank the poses, with enrichment against known binders
