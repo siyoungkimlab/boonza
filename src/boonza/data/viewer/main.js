@@ -1472,11 +1472,26 @@ let moving = null;
 function beginMove() {
   const sel = selection();
   if (!sel.length) return false;
-  const [m, ids] = sel[0];
+  const [m, picked] = sel[0];
   if (!m.topo.editable) { message("this model cannot be edited", true); return false; }
   m.pos = m.pos.slice();  // a working copy: the cached frame stays as it was
-  moving = { model: m, ids, start: m.pos.slice() };
+  moving = { model: m, ids: withHydrogens(m, picked), start: m.pos.slice() };
   return true;
+}
+
+// The atoms to move with `ids`: a hydrogen goes where the atom it is on goes.  With the
+// nonpolar hydrogens hidden they are not in a selection made in the view, and left behind
+// they are bonds stretched across the screen.  A hydrogen selected by itself moves alone.
+function withHydrogens(m, ids) {
+  const B = m.topo.bonds, el = m.topo.atoms.element, on = new Uint8Array(m.topo.natoms);
+  for (const a of ids) on[a] = 1;
+  const more = [];
+  for (let k = 0; k < B.i.length; k++) {
+    for (const [h, heavy] of [[B.i[k], B.j[k]], [B.j[k], B.i[k]]]) {
+      if (el[h] === "H" && el[heavy] !== "H" && on[heavy] && !on[h]) { on[h] = 1; more.push(h); }
+    }
+  }
+  return more.length ? [...ids, ...more] : ids;
 }
 
 // rotate the selected atoms about their center: view-space axis and angle

@@ -5457,3 +5457,13 @@ def test_a_trilayer_is_built_and_run_from_the_membrane_builder():
     main = (Path(boonza.__file__).parent / "data/viewer/main.js").read_text(encoding="utf-8")
     assert '["trilayer", "Trilayer (lipid droplet)"]' in ui and 'leaflet("between"' in ui
     assert "sep: oil ? 10 * (+mb.sep || 0) : 0" in ui and "const lift = (g.sep || 0) / 2;" in main
+
+
+def test_hydrogens_move_with_the_atoms_they_are_on():
+    """Alt + drag moves the selection, and a selection made with the nonpolar hydrogens
+    hidden has none of them in it: they ride with their heavy atoms, or the protein
+    leaves them behind on bonds stretched across the screen."""
+    main = (Path(boonza.__file__).parent / "data/viewer/main.js").read_text(encoding="utf-8")
+    assert "moving = { model: m, ids: withHydrogens(m, picked), start: m.pos.slice() };" in main
+    body = main[main.index("function withHydrogens(m, ids) {") :][:700]
+    assert 'el[h] === "H" && el[heavy] !== "H" && on[heavy] && !on[h]' in body
