@@ -601,12 +601,38 @@ def _coarse_grained(system) -> bool:
     return len(system.select("name " + " ".join(CG_BACKBONE)).ids) >= 3
 
 
+def _swim_selections(args, system) -> None:
+    """Fill in what an all-atom `boonza swim` run needs, when the defaults would miss
+    it: its ligands are chain LIG, and a probe of the peptide libraries is capped
+    amino acids, ACE-X-NME, which the default ligand selection takes for protein
+    and the default fit for alpha carbons to align on.  Fragments, which the
+    defaults read right, are left to them."""
+    from .md.swim import LIGAND_CHAIN
+    from .symmetry import DEFAULT_LIGAND
+
+    if not len(system.select(f"chain {LIGAND_CHAIN}").ids):
+        return
+    if getattr(args, "ligandsel", None) in (None, DEFAULT_LIGAND):
+        theirs = set(system.select(f"chain {LIGAND_CHAIN} and noh").ids.tolist())
+        if not theirs <= set(system.select(DEFAULT_LIGAND).ids.tolist()):
+            args.ligandsel = f"chain {LIGAND_CHAIN} and noh"
+            print(f"the ligands of the swim: {args.ligandsel!r} (its peptide probes are "
+                  "residues the default ligand selection takes for protein)")  # fmt: skip
+    if getattr(args, "alignsel", None) in (None, DEFAULT_ALIGN):
+        if len(system.select(f"({DEFAULT_ALIGN}) and chain {LIGAND_CHAIN}").ids):
+            args.alignsel = f"({DEFAULT_ALIGN}) and not chain {LIGAND_CHAIN}"
+            print(f"aligning on {args.alignsel!r} (a fit on the probes' alpha carbons "
+                  "too is a fit on what moves)")  # fmt: skip
+
+
 def _cg_selections(args, system, workdirs) -> None:
     """Fill in what a coarse-grained run needs: the probes of a coarse-grained
-    `boonza swim` simulation, and its backbone beads to align on."""
+    `boonza swim` simulation, and its backbone beads to align on.  An all-atom
+    run is :func:`_swim_selections`'."""
     from .symmetry import DEFAULT_LIGAND
 
     if not _coarse_grained(system):
+        _swim_selections(args, system)
         return
     probes = _probes_of(workdirs)
     if getattr(args, "alignsel", None) in (None, DEFAULT_ALIGN):
