@@ -167,12 +167,15 @@ def _built_system(system, martini_itp=None):
 
 def prepare(args, sequences=None, types: int = 10, copies: int = 5,
             clearance: float = CLEARANCE, log=print, repel: bool = True,
-            elastic: bool = True, conc_mM: float | None = None) -> list[Path]:  # fmt: skip
+            elastic: bool = True, conc_mM: float | None = None,
+            side_chain: bool = False) -> list[Path]:  # fmt: skip
     """Write one ``boonza md`` coarse-grained simulation per group of probes into
     ``args.workdir``; returns their directories.
 
     Martini or SIRAH, by ``args.model``: each maps the protein with its own
     tool, places its own probes and fills the box with its own water.
+    ``side_chain``: each probe is one amino acid's side chain, its backbone
+    beads left out (the SingleAminoAcidSideChain18 library).
     """
     from .config import (
         ALL_ATOM_ONLY,
@@ -254,7 +257,8 @@ def prepare(args, sequences=None, types: int = 10, copies: int = 5,
                 "(--padding-nm) is what lowers it")  # fmt: skip
         else:
             log(f"{copies} copies of each type: {got[0]:.0f}-{got[1]:.0f} mM ({asked})")
-    kind = "amino acid" if max(len(q) for q in sequences) == 1 else "dipeptide"
+    kind = ("side-chain" if side_chain
+            else "amino acid" if max(len(q) for q in sequences) == 1 else "dipeptide")  # fmt: skip
     log(f"{len(sequences)} {kind} probes in {len(parts)} simulations of "
         f"{min(sizes)}-{max(sizes)} types, {copies} copies each, "
         f"in a {edge / 10:.1f} nm box")  # fmt: skip
@@ -274,7 +278,7 @@ def prepare(args, sequences=None, types: int = 10, copies: int = 5,
         rng = np.random.default_rng([int(args.seed), s])
         # the probes are of the protein's own Martini: the two meet through
         # their bead types, and those are not the same between the versions
-        probes = [in_chain(probe(q, **made_of), chain) for q in group]
+        probes = [in_chain(probe(q, side_chain=side_chain, **made_of), chain) for q in group]
         if sirah:
             system = build_sirah(protein, probes, copies, box, rng, args.saltM, clearance,
                                  log=log if s == 0 else None)  # fmt: skip
@@ -337,7 +341,8 @@ def prepare(args, sequences=None, types: int = 10, copies: int = 5,
         write_settings(d / "md.toml", settings)
         # what the analysis needs to know about a coarse-grained run
         (d / "probes.json").write_text(json.dumps(
-            {"probes": list(group), "copies": copies, "chain": chain,
+            {"probes": list(group), "side_chain": bool(side_chain), "copies": copies,
+             "chain": chain,
              "concentration_mM": round(concentration_of(copies, edge, len(group)), 1),
              "ligand": "resname " + " ".join(group),
              "align": "name GC" if sirah else "name BB"}, indent=1) + "\n",

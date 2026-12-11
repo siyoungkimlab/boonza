@@ -139,7 +139,8 @@ def test_sdf_records_keep_their_own_name(tmp_path):
 def test_a_library_is_a_file_or_a_probe_library(tmp_path):
     """boonza ships no fragment files: a library of fragments is a file of your
     own, and the libraries it offers by name are the probes it builds."""
-    assert swim.bundled_libraries() == ["Dipeptide105", "Dipeptide196", "SingleAminoAcid18"]
+    assert swim.bundled_libraries() == ["Dipeptide105", "Dipeptide196", "SingleAminoAcid18",
+                                        "SingleAminoAcidSideChain18"]  # fmt: skip
     path = tmp_path / "frags.sdf"
     boonza.save(boonza.from_smiles("CCO", name="FRAG000101"), path)
     assert swim.find_library(path) == path
@@ -413,3 +414,38 @@ def test_swim_gives_each_ligand_the_pseudopeptide_mode(tmp_path, protein, monkey
         args.pseudopeptide = mode
         swim.ligand_patches(ligands, args, ffs, root, log=quiet)
     assert given == ["off", "protein", "types"]
+
+
+def test_an_all_atom_side_chain_probe_is_a_small_molecule_for_gaff2(tmp_path, protein,
+                                                                   monkeypatch):  # fmt: skip
+    """SingleAminoAcidSideChain18, all-atom: each side chain as a molecule of its own,
+    from CB (benzene, phenol, indole and imidazole without it; proline a neutral
+    pyrrolidine), charged as at pH 7.  No protein template matches one, so every
+    probe goes to the ligand force field."""
+    from boonza.martini.probes import single_sequences
+
+    mols = dict(swim.side_chain_library())
+    assert list(mols) == single_sequences()
+    for q, mol in mols.items():
+        assert int(np.asarray(mol.atoms["formal_charge"]).sum()) == PROBE_CHARGE.get(q, 0)
+        assert {str(n) for n in mol.residues["name"]} == {q}
+    smiles = {q: Chem.CanonSmiles(Chem.MolToSmiles(swim._rdkit(m))) for q, m in mols.items()}
+    assert smiles["F"] == "c1ccccc1" and smiles["H"] == "c1c[nH]cn1"  # no CB on the rings
+    assert smiles["P"] == "C1CCNC1"  # pyrrolidine, not pyrrolidinium
+    assert smiles["K"] == "CCCC[NH3+]" and smiles["D"] == "CC(=O)[O-]"  # from CB
+    assert smiles["V"] == "CCC" and smiles["T"] == "CCO"
+    given = []
+
+    def job(work):
+        given.append(work[1])
+        (Path(work[0]) / "patch").mkdir(exist_ok=True)
+        (Path(work[0]) / "patch" / "templates").write_text("", encoding="utf-8")
+        return str(Path(work[0]) / "patch")
+
+    monkeypatch.setattr(swim, "_gaff2_job", job)
+    args = parse_arguments([str(protein)])
+    ffs = swim._load_forcefields(args.forcefields)
+    ligands = swim.load_library("SingleAminoAcidSideChain18", ffs)
+    assert [lig.name for lig in ligands] == single_sequences()
+    swim.ligand_patches(ligands, args, ffs, tmp_path / "ligands", log=quiet)
+    assert given == [lig.code for lig in ligands]  # every one to GAFF2

@@ -1990,3 +1990,73 @@ def test_a_view_copied_into_a_run_is_gathered_like_its_system(tmp_path):
     assert [str(n) for n in boonza.load(run / "view.dms").atoms["name"]] == [
         str(n) for n in split.atoms["name"]
     ]
+
+
+#: A side chain's charge at pH 7, which is a probe's: its ends carry none.
+SIDE_CHAIN_CHARGE = {"R": 1, "K": 1, "D": -1, "E": -1}
+
+
+@pytest.mark.parametrize("forcefield", ["martini3001", "martini22"])
+def test_a_side_chain_probe_is_its_side_chain_beads(forcefield):
+    """SingleAminoAcidSideChain18: each amino acid's side-chain beads alone, what
+    holds them together kept and whatever reached the backbone bead gone, with the
+    side chain's own charge, under a molecule name of its own."""
+    from boonza.martini.probes import SIDE_CHAIN_SUFFIX, probe_charge, single_sequences
+
+    for q in single_sequences():
+        whole, side = probe(q, forcefield), probe(q, forcefield, side_chain=True)
+        names = [n["atomname"] for n in side.molecules[0].nodes]
+        assert names == [n["atomname"] for n in whole.molecules[0].nodes
+                         if n["atomname"] != "BB"]  # fmt: skip
+        assert side.names == [f"{PROBE_PREFIX}{q}{SIDE_CHAIN_SUFFIX}"]
+        assert len(side.positions) == len(names)
+        assert probe_charge(q, forcefield, side_chain=True) == pytest.approx(
+            SIDE_CHAIN_CHARGE.get(q, 0))  # fmt: skip
+        for rows in side.molecules[0].interactions.values():
+            assert all(max(it.atoms) < len(names) for it in rows)
+        s = side.system()
+        assert s.natoms == len(names) and {str(n) for n in s.residues["name"]} == {q}
+    trp = probe("W", forcefield, side_chain=True).molecules[0].interactions
+    assert "constraints" in trp  # the ring's own shape stays
+    assert all("BB" not in str(it) for rows in trp.values() for it in rows)
+    with pytest.raises(ValueError, match="one amino acid"):
+        probe("EK", forcefield, side_chain=True)
+
+
+def test_a_coarse_grained_swim_of_side_chains(tmp_path):
+    """--ligands SingleAminoAcidSideChain18: the probes are side chains, written
+    down as such, and the box is built and holds together."""
+    import json
+
+    from boonza.martini import OPENMM_OPTIONS
+    from boonza.martini.probes import SIDE_CHAIN_SUFFIX
+    from boonza.md.swim import is_side_chain_library, library_sequences
+
+    pytest.importorskip("openmm")
+    assert is_side_chain_library("singleaminoacidsidechain18")
+    assert not is_side_chain_library("SingleAminoAcid18")
+    assert library_sequences("SingleAminoAcidSideChain18") == library_sequences(
+        "SingleAminoAcid18")  # fmt: skip
+    from boonza.md.swim import main
+
+    code = main([str(DATA / "1TEN.pdb"), "--model", "sirah", "--ligands",
+                 "SingleAminoAcidSideChain18", "--types", "18", "--copies", "1",
+                 "--padding-nm", "1.0", "--workdir", str(tmp_path / "cli")])  # fmt: skip
+    assert code == 0  # the library by name, as for the whole residues
+    told = json.loads((tmp_path / "cli" / "sim_000" / "probes.json").read_text(encoding="utf-8"))
+    assert told["side_chain"] is True and len(told["probes"]) == 18
+    args = parse_arguments([str(DATA / "1TEN.pdb"), "--model", "martini3", "--gromacs",
+                            "--workdir", str(tmp_path / "swim")])  # fmt: skip
+    (d,) = prepare(args, ["K", "D", "W"], types=3, copies=2, side_chain=True,
+                   log=lambda *_: None)  # fmt: skip
+    written = json.loads((d / "probes.json").read_text(encoding="utf-8"))
+    assert written["side_chain"] is True and written["probes"] == ["K", "D", "W"]
+    top = (d / "martini" / "topol.top").read_text(encoding="utf-8")
+    for q in written["probes"]:
+        assert f"{PROBE_PREFIX}{q}{SIDE_CHAIN_SUFFIX} 2" in top
+    built = boonza.load(d / "martini" / "cg.dms")
+    probes = built.select("resname K D W and not resname W and chain LIG")
+    assert probes is not None
+    lig = built.select(f"chain {written['chain']}").ids
+    assert "BB" not in {str(n) for n in np.asarray(built.atoms["name"])[lig]}
+    assert np.isfinite(boonza.openmm_energies(built, **OPENMM_OPTIONS)["total"])

@@ -1412,3 +1412,33 @@ def test_backmap_is_one_entry_for_every_model(tmp_path, capsys):
     assert main(args) == 0 and "(sirah)" in capsys.readouterr().out
     assert main([*args, "--model", "martini"]) == 1
     assert "Martini beads cannot be turned back" in capsys.readouterr().err
+
+
+def test_a_sirah_side_chain_probe_leaves_its_backbone_out(crambin_all_atom):
+    """SingleAminoAcidSideChain18 in SIRAH: no GN, GC or GO, the bonded terms that
+    reached them gone, the side chain's charge -- the backbone's +0.4 and -0.4
+    with them -- and the box still builds and holds together."""
+    from boonza.md.cgswim import build_sirah
+    from boonza.sirah import OPENMM_OPTIONS, sirahize
+    from boonza.sirah.probes import probe, probe_charge, single_sequences
+
+    pytest.importorskip("openmm")
+    charges = {"R": 1, "K": 1, "D": -1, "E": -1}
+    for q in single_sequences():
+        whole, side = probe(q), probe(q, side_chain=True)
+        names = [b.name for b in side.molecules[0].beads]
+        assert names == [b.name for b in whole.molecules[0].beads
+                         if b.name not in ("GN", "GC", "GO")]  # fmt: skip
+        assert side.molecules[0].name == f"probe_{q}_sc"
+        assert probe_charge(q, side_chain=True) == pytest.approx(charges.get(q, 0))
+        mol = side.molecules[0]
+        for rows in (mol.bonds, mol.pairs, mol.angles, mol.dihedrals, mol.impropers):
+            assert all(max(row) < len(names) for row in rows)
+        assert not mol.impropers or len(names) >= 4
+    protein = sirahize(crambin_all_atom)
+    probes = [probe(q, side_chain=True) for q in ("K", "D", "W", "V")]
+    box = np.full(3, float(np.ptp(protein.positions, axis=0).max()) + 20.0)
+    m = build_sirah(protein, probes, 2, box, np.random.default_rng(0), salt=0.15)
+    s = m.system()
+    assert s.natoms == m.nbeads
+    assert np.isfinite(boonza.openmm_energies(s, **OPENMM_OPTIONS)["total"])

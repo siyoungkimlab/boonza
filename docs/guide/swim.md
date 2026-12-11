@@ -30,7 +30,14 @@ the ligands swim, `'name CA'` would hold peptide ligands too (in a
 coarse-grained swim, `'name BB and not chain LIG'`).
 
 `--ligands` takes a file of your own (SDF or DMS), or the name of a probe
-library boonza builds (`SingleAminoAcid18`, `Dipeptide105`, `Dipeptide196`).
+library boonza builds (`SingleAminoAcid18`, `SingleAminoAcidSideChain18`,
+`Dipeptide105`, `Dipeptide196`).
+`SingleAminoAcidSideChain18` is the same 18 amino acids without their backbone.
+In Martini and SIRAH that leaves the side-chain beads (no BB; no GN, GC or GO),
+each probe carrying its side chain's charge. All-atom, each is a small molecule
+for GAFF2 (or `--ligandff`): the side chain from CB, as at pH 7 (butylammonium,
+acetate, methanol, ...). Phe, Tyr, Trp and His are benzene, phenol, indole and
+imidazole, without CB, and proline is a neutral pyrrolidine.
 In an all-atom swim each probe is capped, ACE to NME, with its side chains
 charged as the coarse-grained probes' are (Arg and Lys +1, Asp and Glu -1,
 His neutral), so every residue is one the protein force field has a template
