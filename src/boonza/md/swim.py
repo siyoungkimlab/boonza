@@ -313,8 +313,38 @@ def _rdkit(s: System):
 #: probe is built capped, ACE to NME, with its side chains charged as Martini's
 #: and SIRAH's are (see :func:`peptide_library`).
 PEPTIDE_LIBRARIES = {"SingleAminoAcid18": "single_sequences",
+                     "SingleAminoAcidSideChain18": "single_sequences",
                      "Dipeptide105": "probe_sequences",
                      "Dipeptide196": "ordered_sequences"}  # fmt: skip
+#: The libraries of side chains alone: the same 18 amino acids with their
+#: backbone left out (see :func:`side_chain_library`).
+SIDE_CHAIN_LIBRARIES = ("SingleAminoAcidSideChain18",)
+#: Each side chain as an all-atom molecule, as at pH 7: from CB, with the bond
+#: to CA made a hydrogen.  The rings leave CB out: Phe, Tyr, Trp and His are
+#: benzene, phenol, indole and imidazole (whose two tautomers are one molecule,
+#: so HIE or HID makes no difference).  Proline is its whole ring, a neutral
+#: pyrrolidine: in a protein its nitrogen is an amide, and in Martini and SIRAH
+#: its side chain carries no charge.
+SIDE_CHAIN_SMILES = {
+    "R": "CCCNC(N)=[NH2+]",  # propylguanidinium
+    "N": "CC(N)=O",  # acetamide
+    "D": "CC(=O)[O-]",  # acetate
+    "C": "CS",  # methanethiol
+    "Q": "CCC(N)=O",  # propanamide
+    "E": "CCC(=O)[O-]",  # propanoate
+    "H": "c1c[nH]cn1",  # imidazole
+    "I": "CCCC",  # butane
+    "L": "CC(C)C",  # isobutane
+    "K": "CCCC[NH3+]",  # butylammonium
+    "M": "CCSC",  # ethyl methyl sulfide
+    "F": "c1ccccc1",  # benzene
+    "P": "C1CCNC1",  # pyrrolidine
+    "S": "CO",  # methanol
+    "T": "CCO",  # ethanol
+    "W": "c1ccc2[nH]ccc2c1",  # indole
+    "Y": "Oc1ccccc1",  # phenol
+    "V": "CCC",  # propane
+}
 
 
 def bundled_libraries() -> list[str]:
@@ -325,6 +355,11 @@ def bundled_libraries() -> list[str]:
 def is_peptide_library(name) -> bool:
     """Whether ``name`` is one of the probe libraries rather than a file."""
     return any(k.lower() == str(name).lower() for k in PEPTIDE_LIBRARIES)
+
+
+def is_side_chain_library(name) -> bool:
+    """Whether ``name`` is a library of side chains, without their backbone."""
+    return any(k.lower() == str(name).lower() for k in SIDE_CHAIN_LIBRARIES)
 
 
 def library_sequences(name: str) -> list[str]:
@@ -362,6 +397,20 @@ def peptide_library(name: str) -> list[tuple[str, System]]:
     return out
 
 
+def side_chain_library(name: str = "SingleAminoAcidSideChain18") -> list[tuple[str, System]]:
+    """``(letter, molecule)`` of each probe of a side-chain library, all-atom: small
+    molecules (:data:`SIDE_CHAIN_SMILES`), which no protein template matches, so
+    each takes the ligand force field, GAFF2 by default."""
+    from .. import from_smiles
+
+    return [(q, from_smiles(SIDE_CHAIN_SMILES[q], name=q)) for q in library_sequences(name)]
+
+
+def probe_library(name: str) -> list[tuple[str, System]]:
+    """``(sequence, molecule)`` of each probe of a named library, all-atom."""
+    return side_chain_library(name) if is_side_chain_library(name) else peptide_library(name)
+
+
 def find_library(name):
     """A ligand library: a file of your own, or the name of a probe library,
     which is built rather than read."""
@@ -382,7 +431,7 @@ def load_library(path, forcefields) -> list[Ligand]:
     from rdkit import Chem
 
     built = not Path(str(path)).is_file()
-    entries = peptide_library(path) if built else _entries(load(path))
+    entries = probe_library(path) if built else _entries(load(path))
     out = []
     for k, (title, mol) in enumerate(entries):
         c = code(k)
@@ -746,6 +795,7 @@ def main(argv=None) -> int:
                 raise ValueError("give --ligands or --probes, not both: a library names its "
                                  "own probes")  # fmt: skip
             chosen = library_sequences(named) if named is not None else x.get("probes")
+            side_chain = named is not None and is_side_chain_library(named)
             if chosen and args.model.startswith("martini") and len(set(chosen)) == len(chosen):
                 folded = {"".join(sorted(q)) for q in chosen if len(q) == 2}
                 if folded and len(folded) < len([q for q in chosen if len(q) == 2]):
@@ -755,7 +805,8 @@ def main(argv=None) -> int:
                           "which tells them apart")  # fmt: skip
             sims = prepare_cg(args, chosen, x.get("types", 10), x.get("copies", 5),
                               x.get("clearance", 5.0), repel=not x.get("no_repulsion"),
-                              elastic=bool(args.elastic), conc_mM=x.get("conc_mM"))  # fmt: skip
+                              elastic=bool(args.elastic), conc_mM=x.get("conc_mM"),
+                              side_chain=side_chain)  # fmt: skip
         else:
             if "ligands" not in x:
                 raise ValueError("give the ligands with --ligands")

@@ -13,6 +13,8 @@ from __future__ import annotations
 import copy
 from functools import cache
 
+import numpy as np
+
 #: The residues probes are made of: the small ones (Ala, Gly, Val) are left
 #: out, as are the ones another residue already stands for (Asp for Glu, Asn
 #: for Gln), and the ones that would react (Cys, Sec).
@@ -33,14 +35,19 @@ ALL_LETTERS = {**LETTERS, "ASN": "N", "ASP": "D", "CYS": "C", "VAL": "V"}
 #: and the second definition of a name silently loses to the first -- a
 #: tryptophan probe would come out as one water bead.
 PROBE_PREFIX = "probe_"
+#: What a side-chain probe's ``[ moleculetype ]`` adds to its name, so a run that
+#: holds one is never read as holding the whole residue.
+SIDE_CHAIN_SUFFIX = "_sc"
+#: The backbone bead, which a side-chain probe leaves out.
+BACKBONE_BEADS = ("BB",)
 
 
 #: The amino acids of the single-residue library: every one but alanine and
 #: glycine, which are too small to report anything -- in Martini both map onto
 #: one bead, and in SIRAH alanine's side chain is part of its alpha carbon and
-#: glycine has none at all.  A whole residue, not a side chain cut off its
-#: backbone: the beads were parameterized with the backbone attached, and a
-#: fragment of one is a molecule neither force field has ever seen.
+#: glycine has none at all.  A whole residue by default; ``side_chain=True``
+#: (the SingleAminoAcidSideChain18 library) leaves the backbone out, so the
+#: probe reports its side chain's chemistry without the amide every probe shares.
 SINGLE_RESIDUES = ("ARG", "ASN", "ASP", "CYS", "GLN", "GLU", "HIS", "ILE", "LEU", "LYS",
                    "MET", "PHE", "PRO", "SER", "THR", "TRP", "TYR", "VAL")  # fmt: skip
 
@@ -86,7 +93,7 @@ def ordered_sequences(residues=PROBE_RESIDUES) -> list[str]:
 
 
 @cache
-def _built(sequence: str, forcefield: str = "martini3001"):
+def _built(sequence: str, forcefield: str = "martini3001", side_chain: bool = False):
     from .. import peptide
     from .build import martinize
 
@@ -101,22 +108,67 @@ def _built(sequence: str, forcefield: str = "martini3001"):
     for node in m.molecules[0].nodes:  # the probe's own residue name, not the protein's
         node["resname"] = sequence
     m.names = [PROBE_PREFIX + sequence]
+    if side_chain:
+        if len(sequence) != 1:
+            raise ValueError(f"a side-chain probe is one amino acid's, not {sequence!r}")
+        _without_beads(m, BACKBONE_BEADS)
+        m.names = [PROBE_PREFIX + sequence + SIDE_CHAIN_SUFFIX]
     m.positions = m.positions - m.positions.mean(0)
     return m
 
 
-def probe(sequence: str, forcefield: str = "martini3001"):
+def _without_beads(m, names) -> None:
+    """``m``'s one molecule without the beads called ``names``: every interaction
+    that reaches one goes with it, and an exclusion keeps what it still names."""
+    from .links import CGMolecule, Interaction
+
+    mol = m.molecules[0]
+    keep = [k for k, n in enumerate(mol.nodes) if n["atomname"] not in names]
+    if not keep:
+        raise ValueError("a probe of backbone alone has no side chain to keep")
+    new = {old: i for i, old in enumerate(keep)}
+    out = CGMolecule()
+    out.meta = dict(mol.meta)
+    for old in keep:
+        out.add_node(dict(mol.nodes[old]), mol.positions[old])
+    for old in keep:
+        for b in mol.adj[old]:
+            if b in new:
+                out.add_edge(new[old], new[b])
+    for kind, rows in mol.interactions.items():
+        for it in rows:
+            if kind == "exclusions":  # the first bead is excluded from the rest
+                rest = tuple(new[a] for a in it.atoms[1:] if a in new)
+                if it.atoms[0] not in new or not rest:
+                    continue
+                atoms = (new[it.atoms[0]], *rest)
+            elif all(a in new for a in it.atoms):
+                atoms = tuple(new[a] for a in it.atoms)
+            elif kind.startswith("virtual_sites") and it.atoms[0] in new:
+                raise ValueError(f"bead {mol.nodes[it.atoms[0]]['atomname']} is built from "
+                                 "the backbone and cannot be kept without it")  # fmt: skip
+            else:
+                continue
+            out.add(kind, Interaction(atoms, list(it.params), dict(it.meta), it.atom_attrs))
+    m.molecules[0] = out
+    m.positions = np.asarray(m.positions)[keep]
+
+
+def probe(sequence: str, forcefield: str = "martini3001", side_chain: bool = False):
     """The martinized probe ``sequence`` (``"EK"``, or ``"E"``), centered on its beads.
 
     ``forcefield`` is the Martini the probe is made of, and it has to be the one
     the protein is made of: the two meet only through their bead types.
+    ``side_chain``: one amino acid's side-chain beads alone, its backbone bead
+    left out.
 
     Built once a sequence and version, and copied, so the caller may move it.
     """
-    return copy.deepcopy(_built(sequence.upper(), forcefield))
+    return copy.deepcopy(_built(sequence.upper(), forcefield, bool(side_chain)))
 
 
-def probe_charge(sequence: str, forcefield: str = "martini3001") -> float:
+def probe_charge(sequence: str, forcefield: str = "martini3001",
+                 side_chain: bool = False) -> float:  # fmt: skip
     """The probe's charge: its side chains', since both ends are neutral."""
-    return sum(float(n["charge"])
-               for n in _built(sequence.upper(), forcefield).molecules[0].nodes)  # fmt: skip
+    nodes = _built(sequence.upper(), forcefield, bool(side_chain)).molecules[0].nodes
+    return sum(float(n["charge"]) for n in nodes)
