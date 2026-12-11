@@ -378,3 +378,130 @@ def test_frames_are_drawn_from_a_view_only_atom_for_atom():
     other.reorder_atoms(np.r_[np.arange(1, s.natoms), 0])
     assert not _same_atoms(other, s)
     assert not _same_atoms(s.clone(np.arange(s.natoms - 1)), s)
+
+
+def _all_atom_run(tmp_path, pdb):
+    """An all-atom run of ``pdb``: its structure, three frames of it jittered as MD
+    jitters one (each hydrogen riding its own atom), in a box."""
+    from boonza.trajectory import open_writer
+
+    run = tmp_path / "md"
+    run.mkdir()
+    s = boonza.load(str(DATA / pdb))
+    s.cell = np.diag([90.0, 90.0, 90.0])
+    boonza.save(s, run / "solvated.dms")
+    anum = np.asarray(s.atoms["anum"])
+    parent = np.arange(s.natoms)
+    for i, j in zip(np.asarray(s.bonds["i"]), np.asarray(s.bonds["j"]), strict=True):
+        if anum[i] == 1:
+            parent[i] = j
+        elif anum[j] == 1:
+            parent[j] = i
+    rng = np.random.default_rng(2)
+    with open_writer(str(run / "trajectory.dcd"), s.natoms) as w:
+        for _ in range(3):
+            jitter = rng.normal(0, 0.3, (s.natoms, 3))[parent]
+            w.write((np.asarray(s.positions) + jitter).astype(np.float32), s.cell)
+    return run
+
+
+@pytest.mark.parametrize("model", ["martini2", "martini3", "sirah"])
+def test_an_all_atom_run_is_mapped_onto_beads_frame_by_frame(model, tmp_path, capsys):
+    """`cavity traj` on an all-atom run: fitted on its alpha carbons, every frame
+    mapped onto the model's beads as boonza maps a structure, typed as `cavity
+    structure` types one, and its sites found under the model's preset."""
+    from boonza.cavity import traj as T
+    from boonza.pockets import prepare as pp
+
+    run = _all_atom_run(tmp_path, "1MBN.pdb")
+    system, ids, coords, rmsd = T.load_run(run)
+    assert T.all_atom(system, ids) and rmsd.max() > 0  # fitted on the alpha carbons
+    m = B.bead_map(system, ids, model, coords[0])
+    assert m.fast
+    frame = system.clone(ids, structure_only=True)
+    frame.positions = np.asarray(coords[1], float)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        want = B.coarse_grain(frame, model)
+    assert np.abs(m(coords[1]) - want.xyz).max() < 0.02  # the mapper's own beads
+    # typed once, on the first frame, as a coarse-grained run is typed on its input
+    # (Martini's backbone types follow the secondary structure DSSP reads in it)
+    frame.positions = np.asarray(coords[0], float)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        typed = B.coarse_grain(frame, model)
+    assert [str(t) for t in m.cg.atoms["type"]] == [str(t) for t in typed.types]
+    assert np.allclose(m(coords)[1], m(coords[1]))
+    out = tmp_path / "cavity"
+    assert main(["traj", "--workdir", str(run), "--model", model, "-o", str(out),
+                 "-j", "1"]) == 0  # fmt: skip
+    said = capsys.readouterr().out
+    assert f"of {len(ids)} protein atoms" in said
+    assert f"every frame mapped onto {len(m)} {model} beads" in said
+    rows = list(csv.DictReader(open(out / "pockets.csv", encoding="utf-8")))
+    assert rows and all(0 < float(r["occupancy"]) <= 1 for r in rows)
+    assert len(pp.protein_ids(system)) == len(ids)
+
+
+@pytest.mark.parametrize("model", ["martini2", "martini3", "sirah"])
+def test_a_cofactor_in_the_receptor_fills_its_pocket(model):
+    """Myoglobin's heme is no protein, so by default its room is a pocket; asked to be
+    part of the receptor, it is mapped as Martini and SIRAH hold a cofactor -- an inert
+    bead on each of its 43 heavy atoms -- and no site reaches into it."""
+    from boonza.cavity.presets import find
+
+    s = boonza.load(str(DATA / "1MBN.pdb"))
+    heme = np.asarray(s.positions)[s.select("resname HEM and not hydrogen").ids]
+
+    def cover(atoms):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            beads = B.coarse_grain(s, model, atoms)
+            found, _ = find(beads, model)
+        best = 0.0
+        for _, site in found:
+            d = np.sqrt(((heme[:, None] - site.xyz[None]) ** 2).sum(-1)).min(1)
+            best = max(best, float((d < 3.0).mean()))
+        return len(beads), best
+
+    alone, empty = cover(None)
+    held, filled = cover("protein or resname HEM")
+    assert held == alone + len(heme)
+    assert empty > 0.5 and filled == 0.0
+
+
+def test_the_receptor_of_a_run(tmp_path, capsys):
+    """--receptor: an all-atom run maps its cofactor with the protein; a coarse-grained
+    run names it among its beads, which the protein keyword does not find; and the
+    sites of each are kept apart from those of the protein alone."""
+    run = _all_atom_run(tmp_path, "1MBN.pdb")
+    out = tmp_path / "aa"
+    assert main(["traj", "--workdir", str(run), "--model", "martini3", "-o", str(out),
+                 "-j", "1", "--receptor", "protein or resname HEM"]) == 0  # fmt: skip
+    assert "every frame mapped onto 414 martini3 beads" in capsys.readouterr().out
+    assert main(["traj", "--workdir", str(run), "--model", "martini3", "-o", str(out),
+                 "-j", "1"]) == 0  # fmt: skip
+    said = capsys.readouterr().out
+    assert "every frame mapped onto 371 martini3 beads" in said
+    assert "sites of every frame from" not in said  # not the receptor's sites again
+
+    from boonza.trajectory import open_writer
+
+    cg_run = tmp_path / "cg"
+    cg_run.mkdir()
+    s = boonza.load(str(DATA / "1MBN.pdb"))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        cg = boonza.martinize(s, "protein or resname HEM", forcefield="martini3001",
+                              cofactors=True).system()  # fmt: skip
+    boonza.save(cg, cg_run / "solvated.dms")
+    with open_writer(str(cg_run / "trajectory.dcd"), cg.natoms) as w:
+        for _ in range(2):
+            w.write(np.asarray(cg.positions, np.float32), None)
+    assert main(["traj", "--workdir", str(cg_run), "--model", "martini3", "-o",
+                 str(tmp_path / "cg_out"), "-j", "1", "--receptor", "chain A"]) == 0  # fmt: skip
+    assert "of 414 receptor beads" in capsys.readouterr().out
+    assert main(["structure", str(DATA / "1MBN.pdb"), "--model", "martini3", "-o",
+                 str(tmp_path / "one"), "--receptor", "protein or resname HEM"]) == 0  # fmt: skip
+    assert main(["structure", str(DATA / "1MBN.pdb"), "--model", "martini3", "-o",
+                 str(tmp_path / "two"), "--selection", "protein"]) == 0  # the old name

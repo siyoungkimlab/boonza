@@ -4,7 +4,9 @@ Per frame: the protein's beads (never the probe chain LIG, which
 boonza.pockets.prepare.protein_ids leaves out), made whole and fitted on the
 backbone (boonza's Glue; the first frame is the reference), and their sites
 under the model's preset (presets.find; volume200 by default), each with the residues
-lining it.
+lining it.  An all-atom run is fitted on its alpha carbons and every frame mapped onto
+the model's beads (beads.bead_map), so its sites are found as the model's preset
+finds them.
 
 The sites of every frame are grouped into pockets in one of two ways.
 
@@ -337,11 +339,19 @@ def group(sites: list[FrameSite], grouping: str = GROUPING, cutoff: float = CUTO
     raise ValueError(f"grouping {grouping!r}: one of {', '.join(GROUPINGS)}")
 
 
+def all_atom(system, ids) -> bool:
+    """Whether the protein ``ids`` of ``system`` are atoms rather than beads."""
+    names = np.asarray(system.atoms["name"])[ids]
+    return bool((names == "CA").any()) and not np.isin(names, ["BB", "GC"]).any()
+
+
 def load_run(workdir=None, system=None, trajectory=None, selection: str | None = None,
              frames: slice = slice(None), probes: bool = False):  # fmt: skip
     """``(system, ids, coords, fit_rmsd)``: the protein beads ``ids`` of a run, every frame
     made whole and fitted on the backbone beads (BB, or SIRAH's GC) onto the first, and
-    each frame's backbone RMSD from the first after the fit (A).
+    each frame's backbone RMSD from the first after the fit (A).  An all-atom run's
+    ``ids`` are its protein's atoms, fitted on the alpha carbons (:func:`all_atom`;
+    the caller maps them onto beads, beads.bead_map).
 
     ``probes``: also ``(probe_ids, probe_coords)`` at the end -- the probe chain's beads,
     each probe made whole, in the same fitted frames.  Only for showing them: site
@@ -360,6 +370,8 @@ def load_run(workdir=None, system=None, trajectory=None, selection: str | None =
     ids = protein_ids(system, selection)
     names = np.asarray(system.atoms["name"])
     fit = ids[np.isin(names[ids], ["BB", "GC"])]
+    if not len(fit):  # an all-atom run, fitted on its alpha carbons
+        fit = ids[names[ids] == "CA"]
     pids = probe_ids(system) if probes else np.zeros(0, int)
     whole = np.r_[ids, pids] if system.nbonds else None
     glue = Glue(system, glue=[ids], center=ids, fit=fit, whole=whole)

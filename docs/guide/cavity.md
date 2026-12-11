@@ -1,14 +1,46 @@
-# Cavities of coarse-grained proteins, SiteMap-style (`boonza cavity`)
+# Cavities of proteins as beads, SiteMap-style (`boonza cavity`)
 
 `boonza cavity` was called `boonza sitemap` until it was renamed, since it is not
 Schrödinger's SiteMap but finds sites the way it does; the old name still runs.
 
 `boonza cavity` finds binding sites the way Schrödinger's SiteMap does
 (Halgren 2007, 2009), on proteins as Martini 2, Martini 3 or SIRAH beads: on
-one structure, or on every frame of a coarse-grained run, where the sites are
+one structure, or on every frame of a run, where the sites are
 grouped into pockets that move and change shape with the protein. Like
 [`boonza pockets`](pockets.md) it needs no ligand to find a site; a ligand,
 when given, is only measured against.
+
+A run can be coarse-grained or all-atom. An all-atom run is fitted on its alpha
+carbons. Every frame of its protein is mapped onto `--model`'s beads, as `cavity
+structure` maps a structure: martinize's beads, or SIRAH's on the atoms its map
+names. Its sites are then found under that model's preset. The beads are typed once,
+on the first frame, as a coarse-grained run is typed on its input (Martini's
+backbone types follow DSSP there). Mapping a frame takes 0.01-0.04 s for
+Martini and 0.06-0.2 s for SIRAH on a protein of 150 residues, small beside finding
+its sites. The run's probes (chain `LIG`) are kept as atoms, for the view and the
+pharmacophore hotspots.
+
+## The receptor, and cofactors
+
+The pockets are made of the protein: the `protein` keyword, or in a
+coarse-grained system its amino-acid residues, and never the probe chain `LIG`.
+Anything else is not there to them. A heme, NAD or metal leaves its room empty,
+so it shows up as a pocket. `--receptor SEL`, on both `traj` and `structure`, says what
+the pockets are made of instead:
+
+```bash
+boonza cavity traj --workdir aa_run/md --model martini3 -o cavity/     --receptor "protein or resname HEM"          # all-atom
+boonza cavity traj --workdir cg_run/md --model martini3 -o cavity/ --receptor "chain A"
+boonza cavity structure holo.pdb --model sirah -o cavity/ --receptor "protein or resname HEM"
+```
+
+An all-atom cofactor is mapped as Martini and SIRAH hold one: one inert bead on
+each heavy atom, with no hydrogens. That is Martini 3's TC3 (radius 1.7 Å), Martini
+2's C1 (2.35 Å) and SIRAH's Y1C (2.1 Å), or the ion's own bead for a lone ion
+Martini has one for. A coarse-grained run built with cofactors already has those
+beads. Select them by chain or residue name there, since the `protein` keyword
+finds no beads. Myoglobin's heme becomes 43 beads, and the pocket that held 65-70%
+of its atoms in a site is then gone.
 
 ```bash
 boonza cavity structure apo.pdb --model martini3 -o cavity/ --holo holo.pdb
