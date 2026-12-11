@@ -574,8 +574,12 @@ def _rotation(rng) -> np.ndarray:
     )
 
 
+#: The chain every ligand copy of an all-atom swim is placed in.
+LIGAND_CHAIN = "LIG"
+
+
 def place(protein: System, ligands, copies: int, edge: float, rng, clearance: float = 3.0,
-          tries: int = 20000, chain: str = "LIG") -> System:  # fmt: skip
+          tries: int = 20000, chain: str = LIGAND_CHAIN) -> System:  # fmt: skip
     """The protein with ``copies`` copies of each ligand, each at a random
     position and orientation in the cube of edge ``edge`` (Å) around the
     protein, its heavy atoms at least ``clearance`` Å from any other."""

@@ -1224,3 +1224,48 @@ def test_a_receptor_of_several_chains_is_put_together_before_it_is_fitted(swimmi
     assert main(command) == 0
     doc = json.loads((tmp_path / "o" / "sites.json").read_text())
     assert len(doc["sites"]) == 2 and doc["settings"]["rank"] == "occupied"
+
+
+def test_an_all_atom_swim_of_peptide_probes_is_read_by_its_chain(tmp_path, capsys):
+    """A capped probe (ACE-K-NME) is protein to the default ligand selection, and
+    its alpha carbon one the default fit would align on.  A swim's ligands are
+    chain LIG, so sites reads them by it and fits on the protein without them; a
+    swim of fragments, which the defaults read right, keeps the defaults."""
+    from boonza.cli import DEFAULT_ALIGN, _cg_selections, main
+    from boonza.md import swim
+
+    protein = settled_peptide("AAAAAAAAAA")
+    protein.positions = protein.positions - protein.positions.mean(0)
+    probes = [lig.system for lig in swim.load_library("SingleAminoAcid18", [])[:2]]
+    s = swim.place(protein, probes, 2, 36.0, np.random.default_rng(0))
+    s.cell = np.diag([40.0, 40.0, 40.0])
+    lig = s.select("chain LIG").ids
+    assert not len(s.select(DEFAULT_LIGAND).ids)  # the defaults see no ligand at all
+    rng = np.random.default_rng(1)
+    frag = np.asarray(s.fragids)
+    frames = []
+    for _ in range(30):
+        x = np.asarray(s.positions, float) + rng.normal(scale=0.05, size=(s.natoms, 3))
+        for f in np.unique(frag[lig]):
+            mine = np.flatnonzero(frag == f)
+            x[mine] += rng.uniform(-10, 10, size=3)
+        frames.append(x)
+    structure, path = tmp_path / "swim.dms", tmp_path / "swim.dcd"
+    boonza.save(s, structure)
+    with boonza.open_writer(path, s.natoms) as w:
+        for x in frames:
+            w.write(x, s.cell)
+    assert main(["sites", str(structure), "--traj", str(path), "-o", str(tmp_path / "out")]) == 0
+    said = capsys.readouterr().out
+    assert "the ligands of the swim: 'chain LIG and noh'" in said
+    assert "aligning on '(protein and name CA) and not chain LIG'" in said
+
+    class Args:
+        alignsel = DEFAULT_ALIGN
+        ligandsel = DEFAULT_LIGAND
+
+    benzene = swim.place(protein, [boonza.from_smiles("c1ccccc1")], 2, 36.0,
+                         np.random.default_rng(0))  # fmt: skip
+    kept = Args()
+    _cg_selections(kept, benzene, [])
+    assert (kept.alignsel, kept.ligandsel) == (DEFAULT_ALIGN, DEFAULT_LIGAND)
