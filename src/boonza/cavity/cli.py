@@ -3,8 +3,10 @@
     boonza cavity traj --workdir RUN/md_solute --model martini3 -o OUT [--apo APO.mae]
     boonza cavity structure APO.pdb --model martini3 -o OUT [--holo HOLO.pdb [--holo-ligand SEL]]
 
-traj: the sites of every frame of a coarse-grained run under the model's preset
-(volume200 unless --preset), grouped into pockets by place (traj.group)
+traj: the sites of every frame of a run under the model's preset (volume200 unless
+--preset): a coarse-grained run's beads, or an all-atom run's protein mapped onto
+--model's beads frame by frame as boonza maps a structure (beads.bead_map), grouped into
+pockets by place (traj.group)
 (traj.consensus), written as OUT/pockets.csv and OUT/view.pml (report.py), with
 every frame's sites in OUT/sites.pkl so the grouping can be redone without them, and
 where the time went in OUT/timing.json and OUT/timing.txt.
@@ -91,12 +93,40 @@ def cmd_traj(args) -> int:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         system, ids, coords, rmsd, pids, pcoords = T.load_run(args.workdir, frames=frames,
-                                                               probes=True)  # fmt: skip
+                                                               probes=True,
+                                                               selection=args.receptor)  # fmt: skip
     lap("load_and_fit")
     every = args.every
-    print(f"{len(coords)} frames (every {every}th) of {len(ids)} protein beads, made whole and "
-          f"fitted on the backbone; backbone RMSD to the first frame up to {rmsd.max():.2f} A; "
-          f"{len(pids)} probe beads kept for the view only", flush=True)  # fmt: skip
+    mapped_from = None
+    what = "receptor" if args.receptor else "protein"
+    if T.all_atom(system, ids):
+        from .beads import bead_map
+
+        print(f"{len(coords)} frames (every {every}th) of {len(ids)} {what} atoms, made whole "
+              f"and fitted on the alpha carbons; their RMSD to the first frame up to "
+              f"{rmsd.max():.2f} A", flush=True)  # fmt: skip
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            m = bead_map(system, ids, args.model, coords[0])
+            t_map = time.time()
+            coords = m(coords)
+        print(f"every frame mapped onto {len(m)} {args.model} beads "
+              f"({(time.time() - t_map) / max(len(coords), 1):.2f} s a frame)",
+              flush=True)  # fmt: skip
+        # the beads, then the probes' atoms: one system for the view and the hotspots
+        mapped_from = system
+        probes = system.clone(pids, structure_only=True)
+        system = m.cg.copy()  # whole: a structure-only clone would drop its virtual sites
+        if len(pids):
+            system.append(probes)
+        ids, pids = np.arange(len(m)), np.arange(len(m), len(m) + len(pids))
+        lap("bead_map")
+    else:
+        print(f"{len(coords)} frames (every {every}th) of {len(ids)} {what} beads, made whole "
+              f"and fitted on the backbone; backbone RMSD to the first frame up to "
+              f"{rmsd.max():.2f} A", flush=True)  # fmt: skip
+    print(f"{len(pids)} probe {'atoms' if mapped_from is not None else 'beads'} kept for the "
+          "view and the hotspots only", flush=True)  # fmt: skip
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     cache = out / "sites.pkl"
@@ -107,6 +137,8 @@ def cmd_traj(args) -> int:
         "model": args.model,
         "frames": (args.first, args.last, every),
         "preset": _finding(preset(args.model, args.preset)),
+        **({"mapped_from": "all-atom"} if mapped_from is not None else {}),
+        **({"receptor": args.receptor} if args.receptor else {}),
     }  # sites made under other presets are not reused
     sites = None
     if cache.exists() and not args.recompute:
@@ -139,7 +171,7 @@ def cmd_traj(args) -> int:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
                 all_frames = T.load_run(args.workdir, frames=slice(args.first, args.last),
-                                        probes=True)[5]  # fmt: skip
+                                        probes=True, selection=args.receptor)[5]  # fmt: skip
         spots = hotspots(system, pids, all_frames, min_probes=args.min_probes)
     print(f"{len(spots)} pharmacophore hotspots of at least {args.min_probes} distinct probe "
           f"molecules over {len(all_frames)} frames (boonza.pharmacophore.hotspots)",
@@ -161,7 +193,7 @@ def cmd_traj(args) -> int:
               f"RMSD {fit.rmsd:.2f} A", flush=True)  # fmt: skip
     view_system = None  # the run's system without its bands, if it wrote one
     view_dms = Path(args.workdir) / "view.dms"
-    if view_dms.exists():
+    if view_dms.exists() and mapped_from is None:  # an all-atom run's view is not of beads
         from ..io import load
 
         with warnings.catch_warnings():
@@ -237,11 +269,18 @@ def main(argv=None) -> int:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     sub = ap.add_subparsers(dest="cmd", required=True)
-    t = sub.add_parser("traj", help="pockets of a coarse-grained trajectory")
+    t = sub.add_parser("traj", help="pockets of a trajectory: coarse-grained, or all-atom "
+                       "mapped frame by frame onto --model's beads")  # fmt: skip
     t.add_argument("--workdir", required=True, help="the run's md_solute directory "
                    "(solvated.dms and trajectory.dcd)")  # fmt: skip
     t.add_argument("--model", required=True, choices=MODELS)
     t.add_argument("-o", "--out", required=True)
+    t.add_argument("--receptor", metavar="SEL", default=None,
+                   help="what the pockets are made of (default: the protein, never the probe "
+                        "chain LIG): add a cofactor, so the room it fills is no pocket, e.g. "
+                        "'protein or resname HEM' all-atom, where it is mapped as inert beads "
+                        "on its heavy atoms, or 'chain A' in a coarse-grained run, whose "
+                        "beads the protein keyword does not find")  # fmt: skip
     t.add_argument("--apo", help="an all-atom apo structure to draw, superposed on the run")
     t.add_argument("--holo", help="a structure of the same protein with a ligand, superposed on "
                    "the run: each pocket is scored against that ligand in its best frame (PPc, "
@@ -322,8 +361,11 @@ def main(argv=None) -> int:
                    "one that carries its bead types")  # fmt: skip
     s.add_argument("--model", required=True, choices=MODELS)
     s.add_argument("-o", "--out", required=True)
-    s.add_argument("--selection", help="what of the structure is the protein (default: protein "
-                   "but the probe chain, and but --ligand)")  # fmt: skip
+    s.add_argument("--receptor", "--selection", dest="selection", metavar="SEL",
+                   help="what the pockets are made of (default: the protein but the probe "
+                        "chain, and but --ligand): add a cofactor, so the room it fills is no "
+                        "pocket, e.g. 'protein or resname HEM', mapped as inert beads on its "
+                        "heavy atoms")  # fmt: skip
     s.add_argument("--ligand", metavar="SEL", help="a ligand in the structure itself: left out "
                    "of the protein, and each site scored against it (PPc, MOc, LVC)")  # fmt: skip
     s.add_argument("--holo", help="a structure of the same protein with a ligand: each site is "

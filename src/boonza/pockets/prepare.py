@@ -100,13 +100,16 @@ def searchable(system, model: str, selection: str | None = None):
 
 
 def coarse_grain(system, model: str, atoms: str = f"protein and {NOT_PROBES}",
-                 drop_unknown: bool = True):  # fmt: skip
+                 drop_unknown: bool = True, cofactors: bool = False):  # fmt: skip
     """``atoms`` of an all-atom ``system`` mapped onto ``model``'s beads, as a System.
 
     ``aa`` returns the heavy atoms themselves.  The beads keep the chain names
     and residue numbers of the atoms they were mapped from.  ``drop_unknown``
     leaves out, with a warning, residues the model has no mapping for (a D-amino
-    acid, a modified residue) rather than refusing the structure.
+    acid, a modified residue) rather than refusing the structure.  ``cofactors``
+    maps what is no amino acid -- a heme, a metal -- as Martini and SIRAH hold a
+    cofactor: an inert bead on each heavy atom (an ion's own bead for a lone ion
+    Martini has one for), rather than leaving it out.
     """
     if model == "aa":
         return system.select(f"({atoms}) and not hydrogen").clone()
@@ -115,7 +118,7 @@ def coarse_grain(system, model: str, atoms: str = f"protein and {NOT_PROBES}",
         names = " ".join(f'"{d}"' for d in dropped)  # quoted: a residue name can be numeric
         selection = atoms if not dropped else f"({atoms}) and not resname {names}"
         try:
-            cg = _map(system, model, selection)
+            cg = _map(system, model, selection, cofactors)
             break
         except ValueError as e:
             unknown = _unknown_residues(str(e))
@@ -130,19 +133,20 @@ def coarse_grain(system, model: str, atoms: str = f"protein and {NOT_PROBES}",
     return cg
 
 
-def _map(system, model, atoms):
+def _map(system, model, atoms, cofactors: bool = False):
     from ..martini import martinize
 
     if model == "sirah":
-        return _sirah_beads(system, atoms)
+        return _sirah_beads(system, atoms, cofactors)
     if model not in FORCEFIELDS:
         raise ValueError(f"unknown model {model!r}; choose from {', '.join(MODELS)}")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        return martinize(system, atoms, forcefield=FORCEFIELDS[model], cofactors=False).system()
+        return martinize(system, atoms, forcefield=FORCEFIELDS[model],
+                         cofactors=cofactors).system()  # fmt: skip
 
 
-def _sirah_beads(system, atoms):
+def _sirah_beads(system, atoms, cofactors: bool = False):
     """SIRAH beads as a System, straight from SIRAH's map, with SIRAH's charges.
 
     The beads and residues come from the map, not from the built topology: the
@@ -155,11 +159,11 @@ def _sirah_beads(system, atoms):
     from ..system import System
     from .beads import sirah_charges
 
-    beads = sirah.map_structure(system, atoms)
+    beads = sirah.map_structure(system, atoms, cofactors=cofactors)
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            built = sirah.sirahize(system, atoms, termini="Neutral")
+            built = sirah.sirahize(system, atoms, termini="Neutral", cofactors=cofactors)
         charge = {
             (str(b.chain).strip(), int(b.resid), str(b.insertion).strip(), b.name): q
             for mol in built.molecules
