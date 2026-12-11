@@ -31,6 +31,10 @@ coarse-grained swim, `'name BB and not chain LIG'`).
 
 `--ligands` takes a file of your own (SDF or DMS), or the name of a probe
 library boonza builds (`SingleAminoAcid18`, `Dipeptide105`, `Dipeptide196`).
+In an all-atom swim each probe is capped, ACE to NME, with its side chains
+charged as the coarse-grained probes' are (Arg and Lys +1, Asp and Glu -1,
+His neutral), so every residue is one the protein force field has a template
+for: the probes take the protein's parameters and need no GAFF2.
 boonza ships no fragment library:
 
 ```bash
