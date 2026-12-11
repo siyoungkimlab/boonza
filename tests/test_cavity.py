@@ -506,3 +506,113 @@ def test_the_receptor_of_a_run(tmp_path, capsys):
     # --selection, the old name, still works
     assert main(["structure", str(DATA / "1MBN.pdb"), "--model", "martini3", "-o",
                  str(tmp_path / "two"), "--selection", "protein"]) == 0  # fmt: skip
+
+
+def _probes(offset=(0.0, 0.0, 0.0), sequences=("Y", "S", "P"), side_chains=("K", "F", "T")):
+    """All-atom probes as an all-atom swim builds them (md.swim), in the probe chain:
+    ``sequences`` capped ACE to NME, ``side_chains`` as small molecules, spread out."""
+    from boonza.md import swim
+    from boonza.pockets.prepare import PROBE_CHAIN
+
+    capped = dict(swim.peptide_library("SingleAminoAcid18"))
+    alone = dict(swim.side_chain_library("SingleAminoAcidSideChain18"))
+    out = None
+    for k, mol in enumerate([capped[q] for q in sequences] + [alone[q] for q in side_chains]):
+        mol = mol.copy()
+        mol.chains["name"] = np.array([PROBE_CHAIN] * mol.nchains, dtype=object)
+        xyz = np.asarray(mol.positions, float)
+        mol.positions = xyz - xyz.mean(0) + np.asarray(offset) + [12.0 * k, 0.0, 0.0]
+        if out is None:
+            out = mol
+        else:
+            out.append(mol)
+    return out
+
+
+@pytest.mark.parametrize("model", ["martini2", "martini3", "sirah"])
+def test_all_atom_probes_are_mapped_onto_the_beads_a_swim_gives_them(model):
+    """An all-atom swim's probes become the probes a coarse-grained swim of the model
+    has: a capped amino acid is its residue's beads -- one BB under Martini, GN, GC and
+    GO under SIRAH, nothing of its caps -- where the mapper puts them; a side chain is
+    that residue's side-chain beads alone, its first bead averaged without CB where a
+    ring has none."""
+    s = _probes()
+    pids = s.select("chain LIG").ids
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        m = B.probe_map(s, pids, model)
+    names = [str(n) for n in m.cg.atoms["name"]]
+    want = [(q, False) for q in "YSP"] + [(q, True) for q in "KFT"]
+    templates = list(B._templates(want, model).values())
+    assert names == [str(n) for t in templates for n in t.atoms["name"]]
+    assert [str(t) for t in m.cg.atoms["type"]] == [
+        str(t) for tp in templates for t in tp.atoms["type"]]  # fmt: skip
+    backbone = "BB" if model != "sirah" else "GC"
+    assert names.count(backbone) == 3  # one per capped amino acid, none of the caps
+    xyz = np.asarray(s.positions, float)
+    res = np.asarray(s.atoms["residue"])
+    first = 0
+    for (q, sc), template in zip(want, templates, strict=True):
+        n = template.natoms
+        beads = m(xyz[pids])[first : first + n]
+        if not sc:  # the mapper's own beads of the middle residue, caps or none
+            middle = [r for r in range(s.nresidues) if B._letter(s.residues["name"][r]) == q]
+            alone = s.clone(np.flatnonzero(np.isin(res, middle)), structure_only=True)
+            assert np.abs(beads - B._peptide_beads(alone, model)[0]).max() < 1e-3
+        first += n
+    assert first == len(m) and np.isfinite(m(xyz[pids])).all()
+
+
+@pytest.mark.parametrize("model", ["martini2", "martini3", "sirah"])
+def test_a_side_chain_probe_on_its_amino_acid_has_its_side_chain_beads(model):
+    """Put a side-chain probe's atoms where its amino acid's side chain is, and its
+    beads are that side chain's, as the mapper places them on the whole residue."""
+    from boonza import peptide
+
+    for q in "KLRS":
+        s = _probes(sequences=(), side_chains=(q,))
+        pids = s.select("chain LIG").ids
+        weights, atoms, beads, pep = B._weights(q, model)
+        match = B._side_chain_match(B._graph(s, pids), q, model)
+        where = {name: a for a, (_, name) in match.items()}
+        xyz = np.asarray(s.positions, float)
+        pxyz = np.asarray(pep.positions, float)
+        for a, name in enumerate(n for _, n in atoms):
+            if name in where:
+                xyz[where[name]] = pxyz[a]
+        s.positions = xyz
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            m = B.probe_map(s, pids, model)
+        whole, names = B._peptide_beads(peptide(q, conformation="extended"), model)
+        keep = [k for k, n in enumerate(names) if n not in B._backbone_beads(model)]
+        assert [str(n) for n in m.cg.atoms["name"]] == [names[k] for k in keep]
+        assert np.abs(m(xyz[pids]) - whole[keep]).max() < 1e-3, q
+
+
+@pytest.mark.parametrize("model", ["martini2", "martini3", "sirah"])
+def test_cavity_traj_searches_an_all_atom_swim_with_its_probes_as_beads(model, tmp_path,
+                                                                         capsys):  # fmt: skip
+    """`cavity traj` on an all-atom swim: the protein and the probes mapped onto the
+    model's beads, one system for the view and the hotspots, written out whole."""
+    from boonza.trajectory import open_writer
+
+    run = tmp_path / "md"
+    run.mkdir()
+    s = boonza.load(str(DATA / "1MBN.pdb"))
+    s.append(_probes(offset=(0.0, 45.0, 0.0)))
+    s.cell = np.diag([120.0, 120.0, 120.0])
+    boonza.save(s, run / "solvated.dms")
+    rng = np.random.default_rng(3)
+    with open_writer(str(run / "trajectory.dcd"), s.natoms) as w:
+        for _ in range(3):
+            w.write((np.asarray(s.positions) + rng.normal(0, 0.1, (s.natoms, 3)))
+                    .astype(np.float32), s.cell)  # fmt: skip
+    out = tmp_path / "cavity"
+    assert main(["traj", "--workdir", str(run), "--model", model, "-o", str(out),
+                 "-j", "1"]) == 0  # fmt: skip
+    said = capsys.readouterr().out
+    want = [(q, False) for q in "YSP"] + [(q, True) for q in "KFT"]
+    n = sum(t.natoms for t in B._templates(want, model).values())
+    assert f"{n} beads of the probes, as a {model} swim has them" in said
+    assert (out / "pockets.csv").exists() and (out / "timing.json").exists()
