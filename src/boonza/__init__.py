@@ -115,7 +115,14 @@ from .symmetry import (  # noqa: E402
 )
 from .system import NonbondedInfo, System  # noqa: E402
 from .terms import OverrideTable, Param, ParamTable, Term, TermTable  # noqa: E402
-from .trajectory import Frame, Frames, Trajectory, open_trajectory, open_writer  # noqa: E402
+from .trajectory import (  # noqa: E402
+    ChainedTrajectory,
+    Frame,
+    Frames,
+    Trajectory,
+    open_trajectory,
+    open_writer,
+)
 from .validate import Problem, find_knots, validate  # noqa: E402
 from .view import MoleculeView, view  # noqa: E402
 from .viparr import (  # noqa: E402
@@ -166,6 +173,7 @@ __all__ = [
     "Chain",
     "Ct",
     "DMSError",
+    "ChainedTrajectory",
     "Frame",
     "ForceFieldReport",
     "Frames",

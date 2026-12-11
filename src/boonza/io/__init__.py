@@ -70,14 +70,34 @@ def _format(path, fmt: str | None) -> str:
     return _ALIASES.get(suffix, suffix)
 
 
-def load(path, format: str | None = None, **kwargs):
-    """Read a system from ``path``; the format comes from the extension unless given."""
+def load(path, *trajectories, format: str | None = None, **kwargs):
+    """Read a system from ``path``; the format comes from the extension unless given.
+
+    Trajectory files after ``path`` are read as one, in the order given, and kept as
+    ``system.trajectory``: ``boonza.load("system.dms", "run1.xtc", "run2.xtc")``.
+    Their atoms must be the system's.  The system's own positions stay those of
+    ``path``; frame 0 is ``system.trajectory[0]``.
+    """
     fmt = _format(path, format)
     try:
         reader = _READERS[fmt]
     except KeyError:
         raise ValueError(f"cannot read {fmt!r} files yet; supported: {sorted(_READERS)}") from None
-    return reader(path, **kwargs)
+    if trajectories:
+        from ..trajectory import _READERS as TRAJECTORIES
+        from ..trajectory import is_trajectory
+
+        if not_traj := [str(t) for t in trajectories if not is_trajectory(t)]:
+            raise ValueError(
+                f"{', '.join(not_traj)}: after the structure come trajectories, which boonza "
+                f"reads as {', '.join(TRAJECTORIES)}; a format is given as format="
+            )
+    system = reader(path, **kwargs)
+    if trajectories:
+        from ..trajectory import open_trajectory
+
+        system.trajectory = open_trajectory(list(trajectories), system)
+    return system
 
 
 def save(system, path, format: str | None = None, **kwargs) -> None:
