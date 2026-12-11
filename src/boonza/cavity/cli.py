@@ -5,7 +5,9 @@
 
 traj: the sites of every frame of a run under the model's preset (volume200 unless
 --preset): a coarse-grained run's beads, or an all-atom run's protein mapped onto
---model's beads frame by frame as boonza maps a structure (beads.bead_map), grouped into
+--model's beads frame by frame as boonza maps a structure (beads.bead_map), and its
+probes onto the beads a coarse-grained swim of the model gives them (beads.probe_map),
+grouped into
 pockets by place (traj.group)
 (traj.consensus), written as OUT/pockets.csv and OUT/view.pml (report.py), with
 every frame's sites in OUT/sites.pkl so the grouping can be redone without them, and
@@ -97,10 +99,10 @@ def cmd_traj(args) -> int:
                                                                selection=args.receptor)  # fmt: skip
     lap("load_and_fit")
     every = args.every
-    mapped_from = None
+    mapped_from = probes_map = None
     what = "receptor" if args.receptor else "protein"
     if T.all_atom(system, ids):
-        from .beads import bead_map
+        from .beads import bead_map, probe_map
 
         print(f"{len(coords)} frames (every {every}th) of {len(ids)} {what} atoms, made whole "
               f"and fitted on the alpha carbons; their RMSD to the first frame up to "
@@ -113,20 +115,33 @@ def cmd_traj(args) -> int:
         print(f"every frame mapped onto {len(m)} {args.model} beads "
               f"({(time.time() - t_map) / max(len(coords), 1):.2f} s a frame)",
               flush=True)  # fmt: skip
-        # the beads, then the probes' atoms: one system for the view and the hotspots
+        # the probes too, onto the beads a coarse-grained swim of the model gives them:
+        # the protein's beads, then theirs, one system for the view and the hotspots
         mapped_from = system
-        probes = system.clone(pids, structure_only=True)
         system = m.cg.copy()  # whole: a structure-only clone would drop its virtual sites
         if len(pids):
-            system.append(probes)
-        ids, pids = np.arange(len(m)), np.arange(len(m), len(m) + len(pids))
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                probes_map = probe_map(mapped_from, pids, args.model, pcoords[0])
+            pcoords = probes_map(pcoords)
+            if len(probes_map):
+                probes = probes_map.cg
+                if "nonbonded" not in system.table_names:  # SIRAH's beads carry no force
+                    probes = probes.clone(structure_only=True)  # field, so the view's
+                system.append(probes)
+            print(f"{len(probes_map.src)} beads of the probes, as a {args.model} swim has "
+                  "them", flush=True)  # fmt: skip
+            if probes_map.skipped:
+                print("left out, as no probe library has them: "
+                      f"{' '.join(sorted(set(probes_map.skipped)))}", flush=True)  # fmt: skip
+        npro = len(probes_map) if probes_map is not None else 0
+        ids, pids = np.arange(len(m)), np.arange(len(m), len(m) + npro)
         lap("bead_map")
     else:
         print(f"{len(coords)} frames (every {every}th) of {len(ids)} {what} beads, made whole "
               f"and fitted on the backbone; backbone RMSD to the first frame up to "
               f"{rmsd.max():.2f} A", flush=True)  # fmt: skip
-    print(f"{len(pids)} probe {'atoms' if mapped_from is not None else 'beads'} kept for the "
-          "view and the hotspots only", flush=True)  # fmt: skip
+    print(f"{len(pids)} probe beads kept for the view and the hotspots only", flush=True)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     cache = out / "sites.pkl"
@@ -172,7 +187,13 @@ def cmd_traj(args) -> int:
                 warnings.simplefilter("ignore")
                 all_frames = T.load_run(args.workdir, frames=slice(args.first, args.last),
                                         probes=True, selection=args.receptor)[5]  # fmt: skip
-        spots = hotspots(system, pids, all_frames, min_probes=args.min_probes)
+            if probes_map is not None:  # an all-atom run's probes, as their beads
+                all_frames = probes_map(all_frames)
+        if probes_map is None:
+            spots = hotspots(system, pids, all_frames, min_probes=args.min_probes)
+        else:  # typed on their own, force field and all: SIRAH types a bead by its table
+            spots = hotspots(probes_map.cg, np.arange(len(probes_map)), all_frames,
+                             min_probes=args.min_probes)  # fmt: skip
     print(f"{len(spots)} pharmacophore hotspots of at least {args.min_probes} distinct probe "
           f"molecules over {len(all_frames)} frames (boonza.pharmacophore.hotspots)",
           flush=True)  # fmt: skip
