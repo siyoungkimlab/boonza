@@ -503,5 +503,6 @@ def test_the_receptor_of_a_run(tmp_path, capsys):
     assert "of 414 receptor beads" in capsys.readouterr().out
     assert main(["structure", str(DATA / "1MBN.pdb"), "--model", "martini3", "-o",
                  str(tmp_path / "one"), "--receptor", "protein or resname HEM"]) == 0  # fmt: skip
+    # --selection, the old name, still works
     assert main(["structure", str(DATA / "1MBN.pdb"), "--model", "martini3", "-o",
-                 str(tmp_path / "two"), "--selection", "protein"]) == 0  # the old name
+                 str(tmp_path / "two"), "--selection", "protein"]) == 0  # fmt: skip
