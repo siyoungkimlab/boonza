@@ -296,10 +296,56 @@ def test_the_probe_libraries_are_ligand_libraries_too():
     for title, mol in one:
         assert len(title) == 1
         assert (np.asarray(mol.atoms["anum"]) == 1).any()  # all-atom, hydrogens and all
-        assert len({str(n) for n in mol.residues["name"]}) == 1
+        names = [str(n) for n in mol.residues["name"]]
+        assert names[0] == "ACE" and names[-1] == "NME" and len(names) == 3  # capped
+        assert "OXT" not in [str(n) for n in mol.atoms["name"]]
+        # the side chains charged as the coarse-grained probes' are, the ends not at all
+        assert int(np.asarray(mol.atoms["formal_charge"]).sum()) == PROBE_CHARGE.get(title, 0)
+        assert (np.diff(mol.atoms["residue"]) >= 0).all()  # each residue's atoms together
 
-    assert len(swim.peptide_library("Dipeptide105")) == 105
-    assert all(len(t) == 2 for t, _ in swim.peptide_library("Dipeptide105"))
+    two = swim.peptide_library("Dipeptide105")
+    assert len(two) == 105 and all(len(t) == 2 for t, _ in two)
+    for title, mol in two:
+        assert [str(n) for n in mol.residues["name"]][::3] == ["ACE", "NME"]  # ACE X Y NME
+        assert int(np.asarray(mol.atoms["formal_charge"]).sum()) == sum(
+            PROBE_CHARGE.get(x, 0) for x in title
+        )
+
+
+#: A probe's charge at pH 7, as Martini and SIRAH give it: its side chains'.
+PROBE_CHARGE = {"R": 1, "K": 1, "D": -1, "E": -1}
+
+
+def test_an_all_atom_probe_takes_the_protein_force_field(tmp_path, protein, monkeypatch):
+    """Capped, every residue of a probe is one the protein force field has a
+    template for: no GAFF2 job, and each probe carries its side chains' charge."""
+
+    def job(work):
+        raise AssertionError(f"GAFF2 asked for {work[1]}")
+
+    monkeypatch.setattr(swim, "_gaff2_job", job)
+    work = tmp_path / "swim"
+    args = parse_arguments([str(protein), "--workdir", str(work)])
+    (sim,) = swim.prepare(args, "SingleAminoAcid18", types=18, copies=1, log=quiet)
+    assert all((work / "ligands" / swim.code(k) / "standard").is_file() for k in range(18))
+    from boonza.md.prepare import build_system
+
+    built, _ = build_system(parse_arguments(["--config", str(sim / "md.toml")]), sim, log=quiet)
+    assert not (sim / "gaff2_patch").exists()
+    lig = np.flatnonzero(built.chains["name"] == "LIG")  # a chain a probe
+    q = np.asarray(built.atoms["charge"], float)
+    res = np.asarray(built.atoms["residue"])
+    mine = np.flatnonzero(np.isin(np.asarray(built.residues["chain"]), lig))
+    assert len(mine) == 3 * 18  # ACE X NME, each probe once
+    from boonza.martini.probes import ALL_LETTERS
+
+    for ace, x, nme in mine.reshape(-1, 3):
+        name = str(built.residues["name"][x])
+        assert (str(built.residues["name"][ace]), str(built.residues["name"][nme])) == (
+            "ACE", "NME")  # fmt: skip
+        letter = ALL_LETTERS[{"HIE": "HIS"}.get(name, name)]
+        charge = q[np.isin(res, [ace, x, nme])].sum()
+        assert abs(charge - PROBE_CHARGE.get(letter, 0)) < 1e-4, (name, charge)
 
 
 def test_a_built_library_loads_as_ligands():
@@ -309,7 +355,7 @@ def test_a_built_library_loads_as_ligands():
     assert [lig.code for lig in ligands[:3]] == ["L000", "L001", "L002"]
     assert [lig.name for lig in ligands[:3]] == ["R", "N", "D"]  # the sequence is the title
     assert len({lig.smiles for lig in ligands}) == 18  # eighteen different molecules
-    assert all(lig.source is None for lig in ligands)  # none carries a force field: GAFF2 does
+    assert all(lig.source is None for lig in ligands)  # none brings a force field of its own
 
 
 def test_swim_charges_ligands_at_the_geometry_asked_for(tmp_path, protein, monkeypatch):

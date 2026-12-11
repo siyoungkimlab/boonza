@@ -309,9 +309,9 @@ def _rdkit(s: System):
 
 
 #: The probe libraries, which are peptides rather than a file of fragments, so an
-#: all-atom swim can run the chemistry a coarse-grained one does.  They are built
-#: here as RDKit builds them, with a free amine and acid at the ends, which is
-#: what Martini's and SIRAH's neutral termini stand for.
+#: all-atom swim can run the chemistry a coarse-grained one does.  An all-atom
+#: probe is built capped, ACE to NME, with its side chains charged as Martini's
+#: and SIRAH's are (see :func:`peptide_library`).
 PEPTIDE_LIBRARIES = {"SingleAminoAcid18": "single_sequences",
                      "Dipeptide105": "probe_sequences",
                      "Dipeptide196": "ordered_sequences"}  # fmt: skip
@@ -337,10 +337,29 @@ def library_sequences(name: str) -> list[str]:
 
 
 def peptide_library(name: str) -> list[tuple[str, System]]:
-    """``(sequence, molecule)`` of each probe of a named peptide library."""
-    from .. import peptide
+    """``(sequence, molecule)`` of each probe of a named peptide library, as an
+    all-atom swim swims it: ACE on the N end, NME on the C end, and the side chains
+    as at pH 7 -- Arg and Lys +1, Asp and Glu -1, His neutral (HIE).
 
-    return [(seq, peptide(seq, conformation="extended")) for seq in library_sequences(name)]
+    That is the chemistry of the coarse-grained probes, whose ends carry no charge
+    and whose side chains do.  The free amino acid RDKit builds has neither: its
+    ends are an amine and an acid, and its Lys, Arg, Asp and Glu are neutral, so
+    every probe came out with no charge at all.  And every residue of a capped
+    probe is one the protein force field has a template for, so the probe takes
+    the protein's parameters rather than GAFF2's.
+    """
+    from .. import peptide
+    from ..viewer.edit import cap, protonate
+
+    out = []
+    for seq in library_sequences(name):
+        s = peptide(seq, conformation="extended")
+        cap(s, 0, "N")
+        cap(s, 0, "C")
+        protonate(s)  # the side chains' charges, the caps' hydrogens as Amber names them
+        s.reorder_atoms(np.argsort(s.atoms["residue"], kind="stable"))  # residues contiguous
+        out.append((seq, s))
+    return out
 
 
 def find_library(name):
