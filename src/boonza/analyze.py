@@ -184,14 +184,53 @@ def backbone_strands(system, atoms=None, least: int = 3) -> list[list[tuple[int,
 
     A unit is a nitrogen, one to four atoms after it (carbons that are no carbonyl, or
     nitrogens) and a carbonyl carbon: N-C-C(=O) of an amino acid, with room for a beta
-    or gamma one and for an aza unit.  Units are joined where one's carbonyl carbon is
-    bonded to the next one's nitrogen, and the longest runs taken, each atom in one run
-    only (an Asp or Gln side chain ends in a carbonyl too, and leads nowhere).
+    or gamma one, for an aza unit and for the six atoms of a gamma-AA unit
+    (N-C-C-N-C-C(=O), its second nitrogen sulfonylated or acylated).  Units are joined
+    where one's carbonyl carbon is bonded to the next one's nitrogen, and the longest
+    runs taken, each atom in one run only (an Asp or Gln side chain ends in a carbonyl
+    too, and leads nowhere).
 
     Returns the runs of at least ``least`` units, N to C, each a list of ``(trace,
-    guide)``: the middle atom of the unit's N...C path (an amino acid's CA) and its
-    carbonyl oxygen.  A ring of units (a cyclic peptide) ends on its first unit again.
+    guide)``: the atom a ribbon runs through and the one that orients it.  An amino
+    acid gives one point, its alpha carbon and its carbonyl oxygen (a beta or gamma
+    one the middle atom of its N...C path).  A unit of six takes the place of two
+    amino acids and gives two points, as N-CA-C(=O)-N-CA-C(=O) would: the atom after
+    its first nitrogen (no carbonyl follows it: guide -1) and the one after its second,
+    with the carbonyl oxygen.  A ring of units (a cyclic peptide) ends on its first
+    point again.
     """
+    runs, oxygen = _backbone_runs(system, atoms, least)
+    out = []
+    for run in runs:
+        ring = len(run) > 1 and run[0] is run[-1]
+        points = []
+        for c, path in run[:-1] if ring else run:
+            if len(path) == 6:
+                points += [(path[1], -1), (path[4], oxygen[c])]
+            else:
+                points.append((path[len(path) // 2], oxygen[c]))
+        out.append([*points, points[0]] if ring else points)
+    return out
+
+
+def backbone_alphas(system, atoms=None, least: int = 3) -> list[list[int]]:
+    """The atoms of each backbone :func:`backbone_strands` finds that stand where alpha
+    carbons would, N to C: the atom after each unit's nitrogen, and in a unit of six
+    (N-C-C-N-C-C(=O), a gamma-AA unit, which takes the place of two amino acids) the
+    atom after its second nitrogen too.  They are 3.6 to 3.8 A apart, as alpha carbons
+    are, so a backbone that has no residues can be superposed on one that has -- or on
+    a protein -- through them (:func:`boonza.cealign`, ``boonza view``'s Superpose)."""
+    out = []
+    for run in _backbone_runs(system, atoms, least)[0]:
+        if len(run) > 1 and run[0] is run[-1]:  # a ring of units ends on its first
+            run = run[:-1]
+        out.append([path[k] for _, path in run for k in range(1, len(path) - 1, 3)])
+    return out
+
+
+def _backbone_runs(system, atoms, least: int):
+    """The runs behind :func:`backbone_strands`: each a list of units ``(carbonyl carbon,
+    the path from the nitrogen to it)``; and every carbonyl carbon's oxygen."""
     anum = np.asarray(system._atoms.column("anum"), np.int64)
     n = len(anum)
     mask = np.ones(n, bool)
@@ -204,7 +243,7 @@ def backbone_strands(system, atoms=None, least: int = 3) -> list[list[tuple[int,
     keep = mask[bi] & mask[bj] & (anum[bi] > 1) & (anum[bj] > 1)
     degree = np.bincount(np.concatenate([bi, bj]), minlength=n)  # hydrogens counted
     if not keep.any() or not (mask & (anum == 7)).any():
-        return []
+        return [], {}
     ordered = bool((order[keep] > 1).any())  # a file without bond orders: by the bonds' count
     nbrs: dict[int, list[int]] = {}
     double: set[tuple[int, int]] = set()
@@ -229,7 +268,7 @@ def backbone_strands(system, atoms=None, least: int = 3) -> list[list[tuple[int,
     for start in sorted(a for a in nbrs if anum[a] == 7):
         paths, found = {start: [start]}, []
         shell = [start]
-        for _ in range(4):
+        for _ in range(5):  # four atoms between, then the carbonyl
             nxt = []
             for a in shell:
                 for b in nbrs[a]:
@@ -246,7 +285,7 @@ def backbone_strands(system, atoms=None, least: int = 3) -> list[list[tuple[int,
         if found:
             units[start] = found
     if not units:
-        return []
+        return [], {}
     after = {c: [x for x in nbrs[c] if anum[x] == 7 and x in units] for c in oxygen}
 
     def longest(start: int, used: set[int]) -> list[tuple[int, list[int]]]:
@@ -285,10 +324,26 @@ def backbone_strands(system, atoms=None, least: int = 3) -> list[list[tuple[int,
             run = max(runs, key=len, default=[])
             if len(run) < least:
                 break
-            out.append([(path[len(path) // 2], oxygen[c]) for c, path in run])
+            # a run found from the second nitrogen of a gamma-AA unit (no carbonyl
+            # leads to it, so it is a start) begins with the unit's second half, as
+            # N-C-C(=O): the whole unit, where its first half is free
+            c0, half = run[0]
+            if len(half) == 3 and not (len(run) > 1 and run[0] is run[-1]):
+                mine = {a for _, path in run for a in path}
+                for found in units.values():
+                    for c, path in found:
+                        lead = set(path[:-3])
+                        if (c == c0 and len(path) == 6 and path[-3:] == half
+                                and not lead & (used | mine)):  # fmt: skip
+                            run = [(c, path), *run[1:]]
+                            break
+                    else:
+                        continue
+                    break
+            out.append(run)
             used.update(a for _, path in run for a in path)
-    out.sort(key=lambda run: run[0][0])
-    return out
+    out.sort(key=lambda run: run[0][1][len(run[0][1]) // 2])
+    return out, oxygen
 
 
 def end_caps(system) -> dict[int, tuple[int, str]]:

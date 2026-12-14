@@ -316,15 +316,16 @@ function segments(topo, pos, inRep) {
 
 // what a ribbon runs through, as points { t: the traced atom, g: the atom that orients
 // it (-1: none), code: H, E, C or N, the cross-section }: the residues' segments, and
-// the backbones found inside residues without a trace (topo.strands), drawn as coil
+// the backbones found inside residues without a trace (topo.strands), with the helix,
+// strand or coil the server read from their trace
 function ribbonRuns(topo, pos, inRep, ss) {
   const R = topo.residues;
   const out = segments(topo, pos, inRep).map(seg => seg.map(r => (
     { t: R.trace[r], g: R.guide[r], code: R.kind[r] === 2 ? "N" : (ss[r] === "H" || ss[r] === "E" ? ss[r] : "C") })));
   for (const run of topo.strands || []) {
     let seg = [];
-    for (const [t, g] of [...run, [-1, -1]]) {
-      if (t >= 0 && inRep[t]) { seg.push({ t, g, code: "C" }); continue; }
+    for (const [t, g, code] of [...run, [-1, -1]]) {
+      if (t >= 0 && inRep[t]) { seg.push({ t, g, code: code === "H" || code === "E" ? code : "C" }); continue; }
       if (seg.length > 1) out.push(seg);
       seg = [];
     }

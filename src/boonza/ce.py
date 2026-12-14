@@ -70,7 +70,8 @@ def _z_score(fragment, length, similarity, gaps) -> float:
         s_avg, s_sd = 0.209874 * length + 2.944714, 0.039487 * length + 0.675735
         g_avg, g_sd = 14.949173 * length - 14.581193, 2.045067 * length + 13.191095
     z1 = 0.0 if similarity > s_avg else (s_avg - similarity) / s_sd
-    z2 = 0.0 if gaps > g_avg else (g_avg - gaps) / g_sd
+    # (one window alone has no gaps to speak of: average and spread are both zero)
+    z2 = 0.0 if gaps > g_avg or not g_sd else (g_avg - gaps) / g_sd
     p = _Z_TO_P[min(max(int(z1 / 0.1), 0), 149)] * _Z_TO_P[min(max(int(z2 / 0.1), 0), 149)]
     return float(_P_TO_Z[min(max(int(-np.log10(p) * 3.0), 0), 149)])
 
@@ -256,7 +257,10 @@ class CEResult:
 
 
 def _guide_atoms(system, sel):
-    """CA of amino acids and C4' of nucleotides, in residue order (Biopython's guide atoms)."""
+    """CA of amino acids and C4' of nucleotides, in residue order (Biopython's guide
+    atoms).  Where there are none -- a peptide mimic that is one ligand residue, its
+    atoms named anyhow -- the atoms of its backbone that stand where alpha carbons
+    would, found from the bonds (:func:`boonza.analyze.backbone_alphas`)."""
     from .align import THREE2ONE
     from .matchmaker import NUCLEIC
 
@@ -265,6 +269,12 @@ def _guide_atoms(system, sel):
     resnames = np.strings.upper(system.residues["name"][system.atoms["residue"][ids]])
     amino = np.isin(resnames, list(THREE2ONE)) & (names == "CA")
     nucleic = np.isin(resnames, list(NUCLEIC)) & (names == "C4'")
+    if not (amino | nucleic).any() and system.nbonds:
+        from .analyze import backbone_alphas
+
+        runs = backbone_alphas(system, ids)
+        if runs:
+            return np.array([a for run in runs for a in run], dtype=np.int64)
     return ids[amino | nucleic]
 
 
@@ -274,10 +284,17 @@ def cealign(mobile, reference, sel=None, ref_sel=None, window: int = 8, max_gap:
 
     Like PyMOL's cealign, no sequence similarity is needed.  ``sel`` and
     ``ref_sel`` restrict the atoms considered (e.g. "chain A"); guide atoms
-    are CA (and C4' for nucleotides).  ``apply`` moves ``mobile``.
+    are CA (and C4' for nucleotides), or for a backbone without residues (a peptide
+    mimic drawn as one ligand) the atoms of it that stand where alpha carbons would.
+    A chain shorter than two windows is compared with a shorter window, down to 4
+    (CE's statistics are for 8: such an alignment has no z-score to speak of).
+    ``apply`` moves ``mobile``.
     """
     mids = _guide_atoms(mobile, sel)
     rids = _guide_atoms(reference, ref_sel if ref_sel is not None else sel)
+    short = min(len(mids), len(rids)) // 2
+    if 4 <= short < window:
+        window = short
     ia, ib, rms, R, t, z = ce_align(reference.positions[rids], mobile.positions[mids],
                                     window, max_gap)  # fmt: skip
     result = CEResult(R, t, rms, z, mids[ib], rids[ia])

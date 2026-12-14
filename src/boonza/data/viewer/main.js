@@ -437,6 +437,7 @@ async function load(model) {
         model.reps = [];
         applyReps(model, await Promise.all(pocketReps(topo, topo.reps).map(async r => ({ ...r, ids: r.ids || await selectIds(model, r.sel) }))));
       }
+      if (!old && topo.overlaps) message(overlapNote(model));
       // a new model: colored as the others are; one more may set the others apart too
       const fresh = !old && model.color === undefined;
       if (fresh) colorBy(model);
@@ -533,6 +534,13 @@ function carryOver(old, model) {
     if (into) { for (const a of fresh) into.mask[a] = 1; colorRep(model, into); }
     else model.reps.push(Object.assign(makeRep(model, { ids: fresh, label: "new atoms", style }), { fresh: true }));
   }
+}
+
+// a molecule drawn in overlapping pieces (atoms of separate molecules on each other):
+// what to do about it, said when the model opens
+function overlapNote(model) {
+  return `${model.name}: ${model.topo.overlaps} atoms of separate molecules sit on each other: a molecule drawn in `
+    + "overlapping pieces. Build | Join Overlapping Pieces makes it one (its backbone then has a cartoon).";
 }
 
 // after an edit: positions again, and with new atoms the topology too
@@ -1880,6 +1888,9 @@ async function main() {
     const intro = `${listing.title || "boonza"}: ${n} atoms${live().length > 1 ? `, ${live().length} models` : ""}`;
     message(intro);
     setTimeout(() => { if ($("message").textContent === intro) message(""); }, 4000);
+    // said after the count, and left standing: what is drawn is not yet the molecule
+    const pieces = shownModels().find(m => m.topo.overlaps);
+    if (pieces) message(overlapNote(pieces));
   } catch (e) {
     message(e.message, true);
     throw e;

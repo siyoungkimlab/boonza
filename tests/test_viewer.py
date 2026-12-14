@@ -4554,7 +4554,8 @@ def test_a_peptide_like_ligand_has_a_ribbon(tmp_path):
     assert len(run) == 4
     ribbon = [r for r in topo["reps"] if r["style"] == "cartoon"]
     assert [r["label"] for r in ribbon] == ["backbone"]
-    assert set(s.select(ribbon[0]["sel"]).ids) == {t for t, _ in run}
+    assert set(s.select(ribbon[0]["sel"]).ids) == {t for t, _, _ in run}
+    assert all(code in ("H", "E", "C") for _, _, code in run)  # how each point is drawn
     # a protein's residues are traced as they were, and nothing is found over them
     protein = viewer.Session(settled_peptide("GGGGGG")).topology()
     assert protein["strands"] == [] and any(t >= 0 for t in protein["residues"]["trace"])
@@ -4567,6 +4568,260 @@ def test_a_peptide_like_ligand_has_a_ribbon(tmp_path):
     assert "R.trace[A.residue[a]] >= 0 || topo.strandAtoms[A.residue[a]]" in main
     # the atoms beside the ribbon meet it: no half bond into the air
     assert "for (const t of m.topo.strandAtoms[r] || []) reach[t] = 1;" in main
+
+
+def _gamma_aa(tmp_path, units: int = 4, pieces: bool = False):
+    """A sulfono-gamma-AA oligomer (units of N-CA-CM-N(SO2Me)-CT-C(=O)), one ligand
+    residue with nothing named.  ``pieces``: cut between CA and CM of every unit but
+    the first, each piece capped with a methyl that sits on the other piece's atom --
+    as a molecule drawn piece by piece and never merged is saved."""
+    from rdkit import Chem
+    from rdkit.Chem import AllChem
+    from rdkit.Geometry import Point3D
+
+    smiles = "CC(=O)" + "N[C@@H](C)CN(S(C)(=O)=O)CC(=O)" * units + "N"
+    mol = Chem.AddHs(Chem.MolFromSmiles(smiles))
+    AllChem.EmbedMolecule(mol, randomSeed=11)
+    if pieces:
+        unit = Chem.MolFromSmarts("[NX3;H1][CX4;H1]([CH3])[CH2][NX3]S")
+        cuts = sorted((m[1], m[3]) for m in mol.GetSubstructMatches(unit))[1:]
+        rw, xyz = Chem.RWMol(mol), mol.GetConformer().GetPositions()
+        added = []
+        for ca, cm in cuts:
+            rw.RemoveBond(ca, cm)
+            for stays, twin in ((ca, cm), (cm, ca)):  # a methyl on each, on the other's atom
+                c = rw.AddAtom(Chem.Atom(6))
+                rw.AddBond(stays, c, Chem.BondType.SINGLE)
+                added.append((c, xyz[twin]))
+                for k in range(3):
+                    h = rw.AddAtom(Chem.Atom(1))
+                    rw.AddBond(c, h, Chem.BondType.SINGLE)
+                    added.append((h, xyz[twin] + 0.6 * np.eye(3)[k]))
+        mol = rw.GetMol()
+        conf = Chem.Conformer(mol.GetNumAtoms())
+        for a, x in [*enumerate(xyz), *added]:
+            conf.SetAtomPosition(a, Point3D(*map(float, x)))
+        mol.RemoveAllConformers()
+        mol.AddConformer(conf)
+        Chem.SanitizeMol(mol)
+    Chem.MolToMolFile(mol, str(tmp_path / "gamma.sdf"))
+    return boonza.load(tmp_path / "gamma.sdf"), Chem.MolToSmiles(Chem.MolFromSmiles(smiles))
+
+
+def test_a_gamma_aa_backbone_is_traced_and_superposed(tmp_path):
+    """A gamma-AA unit's backbone is six atoms, N-C-C-N-C-C(=O), in the place of two
+    amino acids: found from the bonds as any other unit is, so the oligomer has its
+    ribbon.  The atom after each nitrogen stands where an alpha carbon would (3.6 to
+    3.8 A apart), and through those it is superposed, on another of its kind or on a
+    protein -- by structure or in order, since it has no sequence."""
+    from rdkit import Chem
+
+    from boonza.analyze import backbone_alphas, backbone_strands
+    from boonza.build import peptide
+
+    s, _ = _gamma_aa(tmp_path, 8)
+    (run,) = backbone_strands(s)
+    anum = np.asarray(s.atoms["anum"])
+    (alphas,) = backbone_alphas(s)
+    assert len(alphas) == 16 and all(anum[a] == 6 for a in alphas)
+    # the ribbon runs through both of a unit's alpha-like carbons, as it would through
+    # the two alpha carbons of N-CA-C(=O)-N-CA-C(=O); the second has the carbonyl's oxygen
+    assert [t for t, _ in run] == alphas
+    assert [g for _, g in run][::2] == [-1] * 8 and all(anum[g] == 8 for _, g in run[1::2])
+    # the first unit whole, though its amide follows the acetyl's carbonyl: its CA is traced
+    first = s.to_rdkit().GetSubstructMatch(Chem.MolFromSmarts("CC(=O)N[CH1]([CH3])"))[4]
+    assert alphas[0] == first
+    gaps = np.linalg.norm(np.diff(s.positions[alphas], axis=0), axis=1)
+    assert gaps.min() > 2.8 and gaps.max() < 4.1  # as alpha carbons are (an embedded conformer)
+    # an amino acid has one such atom, its alpha carbon
+    tetra = peptide("AGAG")
+    assert backbone_alphas(tetra) == [tetra.select("name CA").ids.tolist()]
+
+    topo = viewer.Session(s).topology()
+    assert topo["alphas"] == [alphas] and [len(r) for r in topo["strands"]] == [16]
+    assert all(c in "HEC" for _, _, c in topo["strands"][0])
+    assert [r["label"] for r in topo["reps"] if r["style"] == "cartoon"] == ["backbone"]
+
+    # onto a copy of itself that was moved: atom for atom, and by structure
+    moved = _rotated(s, 0.9, [12.0, -7.0, 3.0])
+    for method in ("pair", "cealign"):
+        mobile = viewer.Session(moved.clone(np.arange(moved.natoms)))
+        out = mobile.align(viewer.Session(s), method)
+        assert out["rmsd"] < 0.05 and out["pairs"] >= 14, (method, out)
+        assert np.allclose(mobile.system.positions, s.positions, atol=0.05)
+    assert boonza.cealign(moved, s, apply=False).rmsd < 0.05
+    # onto a protein: its alpha carbons, by structure; in order where as many are chosen
+    helix = viewer.Session(peptide("A" * 24, conformation="helix"))
+    mobile = viewer.Session(s)
+    out = mobile.align(helix, "cealign")
+    assert out["pairs"] >= 8 and np.isfinite(out["rmsd"])
+    out = mobile.align(helix, "pair", ref_sel="name CA and resid 2 to 17")
+    assert out["pairs"] == 16
+    with pytest.raises(ValueError, match="as many atoms"):
+        mobile.align(helix, "pair")
+    # it has no sequence: said, not a traceback from the aligner
+    for method in ("matchmaker", "superpose"):
+        with pytest.raises(ValueError, match="no residues with a sequence"):
+            mobile.align(helix, method)
+    # a protein is superposed as it was
+    a, b = viewer.Session(peptide("ACDEFGHIKLMNPQRSTVWY")), peptide("ACDEFGHIKLMNPQRSTVWY")
+    assert a.align(viewer.Session(b), "matchmaker")["rmsd"] < 0.05
+
+    here = Path(boonza.__file__).parent / "data/viewer"
+    ui = (here / "ui.js").read_text(encoding="utf-8")
+    assert "const alphaLike = m =>" in ui and "topo.alphas" in ui
+    panel = ui[ui.index("async function alignPanel(") :][:6000]
+    assert (
+        "alphaLike(m)" in panel and '"cealign"' in panel[panel.index("const how = () =>") :][:500]
+    )
+
+
+def test_a_helix_is_turned_about_its_axis(tmp_path, served):
+    """Build | Turn About Helix Axis turns a molecule about the axis of its helix and
+    slides it along it: the axis is read from the trace (the alpha carbons, or what
+    stands for them in a backbone found from bonds) and stays where it was, so the
+    helix keeps its place and only its face and register change."""
+    from boonza.build import peptide
+    from boonza.viewer import edit
+
+    # an ideal alpha helix's alpha carbons: 2.3 A from the axis, 100 degrees and 1.5 A on
+    k = np.arange(12)
+    ideal = np.c_[2.3 * np.cos(np.radians(100) * k), 2.3 * np.sin(np.radians(100) * k), 1.5 * k]
+    centre, axis, radius = edit.helix_axis(ideal + [3.0, -2.0, 7.0])
+    assert np.allclose(axis, [0, 0, 1], atol=1e-6) and abs(radius - 2.3) < 1e-6  # first to last
+    assert np.allclose(centre[:2], [3.0, -2.0], atol=1e-6)
+    helix = peptide("A" * 20, conformation="helix")
+    ca = helix.select("name CA").ids
+    centre, axis, radius = edit.helix_axis(helix.positions[ca])
+    assert 2.2 < radius < 2.4
+    assert axis @ (helix.positions[ca[-1]] - helix.positions[ca[0]]) > 0  # N to C
+    with pytest.raises(ValueError, match="at least 4 points"):
+        edit.helix_axis(helix.positions[ca[:3]])
+    # a trace that does not wind: its long axis
+    line = np.outer(np.arange(6.0), [1.0, 2.0, 2.0]) + [0.0, 0.0, 1.0]
+    assert np.allclose(edit.helix_axis(line)[1], np.array([1.0, 2.0, 2.0]) / 3)
+
+    boonza.save(helix, tmp_path / "helix.pdb")
+    v = viewer.from_paths([tmp_path / "helix.pdb"])
+    get, post = served(v)
+    before = np.array(v.session(0).system.positions)
+    status, out = post("api/turn_helix", {"m": 0, "degrees": 100, "slide": 1.5})
+    assert status == 200 and out["trace"] == 20 and out["atoms"] == helix.natoms
+    after = np.array(v.session(0).system.positions)
+    c2, a2, r2 = edit.helix_axis(after[ca])
+    assert a2 @ axis > 0.99999 and abs(r2 - radius) < 1e-3  # (the file's three decimals)
+    step = c2 - centre
+    assert abs(step @ axis - 1.5) < 1e-3 and np.linalg.norm(step - (step @ axis) * axis) < 1e-3
+    # one residue of register: each alpha carbon is near where the next one was
+    assert np.linalg.norm(after[ca[:-1]] - before[ca[1:]], axis=1).mean() < 1.0
+    assert post("api/undo", {"m": 0})[0] == 200
+    assert np.allclose(v.session(0).system.positions, before)
+    # four full quarter turns are no turn; the atoms' own molecule moves, the rest stay
+    for _ in range(4):
+        post("api/turn_helix", {"m": 0, "atoms": [int(ca[3])], "degrees": 90})
+    assert np.allclose(v.session(0).system.positions, before, atol=1e-6)
+
+    # a backbone found from bonds is turned about the axis of its alpha-like atoms
+    s, _ = _gamma_aa(tmp_path, 4)
+    ses = viewer.Session(s)
+    moving, trace = ses.helix_trace()
+    assert len(moving) == s.natoms and len(trace) == 8
+    assert ses.turn_helix((), 45)["trace"] == 8
+    with pytest.raises(ValueError, match="no backbone to read an axis from"):
+        viewer.Session(boonza.from_smiles("c1ccccc1")).turn_helix((), 45)
+
+    ui = (Path(boonza.__file__).parent / "data/viewer/ui.js").read_text(encoding="utf-8")
+    # the page's sliders, bottom middle: it asks for the axis to show a turn as it is dragged
+    status, out = post("api/helix_axis", {"m": 0, "atoms": [int(ca[3])]})
+    assert status == 200 and out["trace"] == 20 and len(out["atoms"]) == helix.natoms
+    assert abs(np.linalg.norm(out["axis"]) - 1) < 1e-6 and abs(out["radius"] - 2.3) < 0.2
+    assert (
+        '{ label: "Turn About Helix Axis", run: () => helixBar()' in ui and '"api/turn_helix"' in ui
+    )
+    assert '"api/helix_axis"' in ui
+    page = Path(boonza.__file__).parent / "data/viewer"
+    assert '<div id="helixbar" hidden>' in (page / "index.html").read_text(encoding="utf-8")
+    assert "#helixbar { position: absolute; left: 50%;" in (page / "style.css").read_text(
+        encoding="utf-8"
+    )
+
+
+def test_cealign_takes_the_chain_that_fits(tmp_path):
+    """A short helix set by structure against a complex -- a long chain and a helical
+    peptide -- goes onto the peptide, which it fits atom for atom, with no chain named:
+    CE over the whole reference keeps the longest path, along the long chain."""
+    from boonza.build import peptide
+
+    long = peptide("GSPGSGPSGGSPGSGSGPGSGSGSPGSGSGSGPSGSGSPG", conformation="extended")
+    bound = peptide("AKLEELLKKAEELLKR", conformation="helix")
+    bound.positions = bound.positions + [0.0, 15.0, 0.0]
+    boonza.save(long, tmp_path / "long.pdb")
+    boonza.save(bound, tmp_path / "bound.pdb")
+    text = (tmp_path / "long.pdb").read_text().split("END")[0]
+    for line in (tmp_path / "bound.pdb").read_text().splitlines():
+        if line.startswith("ATOM"):
+            text += line[:21] + "B" + line[22:] + "\n"
+    (tmp_path / "complex.pdb").write_text(text + "END\n")
+    ref = viewer.Session(boonza.load(tmp_path / "complex.pdb"))
+    assert list(ref.system.chains["name"]) == ["A", "B"]
+
+    turn = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+    helix = peptide("AAAAAAAAAAAA", conformation="helix")
+    helix.positions = helix.positions @ turn.T + [30.0, -20.0, 9.0]
+    mobile = viewer.Session(helix)
+    out = mobile.align(ref, "cealign")
+    # (None: the whole reference already led there; "B": its chain B, tried apart, did)
+    assert out["rmsd"] < 1.5 and out["pairs"] >= 8 and out["chain"] in (None, "B")
+    ca = mobile.system.positions[mobile.system.select("name CA").ids]
+    on = ref.system.positions[ref.system.select("chain B and name CA").ids]
+    near = np.linalg.norm(ca[:, None] - on[None], axis=2).min(axis=1)
+    assert near.max() < 2.0  # on the peptide
+    # a chain named is the chain taken, and one chain is never tried apart
+    assert mobile.align(ref, "cealign", ref_sel="chain B and name CA")["chain"] is None
+
+
+def test_overlapping_pieces_are_joined(tmp_path, served):
+    """A molecule drawn in pieces, each capped with a methyl that sits on the next
+    piece's atom, is several molecules with no backbone.  Build | Join Overlapping
+    Pieces removes the caps and bonds the pieces where they met: the molecule it was
+    drawn to be, atom for atom, with its ribbon.  The page says so when it opens."""
+    from rdkit import Chem
+
+    from boonza.viewer import edit
+
+    whole, smiles = _gamma_aa(tmp_path, 4)
+    s, _ = _gamma_aa(tmp_path, 4, pieces=True)
+    assert s.nfragments == 4 and len(edit.overlaps(s)) == 6
+    assert len(edit.overlaps(whole)) == 0
+    with pytest.raises(ValueError, match="no atoms of separate molecules"):
+        edit.join_overlaps(whole)
+
+    v = viewer.from_paths([tmp_path / "gamma.sdf"])  # the pieces, written last
+    get, post = served(v)
+    topo = json.loads(get("api/topology?m=0")[2])
+    assert topo["overlaps"] == 6 and topo["strands"] == []
+    status, out = post("api/edit", {"m": 0, "op": "join"})
+    assert status == 200 and out["joined"] == 6 and out["molecules"] == [4, 1]
+    joined = v.session(0).system
+    assert joined.natoms == whole.natoms and joined.nfragments == 1
+    mol = joined.to_rdkit()
+    Chem.SanitizeMol(mol)
+    assert Chem.MolToSmiles(Chem.RemoveHs(mol)) == smiles
+    # each atom that stayed is where it was, and the page is told which it was
+    was = np.array(out["was"])
+    assert (was >= 0).all() and len(set(was.tolist())) == joined.natoms
+    assert np.allclose(joined.positions, s.positions[was])
+    topo = json.loads(get("api/topology?m=0")[2])
+    assert topo["overlaps"] == 0 and [len(r) for r in topo["strands"]] == [8]
+    # Undo puts the pieces back
+    assert post("api/undo", {"m": 0})[0] == 200
+    assert v.session(0).system.nfragments == 4
+
+    here = Path(boonza.__file__).parent / "data/viewer"
+    ui = (here / "ui.js").read_text(encoding="utf-8")
+    main = (here / "main.js").read_text(encoding="utf-8")
+    assert '{ label: "Join Overlapping Pieces", run: joinPieces' in ui
+    assert 'op: "join"' in ui and "topo.overlaps" in main
 
 
 def test_a_trajectory_is_smoothed():
