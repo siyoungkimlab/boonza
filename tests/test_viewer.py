@@ -1759,6 +1759,43 @@ def test_python_console(served, tmp_path):
     assert post("api/undo", {"m": 0}, token="")[0] == 403
 
 
+def test_script_runs_through_the_console(tmp_path):
+    """boonza view --script: the server holds the file and runs it when the page asks,
+    and tells the page its name; it needs the console, so this machine alone."""
+    import json
+    import threading
+    import urllib.request
+
+    look = tmp_path / "look.py"
+    look.write_text("ca = m.select('name CA')\nview.show(ca, style='spheres')\n"
+                    "view.color(ca, 'cyan')\nprint(len(ca))\n")  # fmt: skip
+    system = boonza.load(DATA / "1LYZ.cif")
+    server = viewer.make_server(viewer.Session(system), port=0, script=look)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        base = f"http://127.0.0.1:{server.server_address[1]}/"
+        page = urllib.request.urlopen(base).read().decode()
+        assert '<meta name="boonza-script" content="look.py">' in page
+        token = page.split('name="boonza-token" content="')[1].split('"')[0]
+        req = urllib.request.Request(
+            base + "api/python", json.dumps({"script": True, "code": "1/0"}).encode(),
+            {"Content-Type": "application/json", "X-Boonza-Token": token})  # fmt: skip
+        out = json.load(urllib.request.urlopen(req))
+        assert out["output"].strip() == str(len(system.select("name CA")))  # not the page's code
+        assert [a["do"] for a in out["actions"]] == ["show", "color"]
+        assert out["actions"][0]["style"] == "spheres"
+    finally:
+        server.shutdown()
+        server.server_close()
+    with pytest.raises(ValueError, match="this machine alone"):
+        viewer.make_server(viewer.Session(system), host="0.0.0.0", port=0, script=look)
+    plain = viewer.make_server(viewer.Session(system), port=0)
+    try:
+        assert plain.RequestHandlerClass.script is None
+    finally:
+        plain.server_close()
+
+
 def test_python_needs_localhost():
     server = viewer.make_server(
         viewer.Session(boonza.load(DATA / "1LYZ.cif")), port=0, python=False
