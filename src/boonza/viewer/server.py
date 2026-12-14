@@ -110,8 +110,10 @@ viewer started on a cluster node shows long runs through an SSH tunnel
 from __future__ import annotations
 
 import errno
+import html
 import json
 import math
+import os
 import secrets
 import threading
 import webbrowser
@@ -140,6 +142,7 @@ class _Handler(BaseHTTPRequestHandler):
     viewer: Viewer  # set on the subclass made by make_server
     token: str = ""  # every POST carries it: only the page this server wrote can change things
     console = None  # the Python line (None: not offered)
+    script = None  # (name, code) the page runs through it once the models are up
 
     def log_message(self, *args) -> None:  # quiet
         pass
@@ -338,7 +341,10 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json({"error": "the Python line is offered only when boonza view listens "
                                      "on this machine alone (127.0.0.1)"}, 403)  # fmt: skip
                 return
-            self._json(self.console.run(str(body.get("code", "")), int(body.get("m", 0)),
+            # the script given when boonza view started is run from here: the page asks
+            # for it, and its text never comes from the page
+            code = self.script[1] if body.get("script") and self.script else body.get("code", "")
+            self._json(self.console.run(str(code), int(body.get("m", 0)),
                                         body.get("sel", [])))  # fmt: skip
             return
         if url.path == "/api/open":
@@ -610,6 +616,8 @@ class _Handler(BaseHTTPRequestHandler):
         if name == "index.html":  # the token, for the page's own requests
             meta = f'<meta name="boonza-token" content="{self.token}">'
             meta += f'<meta name="boonza-python" content="{int(self.console is not None)}">'
+            if self.script and self.console is not None:
+                meta += f'<meta name="boonza-script" content="{html.escape(self.script[0])}">'
             body = body.replace(b"</head>", meta.encode() + b"</head>", 1)
         self._send(body, TYPES[f.suffix] + "; charset=utf-8")
 
@@ -652,17 +660,24 @@ LOCAL = ("127.0.0.1", "localhost", "::1")
 
 
 def make_server(what, host: str = "127.0.0.1", port: int = 8765,
-                python: bool | None = None) -> ThreadingHTTPServer:  # fmt: skip
+                python: bool | None = None, script=None) -> ThreadingHTTPServer:  # fmt: skip
     """An HTTP server (not started) for a Viewer, a Session or a System; ``port=0``
     picks a free port.  ``python``: offer the Python line (default: when ``host`` is
-    this machine alone)."""
+    this machine alone).  ``script``: a file of such lines (or a (name, code) pair) the
+    page runs each time it has loaded its models."""
     from .console import Console
 
     viewer = _viewer(what)
     python = host in LOCAL if python is None else python
+    if script is not None:
+        if not python:
+            raise ValueError("a script is Python run as you, so it goes with a view that "
+                             "listens on this machine alone (--host 127.0.0.1)")  # fmt: skip
+        if not isinstance(script, tuple):
+            script = (os.path.basename(script), Path(script).read_text())
     handler = type("Handler", (_Handler,), {
         "viewer": viewer, "token": secrets.token_urlsafe(24),
-        "console": Console(viewer) if python else None})  # fmt: skip
+        "console": Console(viewer) if python else None, "script": script})  # fmt: skip
     server = ThreadingHTTPServer((host, port), handler)
     server.daemon_threads = True
     return server
@@ -672,12 +687,12 @@ def make_server(what, host: str = "127.0.0.1", port: int = 8765,
 PORTS = range(8765, 8785)
 
 
-def _free_server(viewer, host: str, port: int | None) -> ThreadingHTTPServer:
+def _free_server(viewer, host: str, port: int | None, script=None) -> ThreadingHTTPServer:
     """A server on ``port``; with none, on the first of PORTS not in use (another
     viewer, a tunnel), else any free one."""
     if port is not None:
         try:
-            return make_server(viewer, host, port)
+            return make_server(viewer, host, port, script=script)
         except OSError as e:
             if e.errno != errno.EADDRINUSE:
                 raise
@@ -686,7 +701,7 @@ def _free_server(viewer, host: str, port: int | None) -> ThreadingHTTPServer:
             raise OSError(e.errno, why) from None
     for p in [*PORTS, 0]:
         try:
-            return make_server(viewer, host, p)
+            return make_server(viewer, host, p, script=script)
         except OSError as e:
             if e.errno != errno.EADDRINUSE:
                 raise
@@ -694,14 +709,16 @@ def _free_server(viewer, host: str, port: int | None) -> ThreadingHTTPServer:
 
 
 def serve(what, trajectory=None, atoms=None, host: str = "127.0.0.1",
-          port: int | None = None, open_browser: bool = True, **glue) -> None:  # fmt: skip
+          port: int | None = None, open_browser: bool = True, script=None,
+          **glue) -> None:  # fmt: skip
     """View a System (and ``trajectory``), a Session or a Viewer in the browser until
-    interrupted.  ``port``: default the first free one from 8765 on.  ``glue``:
+    interrupted.  ``port``: default the first free one from 8765 on.  ``script``: a
+    file of Python console lines the page runs once its models are up.  ``glue``:
     ``whole``, ``center`` and ``fit`` as for :class:`Session`."""
     if not isinstance(what, (Viewer, Session)):
         what = Session(what, trajectory, atoms, **glue)
     viewer = _viewer(what)
-    server = _free_server(viewer, host, port)
+    server = _free_server(viewer, host, port, script)
     port = server.server_address[1]
     url = f"http://{'localhost' if host in ('127.0.0.1', '0.0.0.0') else host}:{port}/"
     what = (f"{len(viewer)} models" if len(viewer) > 1 else

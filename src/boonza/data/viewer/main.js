@@ -87,6 +87,8 @@ async function getJSON(url) {
 // the token the server wrote into this page: every request that changes something carries it
 const TOKEN = document.querySelector('meta[name="boonza-token"]')?.content || "";
 const PYTHON = document.querySelector('meta[name="boonza-python"]')?.content === "1";
+// the file boonza view --script was given: run once the models are up
+const SCRIPT = document.querySelector('meta[name="boonza-script"]')?.content || "";
 
 async function post(url, body = {}) {
   if (STATIC) throw new Error("this page shows models only: editing, minimizing and selections typed in need boonza view");
@@ -1891,6 +1893,7 @@ async function main() {
     // said after the count, and left standing: what is drawn is not yet the molecule
     const pieces = shownModels().find(m => m.topo.overlaps);
     if (pieces) message(overlapNote(pieces));
+    if (SCRIPT) await app.runScript(SCRIPT);
   } catch (e) {
     message(e.message, true);
     throw e;

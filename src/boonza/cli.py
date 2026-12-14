@@ -2009,6 +2009,8 @@ def _view(args) -> int:
     from boonza import viewer
     from boonza.trajectory import is_trajectory
 
+    if args.script and not os.path.isfile(args.script):
+        raise ValueError(f"--script: no file {args.script}")
     # a PDB ID that is not a file here: its mmCIF, downloaded into this folder
     paths = [str(viewer.fetch_pdb(p)) if not os.path.exists(p) and viewer.is_pdb_id(p) else p
              for p in args.paths]  # fmt: skip
@@ -2022,6 +2024,8 @@ def _view(args) -> int:
     if not paths:  # an empty view: build molecules, or open and fetch structures from it
         if args.coordinates or args.selection or args.center or args.fit:
             raise ValueError("-c, -s, --center and --fit go with a structure")
+        if args.script:
+            raise ValueError("--script goes with a structure")
         empty = viewer.Viewer([], title=" + ".join(m.name for m in maps))
         empty.maps = maps
         viewer.serve(empty, host=args.host, port=args.port,
@@ -2073,7 +2077,8 @@ def _view(args) -> int:
             what = viewer.Viewer([viewer.Model(session.title or "model", lambda: session)],
                                  title=session.title)  # fmt: skip
         what.maps += maps
-    viewer.serve(what, host=args.host, port=args.port, open_browser=not args.no_browser)
+    viewer.serve(what, host=args.host, port=args.port, open_browser=not args.no_browser,
+                 script=args.script)  # fmt: skip
     return 0
 
 
@@ -2148,6 +2153,10 @@ def _parser() -> argparse.ArgumentParser:
     q.add_argument("--port", type=int, help="default: 8765, or the next free one if it is in "
                    "use; 0 picks any free port")  # fmt: skip
     q.add_argument("--host", default="127.0.0.1", help="0.0.0.0 to serve other machines")
+    q.add_argument("--script", help="a file of Python console lines, run when the page has "
+                   "loaded the models: view.show('resname DG', style='spheres'), "
+                   "view.color(...), view.hide(...), view.center(...), and anything else "
+                   "the console takes (model0, m, boonza, np)")  # fmt: skip
     q.add_argument("--no-browser", action="store_true", help="do not open a browser (on a "
                    "cluster, tunnel the port instead)")  # fmt: skip
     q.set_defaults(run=_view)

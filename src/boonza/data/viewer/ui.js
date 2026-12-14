@@ -3448,15 +3448,25 @@ export function setupUI(app) {
     $("py-out").append(span);
     $("py-out").scrollTop = $("py-out").scrollHeight;
   }
-  async function runPython(code) {
-    if (!code.trim()) return;
-    pyHistory.push(code); pyAt = pyHistory.length;
-    pyPrint(code.split("\n").map((l, k) => (k ? "... " : ">>> ") + l).join("\n") + "\n", "in");
+  // a line typed in, or (script: its file's name) the script boonza view was started with, which
+  // the server holds and runs itself
+  async function runPython(code, script = "") {
+    if (!script && !code.trim()) return;
+    if (script) pyPrint(`>>> # ${script}\n`, "in");
+    else {
+      pyHistory.push(code); pyAt = pyHistory.length;
+      pyPrint(code.split("\n").map((l, k) => (k ? "... " : ">>> ") + l).join("\n") + "\n", "in");
+    }
     const m = app.selection()[0]?.[0] || app.currentModel();
     const sel = app.selected(m);
     try {
-      const out = await app.post("api/python", { code, m: m.index, sel });
-      if (out.output) pyPrint(out.output.endsWith("\n") ? out.output : out.output + "\n", /Traceback|Error/.test(out.output) ? "err" : "");
+      const out = await app.post("api/python", script ? { script: true, m: m.index, sel } : { code, m: m.index, sel });
+      const failed = /Traceback|Error/.test(out.output);
+      if (out.output) pyPrint(out.output.endsWith("\n") ? out.output : out.output + "\n", failed ? "err" : "");
+      if (script && failed) {  // a script that failed says so where it can be read
+        $("pyconsole").hidden = false;
+        app.message(`${script}: ${out.output.trim().split("\n").pop()}`, true);
+      }
       for (const c of out.changed) {
         const model = state.models[c.m];
         if (model?.topo) await app.reloadModel(model, c.topology);
@@ -3481,6 +3491,7 @@ export function setupUI(app) {
     app.rebuild();
   }
   $("btn-py").onclick = togglePython;
+  app.runScript = name => runPython("", name);
   if (!app.PYTHON) $("btn-py").disabled = true;
   $("py-input").onkeydown = e => {
     const input = $("py-input");
