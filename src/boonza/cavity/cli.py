@@ -245,6 +245,8 @@ def cmd_traj(args) -> int:
     timing.update(ranking=inside["ranking"], ligand_scoring=inside["ligand"])
     _write_timing(out, timing, frames_timing, len(coords), len(ids))
     print(f"{len(pockets)} pockets, ranked by {args.rank} -> {out / 'pockets.csv'}, {view}")
+    print(f"  ChimeraX: open {out / 'view.cxc'}    boonza view: boonza view {out} "
+          f"--script {out / 'view.py'}")  # fmt: skip
     huge = sum(1 for p in pockets if args.max_median_volume
                and p.summary(len(coords))["median_volume"] > args.max_median_volume)  # fmt: skip
     if huge:

@@ -465,6 +465,28 @@ def test_a_pocket_map_is_a_mask_of_the_volume_reported(tmp_path, buried, capsys)
     pml = (out / "sites.pml").read_text(encoding="utf-8")
     assert f"mol modstyle 0 top Isosurface {POCKET_LEVEL:g}" in tcl
     assert f"isosurface pocket1, pocket1_map, {POCKET_LEVEL:g}" in pml
+
+    # ChimeraX and boonza view read the folder alone: the structure the maps are in, and a
+    # marker per site at its pocket's centre, residue number its rank
+    shape = next(out.glob("structure.*"))
+    assert shape.suffix in (".mae", ".pdb")
+    marks = [line for line in (out / "sites.pdb").read_text(encoding="utf-8").splitlines()
+             if line.startswith("HETATM")]  # fmt: skip
+    rows = list(csv.DictReader((out / "sites.csv").open(encoding="utf-8")))
+    assert len(marks) == len(rows)
+    cxc = (out / "sites.cxc").read_text(encoding="utf-8").splitlines()
+    opened = [line.split(" ", 1)[1] for line in cxc if line.startswith("open ")]
+    assert opened[:3] == [shape.name, "sites.pdb", "pocket1.dx"]
+    assert all((out / f).is_file() for f in opened)
+    assert f"volume #3 level {POCKET_LEVEL:g} style surface color orange transparency 0.4" in cxc
+    from boonza import viewer
+    from boonza.viewer.console import Console
+
+    v = viewer.from_paths([shape, out / "sites.pdb"])
+    ran = Console(v).run((out / "sites.py").read_text(encoding="utf-8"))
+    assert not ran.get("output", "").strip()  # no traceback
+    done = [(a["do"], v.models[a["m"]].name) for a in ran["actions"]]
+    assert ("show", shape.name) in done and done[-1] == ("center", "sites.pdb")
     assert "isomesh density_mesh, density, 50" in pml  # the other maps keep their level
 
 

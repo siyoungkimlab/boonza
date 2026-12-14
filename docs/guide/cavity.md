@@ -174,6 +174,24 @@ family, enrichment and probe count (`show labels, pharm_<rank>`). Scene buttons
 return to the opening view (`overview`) or show one pocket alone; the commands
 `overview` and `only <rank>` do the same.
 
+`view.cxc` draws the same in ChimeraX (`open cavity/view.cxc`, from anywhere: it
+opens its files beside itself): the apo as a cartoon, the holo's ligand as sticks,
+each drawn pocket's medoid site in view.pml's colour and labelled, and each
+pocket's site points, frame, probes and hotspots as models of their own, hidden,
+listed with their model numbers at the head of the file (`show #N models`).
+
+`view.py` is a boonza view script:
+
+```bash
+boonza view cavity/ --script cavity/view.py
+```
+
+boonza view draws the folder as it is (the protein, the ligand, every pocket, the
+frames and hotspots); the script adds the core residues of the best three pockets
+(`core_residues`, as the run numbers them) as sticks in each pocket's colour, and
+centres pocket 1. Edit it like any console line: `view.show`, `view.color`,
+`view.center`.
+
 Every frame's sites are kept in `cavity/sites.pkl`, so regrouping or
 reranking (`--grouping`, `--cutoff`, `--similarity`, `--cooccur`, `--rank`,
 `--top`) takes seconds; they

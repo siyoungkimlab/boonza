@@ -52,6 +52,15 @@ alone, zoomed), as buttons at the foot of the viewer, PgUp/PgDn or ``scene
 <name>``; and the commands ``overview`` and ``only <rank>`` (that pocket alone):
 turning a group on turns on everything in it, and a scene is the way back.
 
+``view.cxc`` draws the same in ChimeraX (``open view.cxc``; it opens its files beside
+itself): the apo as a cartoon, the holo's ligand as sticks, every drawn pocket's medoid
+site coloured as in view.pml and labelled, and each pocket's frame, probes, site points
+and hotspots as models of their own, hidden, listed at its head.
+
+``view.py`` is a boonza view script (``boonza view OUT --script OUT/view.py``): boonza
+view draws the folder as it is, and the script adds the core residues of the best
+SCRIPT_TOP pockets as sticks in each pocket's colour and centres the first.
+
 Probes and hotspots are shown only: site finding and ranking never use them.
 """
 
@@ -74,6 +83,12 @@ PHARM_COLORS = {"DON": "skyblue", "ACC": "salmon", "CAT": "blue", "ANI": "red",
 CODES = {"Donor": "DON", "Acceptor": "ACC", "Aromatic": "ARO", "Hydrophobe": "HYD",
          "PosIonizable": "CAT", "NegIonizable": "ANI"}  # fmt: skip
 MAX_SERIAL = 99999  # PDB atom serials: a pocket's frames beyond it are drawn without lines
+#: the PyMOL colours of pockets.view.RANK_COLORS as ChimeraX takes them, so a pocket is
+#: the same colour in view.pml and view.cxc (grey50 past the tenth)
+CHIMERAX_RANK_COLORS = ("#00ffff", "#00ff00", "#ff8000", "#bf00bf", "#ff00ff", "#bfff40",
+                        "#00bfbf", "#8080ff", "#ffa6d9", "#fcd1a5")  # fmt: skip
+#: pockets whose core residues view.py shows
+SCRIPT_TOP = 3
 
 
 def ligand_residues(system, sel: str) -> tuple[str, str]:
@@ -137,6 +152,142 @@ def _sites_pdb(path: Path, pocket, spacing: float) -> None:
         bonds += [(first + i, first + j) for i, j in zip(bi, bj, strict=True)]
     conect = [f"CONECT{a:5d}{b:5d}" for a, b in bonds]
     path.write_text("\n".join(atoms + conect + ["END"]) + "\n", encoding="utf-8")
+
+
+def _chimerax_color(rank: int) -> str:
+    return CHIMERAX_RANK_COLORS[rank - 1] if 1 <= rank <= len(CHIMERAX_RANK_COLORS) else "#808080"
+
+
+def chimerax_residues(system, residues) -> str:
+    """Residues (indices into ``system.residues``) as a ChimeraX spec by chain and
+    number, ``/A:833,834/B:12`` (``:833`` where a residue has no chain), so it holds in
+    any file of the same structure."""
+    res = system.residues
+    by_chain: dict[str, list[int]] = {}
+    for r in sorted(set(int(x) for x in residues)):
+        chain = str(system.chains["name"][res["chain"][r]]).strip()
+        by_chain.setdefault(chain, []).append(int(res["resid"][r]))
+    return "".join(f"{'/' + c if c else ''}:{','.join(map(str, sorted(set(ids))))}"
+                   for c, ids in by_chain.items())  # fmt: skip
+
+
+def boonza_residues(system, residues) -> str:
+    """Residues as a boonza selection by chain and number, for another file of the same
+    structure: ``(chain A and resid 833 834) or (chain B and resid 12)``."""
+    res = system.residues
+    by_chain: dict[str, list[int]] = {}
+    for r in sorted(set(int(x) for x in residues)):
+        chain = str(system.chains["name"][res["chain"][r]]).strip()
+        by_chain.setdefault(chain, []).append(int(res["resid"][r]))
+    parts = [" and ".join([*([f"chain {c}"] if c else []),
+                           f"resid {' '.join(map(str, sorted(set(ids))))}"])
+             for c, ids in by_chain.items()]  # fmt: skip
+    return " or ".join(f"({x})" for x in parts)
+
+
+def _write_chimerax(
+    out: Path, head: str, objects, drawn, fmt: str, apo_file, holo_file, holo_ligand_spec
+) -> Path:
+    """view.cxc: view.pml's scene in ChimeraX, its models numbered as they are opened."""
+    lines = [f"# {head}",
+             "# ChimeraX: open view.cxc (File > Open), from anywhere: its files are opened",
+             "# beside it.  Pockets are coloured as in view.pml.  'show #N models' turns on",
+             "# a hidden model below; 'view #S:K' goes to pocket K.",
+             "set bgColor black", "lighting soft"]  # fmt: skip
+    body, n = [], 0
+    if apo_file is not None:
+        n += 1
+        body += [f"open {apo_file}", f"hide #{n} atoms", f"cartoon #{n}", f"color #{n} wheat",
+                 f"transparency #{n} 45 target c"]  # fmt: skip
+        lines.append(f"# #{n} apo: the apo structure, superposed on the run")
+    if holo_file is not None:
+        n += 1
+        lig = f"#{n}{holo_ligand_spec}"
+        body += [f"open {holo_file}", f"hide #{n} atoms", f"cartoon hide #{n}",
+                 f"show {lig} atoms", f"style {lig} stick", f"color {lig} & C dodgerblue",
+                 f"color {lig} byhetero"]  # fmt: skip
+        lines.append(f"# #{n} holo: its ligand as sticks ('cartoon #{n}' compares the folds)")
+    n += 1
+    beads = n
+    body += [f"open beads.{fmt}", f"style #{n} sphere", f"color #{n} gray",
+             f"transparency #{n} 60 target a"]  # fmt: skip
+    if apo_file is not None:
+        body.append(f"hide #{n} models")
+    lines.append(f"# #{n} beads: the protein's beads in the first frame")
+    n += 1
+    sites = n
+    body += ["open sites.pqr", f"style #{n} sphere", f"size #{n} atomRadius 0.5"]
+    for k, label, _ in drawn:
+        body += [f"color #{n}:{k} {_chimerax_color(k)}",
+                 f'label #{n}:{k} residues text "{label}" height 1.2 color white']  # fmt: skip
+    lines.append(f"# #{n} pockets: each drawn pocket's medoid site, residue K for rank K")
+    for k, names in objects:
+        color = _chimerax_color(k)
+        n += 1
+        body += [
+            f"open {names['sites']}",
+            f"style #{n} sphere",
+            f"size #{n} atomRadius 0.3",
+            f"color #{n} {color}",
+            f"transparency #{n} 60 target a",
+            f"hide #{n} models",
+        ]
+        own = [f"#{n} its sites in every frame"]
+        n += 1
+        body += [f"open {names['frame']}", f"style #{n} sphere", f"color #{n} gray",
+                 f"transparency #{n} 50 target a", f"hide #{n} models"]  # fmt: skip
+        own.append(f"#{n} the protein in its medoid's frame")
+        if "probes" in names:
+            n += 1
+            body += [f"open {names['probes']}", f"style #{n} stick", f"color #{n} white",
+                     f"hide #{n} models"]  # fmt: skip
+            own.append(f"#{n} the probes there then")
+        if "pharm" in names:
+            n += 1
+            body += [
+                f"open {names['pharm']}",
+                f"style #{n} sphere",
+                f"hide #{n} models",
+                *[
+                    f"size #{n}@@serial_number={j} atomRadius {r:.2f}"
+                    for j, r in enumerate(names["radii"], 1)
+                ],
+                *[f"color #{n}:{code} {PHARM_COLORS[code]}" for code in PHARM_COLORS],
+            ]
+            own.append(f"#{n} its pharmacophore hotspots")
+        lines.append(f"# pocket {k}: " + ", ".join(own))
+    lines += body
+    lines += [f"view #{1 if apo_file is not None else beads}",
+              f"# the best pocket: view #{sites}:1"]  # fmt: skip
+    path = out / "view.cxc"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def _write_view_script(out: Path, head: str, protein: str, cores) -> Path:
+    """view.py: a boonza view script for this folder.  ``cores``: [(rank, boonza
+    selection of its core residues)] of the best pockets."""
+    from ..viewer.outputs import POCKET_COLOURS
+
+    lines = [f"# {head}",
+             "# A boonza view script.  From anywhere:",
+             "#   boonza view <this folder> --script <this folder>/view.py",
+             "# boonza view draws the folder (the protein, the ligand, every pocket); this adds",
+             f"# the core residues of the best {len(cores)} pockets (pockets.csv core_residues, as",
+             "# the run numbers them) as sticks in each pocket's colour, and centres pocket 1.",
+             f"protein = {protein!r}",
+             "cores = {"]  # fmt: skip
+    lines += [f"    {k}: {sel!r}," for k, sel in cores]
+    colours = {k: POCKET_COLOURS[(k - 1) % len(POCKET_COLOURS)] for k, _ in cores}
+    lines += ["}",
+              f"colours = {colours!r}",
+              "for rank, sel in cores.items():",
+              "    view.show(sel, model=protein, style='sticks')",
+              "    view.color(sel, colours[rank], model=protein)",
+              "view.center(model='pocket 1')"]  # fmt: skip
+    path = out / "view.py"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
 
 
 def _drawable(system, ids, xyz):
@@ -389,4 +540,15 @@ def write(out, model: str, pockets, n_frames: int, every: int, system, ids, coor
               "python end"]  # fmt: skip
     view = out / "view.pml"
     view.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    head = lines[0][2:]  # the run, as view.pml's first line says it
+    lig_cx = ""
+    if holo is not None:
+        lig_res = np.asarray(holo.atoms["residue"])[holo.select(lig_sel).ids]
+        lig_cx = chimerax_residues(holo, lig_res)
+    _write_chimerax(out, head, objects, drawn, fmt,
+                    f"apo.{apo_format}" if apo is not None else None,
+                    f"holo.{holo_format}" if holo is not None else None, lig_cx)  # fmt: skip
+    cores = [(k, boonza_residues(system, p.core))
+             for k, p in enumerate(pockets[:SCRIPT_TOP], 1) if p.core]  # fmt: skip
+    _write_view_script(out, head, "apo" if apo is not None else "beads", cores)
     return view

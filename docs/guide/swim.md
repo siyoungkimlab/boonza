@@ -242,6 +242,25 @@ find nothing where `boonza probes` still shows a clear preference.
 `boonza probes` is not tied to a swim: `--probes RESNAME ...` names them, so it
 reads any coarse-grained run, SIRAH's included, or molecules of your own.
 
+### Looking at the sites
+
+Besides `sites.pml` and `sites.tcl` (for a vizard or pizard session), the folder
+holds what ChimeraX and boonza view need to draw it alone: `structure.mae` (the
+structure the sites are measured in, without water, ions or probes, in the frame
+of the maps), `sites.pdb` (an atom per site at its pocket's centre, residue number
+its rank), `sites.cxc` (`open sites.cxc` in ChimeraX: the structure, the markers,
+each pocket solid, the enrichment maps as hidden meshes, and the residues within
+6 Å of site 1) and `sites.py`, a boonza view script:
+
+```bash
+cd sites/
+boonza view structure.mae sites.pdb pocket1.dx pocket2.dx density.dx --script sites.py
+```
+
+which shows the residues within 6 Å of the best three sites as sticks in each
+site's colour and centres site 1. `boonza sites` prints both commands for the
+folder it wrote.
+
 ## Checking a run against a structure that has something bound
 
 ```bash

@@ -274,6 +274,22 @@ def test_traj_cli_with_holo(tmp_path):
     assert "load holo.pdb, holo" in view and "create ligand, holo and (" in view
     assert json.loads((out / "ligand.json").read_text(encoding="utf-8"))["file"] == "holo.pdb"
     assert not (out / "ligand.pdb").exists()
+    # ChimeraX: the same scene, every file it opens beside it, the heme as sticks
+    cxc = (out / "view.cxc").read_text(encoding="utf-8").splitlines()
+    opened = [line.split(" ", 1)[1] for line in cxc if line.startswith("open ")]
+    assert opened[0] == "holo.pdb" and opened[1].startswith("beads.") and opened[2] == "sites.pqr"
+    assert all((out / f).is_file() for f in opened)
+    assert any(line.startswith("style #1/A:155 stick") for line in cxc)  # resname HEM
+    assert any(line.startswith("label #3:1 residues") for line in cxc)
+    # boonza view: the script runs in the console against the folder boonza view opens
+    from boonza import viewer
+    from boonza.viewer.console import Console
+
+    v = viewer.from_paths([out])
+    ran = Console(v).run((out / "view.py").read_text(encoding="utf-8"))
+    assert not ran.get("output", "").strip()  # no traceback
+    done = [(a["do"], v.models[a["m"]].name) for a in ran["actions"]]
+    assert ("show", "beads") in done and done[-1] == ("center", "pocket 1")
 
 
 def test_grid_keeps_its_ray_step(tmp_path):

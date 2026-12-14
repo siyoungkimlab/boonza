@@ -1352,7 +1352,17 @@ def _sites(args) -> int:
             print(f"  pocket<rank>.dx ({pockets} of them) are masks of the pockets, one value "
                   f"inside each: draw them at {POCKET_LEVEL:g}\n  for the whole volume that was "
                   "reported, which is what sites.pml and sites.tcl do")  # fmt: skip
-        boonza.write_viewer_scripts(out, found.sites)
+        # the structure the sites are measured in, without what fills the box, so the folder
+        # can be drawn without the run: the reference, or the first run's own system
+        frame = reference if reference is not None else (found.systems or [system])[0]
+        keep = "not (water or ions)"
+        if args.ligandsel:
+            keep += f" and not (same residue as ({args.ligandsel}))"
+        try:
+            drawn = frame.clone(frame.select(keep).ids)
+        except Exception:  # a selection this structure cannot answer: draw it all
+            drawn = frame
+        boonza.write_viewer_scripts(out, found.sites, structure=drawn)
         _viewer_hint(args, out, system)
     return 0
 
@@ -1739,6 +1749,15 @@ def _viewer_hint(args, out, system=None) -> None:
     # the scripts name their files in full, so neither viewer has to be in that
     # directory and nothing has to be changed into it
     session = f"source {out / 'sites.tcl'}", f"@{out / 'sites.pml'}"
+    # ChimeraX and boonza view read the folder alone: it holds the structure the sites are in
+    shape = next((f.name for f in sorted(Path(out).glob("structure.*"))), None)
+    if shape is not None:
+        maps = sorted(Path(out).glob("pocket*.dx"), key=lambda f: int(f.stem[6:] or 0))
+        print(f"\nto look at them in ChimeraX:  open {out / 'sites.cxc'}")
+        print(
+            f"in boonza view (from {out}):  boonza view {shape} sites.pdb "
+            f"{' '.join(f.name for f in maps)} density.dx --script sites.py"
+        )
     print("\nto look at them (viswizard sets the session up; neither viewer reads beads alone):")
     if structure is None:
         print(f"  in the session:  {session[0]}     (PyMOL: {session[1]})")
