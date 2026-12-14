@@ -256,16 +256,27 @@ site is then scored against it:
 
 | column | what it is |
 |---|---|
-| `DCA` | the pocket's centre to the nearest ligand atom, in Å; pocket benchmarks count a hit within 4 |
-| `DPA` | the same, from where the ligand sat *most* rather than the middle of where it sat: the mean of the busiest cell of the site's own density. The two agree on a round pocket; on a long one, or one merged with a neighbour, the centre sits between the lobes and DPA does not |
-| `DCC` | the pocket's centre to the ligand's centroid |
-| `covers` | the share of the ligand's heavy atoms inside the pocket — whether it holds the binding mode rather than merely abutting it |
+| `DCA` | the pocket's centre to the nearest ligand heavy atom, in Å; pocket benchmarks count a hit within 4 |
+| `DCC` | the pocket's centre to the ligand's centroid, in Å |
+| `LVC` | the share of the ligand's volume inside the pocket — whether it holds the binding mode rather than merely abutting it |
+| `PVN` | the share of the pocket within 2 Å of the ligand |
+| `fill` | √(LVC × PVN) |
+| `DPA` | DCA from where the ligand sat *most* rather than the middle of where it sat: the mean of the busiest cell of the site's own density. The two agree on a round pocket; on a long one, or one merged with a neighbour, the centre sits between the lobes and DPA does not |
+
+These are boonza cavity's columns, with its names, order and meaning
+(`pockets.csv`): `sites.csv` starts with `rank` (from 1, as the
+`pocket<rank>.dx` maps and the viewer scripts number them), `V` (the pocket's
+volume, Å³), then `DCA`, `DCC`, `LVC`, `PVN`, `fill`, the pocket's centre
+(`centre_x/y/z`, the point DCA and DCC are measured from) and `occupied` (the
+share of frames a probe sits in it, where cavity's `occupancy` is the share a
+pocket is open in); the site's own columns follow. LVC and PVN are measured as
+cavity measures a pocket, the pocket's cells as cubes
+(`boonza.pockets.overlap.volume_overlap`).
 
 The ligand is found by itself (the largest residue that is neither protein nor
-nucleic nor solvent nor a buffer salt); `--holo-ligand` names it instead. The
-four are `boonza.dca`, `boonza.dpa`, `boonza.dcc` and `boonza.coverage` in
-Python, over a `Site` or any set of points, and `boonza.known_ligand` does the
-superposing. DPA is reported beside DCA and never in place of it: the published
+nucleic nor solvent nor a buffer salt); `--holo-ligand` names it instead.
+`boonza.dca`, `boonza.dpa` and `boonza.dcc` measure from a `Site` or any set of
+points in Python, and `boonza.known_ligand` does the superposing. DPA is reported beside DCA and never in place of it: the published
 benchmarks are quoted on DCA, so that is the number to compare with.
 
 A structure with several copies of the protein is fitted on the one its ligand

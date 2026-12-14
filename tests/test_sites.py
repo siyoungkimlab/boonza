@@ -454,17 +454,17 @@ def test_a_pocket_map_is_a_mask_of_the_volume_reported(tmp_path, buried, capsys)
     printed = capsys.readouterr().out
     volume = float(printed.split("A^3")[0].split()[-1])
 
-    lines = (out / "pocket0.dx").read_text(encoding="utf-8").splitlines()
+    lines = (out / "pocket1.dx").read_text(encoding="utf-8").splitlines()  # by rank, from 1
     values = np.array([float(x) for line in lines[7:-1] for x in line.split()])
     assert set(np.unique(values).tolist()) == {0.0, 1.0}
     assert float((values == 1.0).sum()) == volume  # at 1 A spacing, a cell is a cubic A
-    assert not (out / "pocket1.dx").exists()  # the wanderer has no pocket
+    assert not (out / "pocket2.dx").exists()  # the wanderer has no pocket
 
     # and the viewer scripts draw it at half of that one value, as a surface
     tcl = (out / "sites.tcl").read_text(encoding="utf-8")
     pml = (out / "sites.pml").read_text(encoding="utf-8")
     assert f"mol modstyle 0 top Isosurface {POCKET_LEVEL:g}" in tcl
-    assert f"isosurface pocket0, pocket0_map, {POCKET_LEVEL:g}" in pml
+    assert f"isosurface pocket1, pocket1_map, {POCKET_LEVEL:g}" in pml
     assert "isomesh density_mesh, density, 50" in pml  # the other maps keep their level
 
 
@@ -1075,7 +1075,21 @@ def test_the_table_and_the_csv_carry_both_measures(tmp_path, capsys):
     printed = capsys.readouterr().out
     with (out / "sites.csv").open(encoding="utf-8") as fh:
         reader = csv.DictReader(fh)
-        assert "dpa_A" in reader.fieldnames and "dca_A" in reader.fieldnames
+        # boonza cavity's columns first, in its order, then the site's own
+        assert reader.fieldnames[:11] == [
+            "rank",
+            "V",
+            "DCA",
+            "DCC",
+            "LVC",
+            "PVN",
+            "fill",
+            "centre_x",
+            "centre_y",
+            "centre_z",
+            "occupied",
+        ]
+        assert "DPA" in reader.fieldnames and "covered" not in reader.fieldnames
         rows = list(reader)
 
     # whether a synthetic groove holds a pocket is geometry on a knife edge --
@@ -1084,12 +1098,21 @@ def test_the_table_and_the_csv_carry_both_measures(tmp_path, capsys):
     # where there is a row to read it from.  The run returning 0 above is what
     # catches a measure that reaches one writer and not another.
     if rows:
-        assert "DCA" in printed and "DPA" in printed
+        assert "DCA" in printed and "DPA" in printed and "LVC" in printed
+        assert [r["rank"] for r in rows] == [str(k) for k in range(1, len(rows) + 1)]
         doc = json.loads((out / "sites.json").read_text(encoding="utf-8"))
-        scored = [v for v in doc["sites"] if "dca_A" in v]
-        assert scored and all("dpa_A" in v for v in scored)
-        best = min(rows, key=lambda r: float(r["dca_A"]))
-        assert float(best["dca_A"]) <= 4.0 and float(best["dpa_A"]) <= 4.0
+        scored = [v for v in doc["sites"] if "DCA" in v]
+        assert scored and all({"DCC", "LVC", "PVN", "fill", "DPA"} <= set(v) for v in scored)
+        best = min(rows, key=lambda r: float(r["DCA"]))
+        assert float(best["DCA"]) <= 4.0 and float(best["DPA"]) <= 4.0
+        for r in rows:  # fill is LVC and PVN's geometric mean, as in pockets.csv
+            assert float(r["fill"]) == pytest.approx(np.sqrt(float(r["LVC"]) * float(r["PVN"])),
+                                                     abs=1e-3)  # fmt: skip
+        # DCA is measured from the pocket's centre, which is the centre the table gives
+        for r, v in zip(rows, doc["sites"], strict=True):
+            # (sites.csv writes six significant figures)
+            assert [float(r[f"centre_{a}"]) for a in "xyz"] == pytest.approx(v["pocket_centre"],
+                                                                            abs=1e-3)  # fmt: skip
 
 
 def test_the_output_records_what_it_was_asked_for(tmp_path):

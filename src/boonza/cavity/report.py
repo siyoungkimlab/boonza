@@ -1,11 +1,26 @@
 """What a trajectory's pockets are, as a table and a PyMOL view.
 
-``pockets.csv``: one row per pocket, in ``rank`` order: occupancy (the share of
-frames it is in), its value and place under every traj.RANKINGS, scores,
-volumes, its best MD frame, the residues lining it (its core: those lining at
-least half its sites), the probe molecules at it in its best frame, and the
-pharmacophore hotspots in it (pharm.py: family, enrichment over bulk, distinct
-probe molecules).
+``pockets.csv``: one row per pocket, in ``rank`` order (COLUMNS):
+
+  rank        its place under ``--rank`` (traj.RANKINGS; p_max by default)
+  Vmax        its largest site over the frames, A^3 (what p_max is a function of
+              under volume200: p_max = 1 / (1 + exp(-0.1 sqrt(Vmax))))
+  Vmedian     the median volume of its sites, A^3 (over traj.MAX_MEDIAN_VOLUME a
+              pocket goes after every other, whatever its p)
+  p_max       its best frame's SiteScore as a probability, 1 / (1 + exp(-score))
+  <rank>      the value it is ranked by, when ``--rank`` is not p_max
+  md_frame    the MD frame to view it in: its medoid's, the frame frame_<rank>_md<F>
+              and sites_<rank> are written in (the top ``--top``), and the frame
+              LVC and PVN are measured in
+  DCA, DCC    with a holo ligand: its centre to the ligand's nearest heavy atom and
+              to the ligand's centroid, A (boonza.sites.dca, dcc; PPc is DCA < 4 A)
+  LVC, PVN    the share of the ligand's volume in its medoid site and of that site
+              within 2 A of the ligand (boonza.pockets.overlap.volume_overlap)
+  fill        sqrt(LVC x PVN)
+  centre_x/y/z  its centre, the mean centre of all its sites, in the run's fitted
+              frame (that of the frame files, apo and holo)
+  occupancy   the share of the analysed frames it is open in
+  core_residues  the residues lining at least half its sites
 
 ``view.pml`` (run from anywhere: it loads its files relative to itself), in the
 run's fitted frame:
@@ -14,10 +29,8 @@ run's fitted frame:
   beads           the protein's beads in the first frame (off at the start)
   pocket_<rank>   a group per pocket, holding
     site_<rank>     its medoid site, coloured by rank (the top 10 each its own
-                    colour, the rest grey), labelled with rank, occupancy, p90 (the
-                    90th percentile of its p over the frames it is open in), p
-                    (its best SiteScore as a probability) and the medoid's MD
-                    frame
+                    colour, the rest grey), labelled with rank, Vmax, occupancy
+                    and the medoid's MD frame, and with a holo ligand DCA and fill
     sites_<rank>    the site of every frame it is in, as small dots (off); the
                     file links each frame's points as site finding does, so
                     "show lines, sites_<rank>" draws how they connect
@@ -51,6 +64,10 @@ from pathlib import Path
 import numpy as np
 
 PROBE_NEAR = 3.0  # A
+#: pockets.csv's columns, in order; DCA to fill only with a holo ligand, and the value
+#: of --rank after p_max when that is another ranking
+COLUMNS = ("rank", "Vmax", "Vmedian", "p_max", "md_frame", "DCA", "DCC", "LVC", "PVN",
+           "fill", "centre_x", "centre_y", "centre_z", "occupancy", "core_residues")  # fmt: skip
 #: pharmacophore colours, by boonza.pharmacophore.CODES
 PHARM_COLORS = {"DON": "skyblue", "ACC": "salmon", "CAT": "blue", "ANI": "red",
                 "ARO": "orange", "HYD": "green"}  # fmt: skip
@@ -161,8 +178,8 @@ def write(out, model: str, pockets, n_frames: int, every: int, system, ids, coor
     view.dms, boonza's for_viewing), atom for atom as ``system``, for the frames' bonds.
     ``holo``, ``holo_ligand``, ``ligand``: a holo structure superposed on the run, its
     ligand's selection and that ligand's heavy atoms there: every pocket is measured
-    against it -- PPc at its centre, MOc, LVC and PVN of its medoid site -- and by the
-    share of its frames whose site is PPc-right (frames_PPc).  ``apo_format``,
+    against it -- DCA and DCC from its centre, LVC, PVN and fill of its medoid site.
+    ``apo_format``,
     ``holo_format``: what apo and holo (with its ligand) are written as, their inputs'
     own (pockets.cli.structure_format), so an MAE keeps its bond orders.
     ``max_median_volume``: pockets of median volume over this many A^3 go last under
@@ -176,7 +193,7 @@ def write(out, model: str, pockets, n_frames: int, every: int, system, ids, coor
     from .pharm import assign
     from .presets import preset
     from .structure import _against
-    from .traj import MAX_MEDIAN_VOLUME, RANKINGS, ranked
+    from .traj import MAX_MEDIAN_VOLUME, ranked
 
     if max_median_volume is None:
         max_median_volume = MAX_MEDIAN_VOLUME
@@ -192,10 +209,6 @@ def write(out, model: str, pockets, n_frames: int, every: int, system, ids, coor
     t0 = perf_counter()
     summaries = {id(p): p.summary(n_frames) for p in pockets}
     pockets = ranked(pockets, summaries, rank, max_median_volume)
-    places = {}
-    for name in RANKINGS:
-        order = ranked(pockets, summaries, name, max_median_volume)
-        places[name] = {id(p): k for k, p in enumerate(order, 1)}
     timing = {} if timing is None else timing
     timing.update(ranking=perf_counter() - t0, ligand=0.0)
     spacing = preset(model)["spacing"]
@@ -213,39 +226,38 @@ def write(out, model: str, pockets, n_frames: int, every: int, system, ids, coor
         if len(pids):
             d2 = ((pcoords[f][:, None] - site.xyz[None]) ** 2).sum(-1).min(1)
             near = np.isin(pres, np.unique(pres[d2 <= PROBE_NEAR**2]))
-        probe_names = sorted({str(system.residues["name"][r]).strip() for r in pres[near]})
         mine = owned[k - 1]
-        rows.append({"rank": k, "occupancy": round(s["occupancy"], 3), "frames": s["frames"],
-                     **{name: round(s[name], 3) for name in RANKINGS if name != "occupancy"},
-                     **{f"rank_{name}": places[name][id(p)] for name in RANKINGS},
-                     "best_score": round(s["best_score"], 3),
-                     "mean_score": round(s["mean_score"], 3),
-                     "median_volume": s["median_volume"], "max_volume": s["max_volume"],
-                     "md_frame": f * every, "best_md_frame": p.best.frame * every,
-                     **{f"centre_{a}": round(float(v), 2)
-                        for a, v in zip("xyz", centre, strict=True)},
-                     "core_residues": _residue_names(system, p.core),
-                     "probes_at_md_frame": " ".join(probe_names),
-                     "hotspots": "; ".join(f"{CODES[h.family]} x{h.enrichment:.0f} "
-                                           f"({h.ligands} probes)" for h in mine)})  # fmt: skip
+        row = {
+            "rank": k,
+            "Vmax": round(s["max_volume"], 1),
+            "Vmedian": round(s["median_volume"], 1),
+            "p_max": round(s["p_max"], 3),
+        }
+        if rank not in ("p_max", "occupancy"):
+            row[rank] = round(s[rank], 3)
+        row["md_frame"] = f * every
         verdict = ""
         if ligand is not None:
-            from ..pockets.overlap import ppc
+            from ..sites import dca, dcc
 
             t1 = perf_counter()
-            m = {**_against(site, spacing, ligand), "PPc": ppc(centre[None], ligand)}
-            per_frame = p.per_frame_best().values()
-            rows[-1].update(
-                {
-                    **m,
-                    "frames_PPc": round(float(np.mean([ppc(x.xyz, ligand) for x in per_frame])), 3),
-                }
-            )
-            verdict = f"{' PPc' if m['PPc'] else ''}{' MOc' if m['MOc'] else ''} LVC {m['LVC']:.2f}"
+            m = _against(site, spacing, ligand)
+            dist = {
+                "DCA": round(dca(centre[None], ligand), 2),
+                "DCC": round(dcc(centre[None], ligand), 2),
+            }
+            fill = round(float(np.sqrt(m["LVC"] * m["PVN"])), 3)
+            row.update({**dist, "LVC": m["LVC"], "PVN": m["PVN"], "fill": fill})
+            verdict = f" DCA {dist['DCA']:.1f} fill {fill:.2f}"
             timing["ligand"] += perf_counter() - t1
+        row.update({**{f"centre_{a}": round(float(v), 2)
+                       for a, v in zip("xyz", centre, strict=True)},
+                    "occupancy": round(s["occupancy"], 3),
+                    "core_residues": _residue_names(system, p.core)})  # fmt: skip
+        rows.append(row)
         if top is not None and k > top:
             continue
-        label = (f"{k} occ {s['occupancy']:.2f} p90 {s['p_q90_open']:.2f} p {s['p_max']:.2f} "
+        label = (f"{k} Vmax {s['max_volume']:.0f} occ {s['occupancy']:.2f} "
                  f"md frame {f * every}{verdict}")  # fmt: skip
         drawn.append((k, label, centre))
         frame = _drawable(view_system or system, ids, coords[f])

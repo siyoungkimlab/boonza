@@ -1151,7 +1151,7 @@ def _sites(args) -> int:
                 scored[k] = (philic, score, boonza.site_score(site, maps, DSCORE)[0])
     known = {}
     if args.holo:  # a crystal structure of the same protein with something bound
-        from boonza.sites import DCA_HIT, coverage, dca, dcc, dpa, known_ligand
+        from boonza.sites import DCA_HIT, dca, dcc, dpa, known_ligand
 
         # the frame the sites are measured in, which is the first run's own
         # system where no reference was given
@@ -1160,16 +1160,34 @@ def _sites(args) -> int:
         print(f"{Path(args.holo).name}: {how['ligand']}, {how['atoms']} heavy atoms, chain "
               f"{how['chain']}; its backbone fits this run's to {how['fit_rmsd']:.2f} A "
               f"over {how['paired']} residues")  # fmt: skip
+        from boonza.pockets.overlap import grid_pocket, volume_overlap
+
         for k, site in enumerate(found):
-            known[k] = (dca(site, lig), dcc(site, lig), coverage(site, lig), dpa(site, lig))
-        hit = [k for k, (d, *_) in known.items() if d <= DCA_HIT]
-        best = max(known, key=lambda k: known[k][2], default=None)
+            # LVC and PVN as boonza cavity measures a pocket: the site's cells as cubes
+            pts = site.pocket_points()
+            vol = (
+                volume_overlap(grid_pocket(pts, site.grid_spacing), lig)
+                if len(pts)
+                else {"ligand_volume_covered": 0.0, "pocket_volume_near_ligand": 0.0}
+            )
+            lvc = round(vol["ligand_volume_covered"], 3)
+            pvn = round(vol["pocket_volume_near_ligand"], 3)
+            known[k] = {
+                "DCA": dca(site, lig),
+                "DCC": dcc(site, lig),
+                "LVC": lvc,
+                "PVN": pvn,
+                "fill": round(float(np.sqrt(lvc * pvn)), 3),
+                "DPA": dpa(site, lig),
+            }
+        hit = [k for k, m in known.items() if m["DCA"] <= DCA_HIT]
+        best = max(known, key=lambda k: known[k]["LVC"], default=None)
         if hit:
-            print(f"  site {hit[0]} is that ligand's, by DCA: its centre is "
-                  f"{known[hit[0]][0]:.1f} A from the nearest of its atoms")  # fmt: skip
-        elif best is not None and known[best][2] > 0:
-            print(f"  no site's centre is within {DCA_HIT:g} A of it; site {best} covers the "
-                  f"most of it, {100 * known[best][2]:.0f}%")  # fmt: skip
+            print(f"  site {hit[0] + 1} is that ligand's, by DCA: its centre is "
+                  f"{known[hit[0]]['DCA']:.1f} A from the nearest of its atoms")  # fmt: skip
+        elif best is not None and known[best]["LVC"] > 0:
+            print(f"  no site's centre is within {DCA_HIT:g} A of it; site {best + 1} covers the "
+                  f"most of its volume, {100 * known[best]['LVC']:.0f}% (LVC)")  # fmt: skip
         else:
             print("  no site is anywhere near it: nothing found what the crystal shows")
     rates = {}
@@ -1180,7 +1198,7 @@ def _sites(args) -> int:
                                            temperature=args.temperature,
                                            hysteresis=args.hysteresis)  # fmt: skip
             except ValueError as e:
-                print(f"site {k}: no rates ({e})")
+                print(f"site {k + 1}: no rates ({e})")
     pooled = any(site.runs > 1 for site in found)
 
     def header() -> str:
@@ -1199,14 +1217,15 @@ def _sites(args) -> int:
         if rates:
             out += [f"{'exits':>5}", f"{'stay_ns':>7}", f"{'dG':>6}", f"{'KD_mM':>9}"]
         if known:
-            out += [f"{'DCA':>6}", f"{'DPA':>6}", f"{'DCC':>6}", f"{'covers':>6}"]
+            out += [f"{'DCA':>6}", f"{'DCC':>6}", f"{'LVC':>5}", f"{'PVN':>5}", f"{'fill':>5}",
+                    f"{'DPA':>6}"]  # fmt: skip
         return " ".join([*out, "centre"])
 
     def row(k: int, site) -> str:
         """Everything measured about one site, in one line: how often it was held,
         the pocket it sits in, what that pocket asks for, and how fast it fills
         and empties."""
-        out = [f"{k:4d}", f"{100 * site.occupancy:7.1f}%",
+        out = [f"{k + 1:4d}", f"{100 * site.occupancy:7.1f}%",
                f"{(f'{site.volume:.0f} A^3' if site.volume else '-'):>9}",
                _cell(site.burial if site.volume else None, "6.2f")]  # fmt: skip
         if scored:
@@ -1220,14 +1239,11 @@ def _sites(args) -> int:
             out += [_cell(r and r.events, "5d"), _cell(r and r.residence_ns, "7.1f"),
                     _cell(r and r.dG, "+6.2f"), _cell(r and 1e3 * r.KD, "9.1e")]  # fmt: skip
         if known:
-            d, c, cover, pk = known.get(k, (None, None, None, None))
-            out += [
-                _cell(d, "6.1f"),
-                _cell(pk, "6.1f"),
-                _cell(c, "6.1f"),
-                (f"{100 * cover:5.0f}%" if cover is not None else _cell(None, "6.1f")),
-            ]
-        return " ".join([*out, " ".join(f"{x:7.1f}" for x in site.center)])
+            m = known.get(k, {})
+            out += [_cell(m.get("DCA"), "6.1f"), _cell(m.get("DCC"), "6.1f"),
+                    _cell(m.get("LVC"), "5.2f"), _cell(m.get("PVN"), "5.2f"),
+                    _cell(m.get("fill"), "5.2f"), _cell(m.get("DPA"), "6.1f")]  # fmt: skip
+        return " ".join([*out, " ".join(f"{x:7.1f}" for x in site.pocket_center())])
 
     print(header())
     for k, site in enumerate(found):
@@ -1245,7 +1261,7 @@ def _sites(args) -> int:
     if rates:  # the table has the rate a site is read by; this is the rest of it
         print()
         for rate in rates.values():
-            print(rate.summary())
+            print(rate.summary(number=rate.site + 1))
     if args.features:
         print(f"\n{len(spots)} hotspots: what a pocket asks for, and how many molecules agree")
         placed = 0
@@ -1254,7 +1270,7 @@ def _sites(args) -> int:
             if not near:
                 continue
             placed += 1
-            print(f"  site {k}:")
+            print(f"  site {k + 1}:")
             for h in near[:5]:
                 print(f"    {h.family:12s} {h.ligands:3d} ligands, {h.enrichment:6.0f}x bulk, "
                       f"radius {h.radius:.1f} A")  # fmt: skip
@@ -1280,7 +1296,9 @@ def _sites(args) -> int:
                "interval_ns": args.interval_ns, "ligand": args.ligandsel,
                "settings": _sites_settings(args, found), "sites": []}  # fmt: skip
         for k, site in enumerate(found):
-            doc["sites"].append({"center": site.center.tolist(), "occupancy": site.occupancy,
+            doc["sites"].append({"rank": k + 1, "center": site.center.tolist(),
+                                 "pocket_centre": site.pocket_center().tolist(),
+                                 "occupancy": site.occupancy,
                                  "copy_frames": site.copy_frames, "volume": site.volume,
                                  "burial": site.burial,
                                  "runs": site.runs, "copies": site.copies,
@@ -1290,9 +1308,7 @@ def _sites(args) -> int:
                 philic, score, drug = scored[k]
                 doc["sites"][k].update({"philic": philic, "score": score, "dscore": drug})
             if k in known:
-                d, c, cover, pk = known[k]
-                doc["sites"][k].update({"dca_A": d, "dcc_A": c, "covered": cover,
-                                        "dpa_A": pk})  # fmt: skip
+                doc["sites"][k].update(known[k])
         for rate in rates.values():
             doc["sites"][rate.site].update(
                 {"dG": rate.dG, "dG_interval": list(rate.dG_interval), "KD": rate.KD,
@@ -1323,7 +1339,7 @@ def _sites(args) -> int:
                 # occupancy.dx is there for how hot each cell is.
                 mask = np.zeros(found.occupancy.counts.size)
                 mask[site.cells] = 1.0
-                shape.write_dx(out / f"pocket{k}.dx", mask.reshape(found.occupancy.dims))
+                shape.write_dx(out / f"pocket{k + 1}.dx", mask.reshape(found.occupancy.dims))
                 pockets += 1
         extra = " and the feature maps" if spots else ""
         where = ("sites.json, sites.csv, rmsd.csv, density.dx"
@@ -1333,7 +1349,7 @@ def _sites(args) -> int:
         if shape is not None and pockets:
             from boonza.sites import POCKET_LEVEL
 
-            print(f"  pocket0.dx..pocket{pockets - 1}.dx are masks of the pockets, one value "
+            print(f"  pocket<rank>.dx ({pockets} of them) are masks of the pockets, one value "
                   f"inside each: draw them at {POCKET_LEVEL:g}\n  for the whole volume that was "
                   "reported, which is what sites.pml and sites.tcl do")  # fmt: skip
         boonza.write_viewer_scripts(out, found.sites)
@@ -1342,13 +1358,21 @@ def _sites(args) -> int:
 
 
 #: The columns of sites.csv, and the key each one takes from sites.json.  Every
-#: number the three printed tables hold is here, with the units in the name
-#: where the printed line carries them in its text.
-_SITE_COLUMNS = (("site", "site"), ("occupied", "occupancy"), ("of_pool", "copy_frames"),
-                 ("pocket_A3", "volume"), ("burial", "burial"), ("philic", "philic"),
+#: number the three printed tables hold is here.  The first ones are boonza cavity's
+#: (pockets.csv), with its names, order and meaning: rank (1 = first under --rank), the
+#: pocket's volume (V, A^3), with a holo ligand DCA and DCC (A, from the pocket's centre),
+#: LVC, PVN and fill (boonza.pockets.overlap, the pocket's cells as cubes), the pocket's
+#: centre, and how often the site is held (occupied: the share of frames a probe sits in
+#: it, where cavity's occupancy is the share a pocket is open in).  The rest are the
+#: site's own, with units in the name where the printed line carries them in its text.
+_SITE_COLUMNS = (("rank", "rank"), ("V", "volume"), ("DCA", "DCA"), ("DCC", "DCC"),
+                 ("LVC", "LVC"), ("PVN", "PVN"), ("fill", "fill"),
+                 ("centre_x", "centre_x"), ("centre_y", "centre_y"), ("centre_z", "centre_z"),
+                 ("occupied", "occupancy"), ("DPA", "DPA"), ("of_pool", "copy_frames"),
+                 ("burial", "burial"), ("philic", "philic"),
                  ("score", "score"), ("Dscore", "dscore"), ("runs", "runs"),
                  ("copies", "copies"), ("arrivals", "arrivals"), ("spread", "spread"),
-                 ("x", "x"), ("y", "y"), ("z", "z"), ("interval_ns", "interval_ns"),
+                 ("interval_ns", "interval_ns"),
                  ("dG_kcal", "dG"), ("dG_low", "dG_low"), ("dG_high", "dG_high"),
                  ("KD_mM", "KD_mM"), ("k_on_per_M_per_ns", "k_on"), ("k_off_per_ns", "k_off"),
                  ("residence_ns", "residence_ns"), ("departures", "departures"),
@@ -1356,9 +1380,7 @@ _SITE_COLUMNS = (("site", "site"), ("occupied", "occupancy"), ("of_pool", "copy_
                  ("unbound_ns", "unbound_ns"), ("concentration_mM", "concentration_mM"),
                  ("bound_frac_frames", "occupancy_from_frames"),
                  ("bound_frac_rates", "occupancy_from_rates"),
-                 ("rates_agree", "consistent"),
-                 ("dca_A", "dca_A"), ("dpa_A", "dpa_A"), ("dcc_A", "dcc_A"),
-                 ("covered", "covered"))  # fmt: skip
+                 ("rates_agree", "consistent"))  # fmt: skip
 
 
 def _sites_settings(args, found) -> dict:
@@ -1415,8 +1437,9 @@ def _write_sites_csv(path, sites, interval_ns=None) -> None:
         writer = csv.writer(f)
         writer.writerow([name for name, _ in _SITE_COLUMNS])
         for k, site in enumerate(sites):
-            row = {**site, "site": k, "interval_ns": interval_ns}
-            row.update(zip("xyz", site["center"], strict=True))
+            row = {**site, "rank": k + 1, "interval_ns": interval_ns}
+            row.update(zip(("centre_x", "centre_y", "centre_z"), site["pocket_centre"],
+                           strict=True))  # fmt: skip
             low, high = site.get("dG_interval") or (None, None)
             row.update(dG_low=low, dG_high=high)
             # the rates are printed in mM, where they are read in M: say which

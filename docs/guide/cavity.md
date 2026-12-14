@@ -106,9 +106,8 @@ boonza cavity traj --workdir run/md_solute --model martini3 -o cavity/ --every 5
 With `--holo` (and `--holo-ligand`, `--holo-top`, `--holo-fit`, as in
 `boonza pockets traj`) a holo structure's ligand is carried onto the run's
 first fitted frame, which every frame is fitted on, and each pocket is scored
-against it: PPc at the pocket's centre, MOc, LVC and PVN of its medoid site,
-and the share of its frames whose site is PPc-right (`frames_PPc`). The view shows the holo
-structure (off at the start) and the ligand.
+against it: DCA and DCC from the pocket's centre, and LVC, PVN and fill of its
+medoid site. The view shows the holo structure (off at the start) and the ligand.
 
 Every analysed frame is made whole and fitted on the backbone (the probe chain
 `LIG` is never part of the protein), and its sites are found under the preset,
@@ -139,12 +138,27 @@ Pockets are ordered by `--rank`: the best frame's p (`p_max`, the default; with
 volume200, the pocket's largest site), the 90th percentile of p over the frames a
 pocket is open in (`p_q90_open`, as `boonza pockets` ranks), its mean while open, its mean over every frame
 (occupancy x the mean while open), occupancy x the best, the 90th percentile
-over every frame (closed frames as 0), or occupancy;
-`pockets.csv` has every one of them and each pocket's place under each, with
-the pocket's occupancy, volumes, centre (`centre_x/y/z`), the MD frame it is
-drawn in (`md_frame`, its medoid's) and its best-scoring frame
-(`best_md_frame`), lining residues, the probes at it in that frame and the
-probes' pharmacophore hotspots in it.
+over every frame (closed frames as 0), or occupancy. The run prints the first
+five pockets under each.
+
+`pockets.csv` has a row per pocket, in that order:
+
+| column | what it is |
+|---|---|
+| `rank` | its place under `--rank`, from 1 |
+| `Vmax` | its largest site over the frames, Å³; with volume200, p_max = 1 / (1 + exp(−0.1 √Vmax)), so the default order is Vmax's |
+| `Vmedian` | the median volume of its sites, Å³; over `--max-median-volume` (1000) a pocket goes after every other |
+| `p_max` | its best frame's SiteScore as a probability |
+| (the `--rank` value) | when `--rank` is not `p_max`, the value it is ranked by |
+| `md_frame` | the MD frame to view it in: its medoid's, which `frame_<rank>_md<md_frame>` and `sites_<rank>.pdb` are written in (the top `--top`), and in which LVC and PVN are measured |
+| `DCA`, `DCC` | with `--holo`: its centre to the ligand's nearest heavy atom and to the ligand's centroid, Å (PPc is DCA < 4 Å) |
+| `LVC`, `PVN`, `fill` | with `--holo`: the share of the ligand's volume in its medoid site, the share of that site within 2 Å of the ligand, and √(LVC × PVN) |
+| `centre_x/y/z` | its centre, the mean centre of all its sites, in the run's fitted frame (that of the frame files, the apo and the holo) |
+| `occupancy` | the share of the analysed frames it is open in |
+| `core_residues` | the residues lining at least half its sites |
+
+`boonza sites` writes the same columns first in `sites.csv`, with the same names
+and meaning.
 
 The hotspots are `boonza.pharmacophore`'s: the probe beads typed into
 families, each family's density over every frame against bulk, the regions at

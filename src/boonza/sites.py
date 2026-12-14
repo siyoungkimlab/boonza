@@ -1330,16 +1330,16 @@ def write_viewer_scripts(directory, sites, level: float = 50.0) -> list[Path]:
         "set boonza_here [file dirname [file normalize [info script]]]",
         'if {[info script] ne ""} { cd $boonza_here }',
     ]
-    for k in range(len(sites)):  # each site's own pocket: enclosed, against the protein
-        if not (d / f"pocket{k}.dx").is_file():
+    for n in range(1, len(sites) + 1):  # each site's own pocket, by rank: enclosed
+        if not (d / f"pocket{n}.dx").is_file():
             continue
-        pml += [f"load {file(f'pocket{k}.dx')}, pocket{k}_map",
-                f"isosurface pocket{k}, pocket{k}_map, {POCKET_LEVEL:g}",
-                f"color {'orange' if k % 2 == 0 else 'marine'}, pocket{k}",
-                f"set transparency, 0.4, pocket{k}"]  # fmt: skip
-        tcl += [f"mol new {file(f'pocket{k}.dx')} type dx waitfor all",
+        pml += [f"load {file(f'pocket{n}.dx')}, pocket{n}_map",
+                f"isosurface pocket{n}, pocket{n}_map, {POCKET_LEVEL:g}",
+                f"color {'orange' if n % 2 == 1 else 'marine'}, pocket{n}",
+                f"set transparency, 0.4, pocket{n}"]  # fmt: skip
+        tcl += [f"mol new {file(f'pocket{n}.dx')} type dx waitfor all",
                 f"mol modstyle 0 top Isosurface {POCKET_LEVEL:g} 0 0 1 1 1",
-                f"mol rename top pocket{k}"]  # fmt: skip
+                f"mol rename top pocket{n}"]  # fmt: skip
     if (d / "occupancy.dx").is_file():  # every pocket at once, and the bulk with it
         pml += [f"load {file('occupancy.dx')}, occupancy",
                 f"isomesh occupancy_mesh, occupancy, {level:g}",
@@ -1368,17 +1368,17 @@ def write_viewer_scripts(directory, sites, level: float = 50.0) -> list[Path]:
         tcl += [f"mol new {file('hotspots.pdb')} waitfor all",
                 "mol modstyle 0 top VDW 0.3 12", "mol rename top hotspots"]  # fmt: skip
     tcl += ["draw materials on", "draw color red"]
-    for k, site in enumerate(sites):
+    for n, site in enumerate(sites, 1):  # by rank, as sites.csv numbers them
         x, y, z = (round(float(v), 2) for v in site.center)
         held = 100 * site.occupancy
-        pml += [f"# site {k}: {held:.1f}% of frames, {site.copies} copies",
-                f"pseudoatom site{k}, pos=[{x}, {y}, {z}], label=site{k}",
-                f"show spheres, site{k}", f"color red, site{k}",
-                f"select around{k}, byres (polymer within 6 of site{k})"]  # fmt: skip
-        tcl += [f"# site {k}: {held:.1f}% of frames, {site.copies} copies",
+        pml += [f"# site {n}: {held:.1f}% of frames, {site.copies} copies",
+                f"pseudoatom site{n}, pos=[{x}, {y}, {z}], label=site{n}",
+                f"show spheres, site{n}", f"color red, site{n}",
+                f"select around{n}, byres (polymer within 6 of site{n})"]  # fmt: skip
+        tcl += [f"# site {n}: {held:.1f}% of frames, {site.copies} copies",
                 f"draw sphere {{{x} {y} {z}}} radius 1.5 resolution 20"]  # fmt: skip
     if len(sites):
-        pml += ["deselect", "orient around0", "zoom around0, 4"]
+        pml += ["deselect", "orient around1", "zoom around1, 4"]
     (d / "sites.pml").write_text("\n".join(pml) + "\n", encoding="utf-8")
     (d / "sites.tcl").write_text("\n".join(tcl) + "\n", encoding="utf-8")
     return [d / "sites.pml", d / "sites.tcl"]
