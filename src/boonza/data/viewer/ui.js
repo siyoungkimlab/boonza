@@ -1677,6 +1677,8 @@ export function setupUI(app) {
       { label: "Protein Builder", run: () => openDock("protein"), checked: () => !$("ldock").hidden && dockTab === "protein" },
       { label: "Membrane Builder…", run: () => membranePanel(), checked: () => !!panels.membrane },
       { label: "Clean Up Geometry", run: cleanUp },
+      { label: "Join Overlapping Pieces", run: joinPieces, off: () => !app.currentModel()?.topo?.overlaps },
+      { label: "Turn About Helix Axis", run: () => helixBar(), checked: () => !$("helixbar").hidden },
       "-",
       { label: "Superpose Models…", run: () => alignPanel(), off: () => app.live().length < 2 },
     ],
@@ -3096,6 +3098,7 @@ export function setupUI(app) {
     markBuilderH();  // a selection of its own brings its hydrogens out, in the Builder
     markCharge();
     refreshProteinBuilder();
+    if (!$("helixbar").hidden) helix.refresh();
     ramaRefresh?.();
     footerEdit();
     footerSmiles();
@@ -4321,6 +4324,133 @@ export function setupUI(app) {
     if (out) app.message(`cleaned up ${out.molecules} molecule${out.molecules === 1 ? "" : "s"} (${out.forcefield})`);
   }
 
+  // a molecule drawn in pieces, each capped with the next one's first atoms: the caps go
+  // and the pieces are bonded where they sat on each other.  A backbone that runs
+  // through the joins is found then, and drawn as a cartoon
+  async function joinPieces() {
+    const m = actingModel();
+    if (!m) return;
+    const had = (m.topo.strands || []).length;
+    const out = await serverEdit(m, "api/edit", { op: "join" });
+    if (!out) return;
+    const strands = m.topo.strands || [];
+    const ids = [...new Set(strands.flatMap(run => run.map(([t]) => t)))];
+    const ribbon = m.reps.some(r => app.isRibbon(r) && ids.some(a => r.mask[a]));
+    // in the colour of the molecule's carbons, as the ribbon it would have opened with
+    const carbon = m.reps.map(r => /^element\/(.+)$/.exec(r.color || "")?.[1]).find(Boolean);
+    if (ids.length && !ribbon) addRep([[m, ids]], { style: "cartoon", color: carbon || "element", label: "backbone" });
+    app.message(`joined ${out.molecules[0]} overlapping pieces into ${out.molecules[1] === 1 ? "one molecule" : out.molecules[1] + " molecules"} `
+      + `(${out.joined} doubled atoms and their hydrogens removed)`
+      + (strands.length > had ? ": its backbone is drawn as a cartoon" : "") + ". Undo puts the pieces back.");
+  }
+
+  // a helix turned about its own axis, and moved along it: which side chains face a
+  // partner, and the register, with the helix left where it lies (Build | Turn About
+  // Helix Axis).  Two sliders at the bottom middle of the view, as a bond's Rotate
+  // wheel is at its corner.  The selected atoms' molecules move, or the whole current
+  // model; the axis is the server's, read from the trace.  A slider says how far the
+  // molecule is from where it stood when the bar opened; while it is dragged the atoms
+  // are turned here, and the server moves them (one step for Undo) when it is let go
+  const helix = { aim: null, done: [0, 0], drag: null, pos: null, asked: 0, busy: false };
+  function helixBar(show = $("helixbar").hidden) {
+    const bar = $("helixbar");
+    bar.hidden = !show;
+    bar.innerHTML = "";
+    helix.aim = helix.drag = null;
+    if (!show) return;
+    const slider = (max, step) => el("input", { type: "range", min: -max, max, step, value: 0, disabled: true });
+    const number = () => el("input", { className: "num", value: "0", disabled: true });
+    const turn = slider(180, 1), slide = slider(15, 0.1), deg = number(), len = number();
+    turn.title = "turn about the helix axis: + is clockwise seen from the N terminus";
+    slide.title = "move along the helix axis: + is toward the C terminus";
+    const note = el("span", { className: "note" });
+    const zero = button("0", () => { turn.value = slide.value = 0; show2(); commit(); });
+    zero.title = "back to where it stood when this opened";
+    const close = button("✕", () => helixBar(false));
+    const show2 = () => { deg.value = `${+turn.value}`; len.value = `${+slide.value}`; };
+    // the turn and the slide, from where the drag began, about the axis as it was aimed
+    const preview = () => {
+      const g = helix.aim;
+      if (!g) return;
+      const m = g.model;
+      if (!helix.drag) helix.drag = { base: m.pos.slice(), from: helix.done.slice() };
+      const p = helix.drag.base, out = p.slice(), u = g.axis, c = g.centre;
+      const t = (+turn.value - helix.drag.from[0]) * Math.PI / 180, cs = Math.cos(t), sn = Math.sin(t);
+      const d = +slide.value - helix.drag.from[1];
+      for (const a of g.atoms) {
+        const v = [0, 1, 2].map(k => p[3 * a + k] - c[k]);
+        const dot = u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+        const cr = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+        for (let k = 0; k < 3; k++) out[3 * a + k] = c[k] + v[k] * cs + cr[k] * sn + u[k] * dot * (1 - cs) + d * u[k];
+      }
+      m.pos = out;
+      app.rebuild();
+    };
+    const commit = async () => {
+      const g = helix.aim;
+      if (!g) return;
+      const m = g.model, want = [+turn.value, +slide.value];
+      const degrees = want[0] - helix.done[0], along = +(want[1] - helix.done[1]).toFixed(3);
+      const back = helix.drag;
+      helix.drag = null;
+      if (!degrees && !along) return;
+      helix.busy = true;  // the reload it brings is this turn, not someone else's move
+      let out;
+      try { out = await serverEdit(m, "api/turn_helix", { atoms: g.picked, degrees, slide: along }, false); }
+      finally { helix.busy = false; }
+      if (!out) {  // refused: the atoms and the sliders go back
+        if (back) { m.pos = back.base; app.rebuild(); }
+        [turn.value, slide.value] = helix.done; show2();
+        return;
+      }
+      helix.done = want;
+      app.message(`${g.picked.length ? "the selected atoms' molecules" : m.name}: `
+        + `${degrees ? `turned ${degrees}° about the helix axis` : ""}${degrees && along ? ", " : ""}`
+        + `${along ? `moved ${along} Å along it` : ""}. Undo puts it back.`);
+      await aim(true);
+    };
+    // what would move, and about which axis: asked again when the selection changes, and
+    // the sliders start from 0 again when the atoms are not where the last turn left them
+    const aim = async (kept = false) => {
+      if (helix.busy) return;
+      const m = actingModel(), mine = ++helix.asked;
+      let g = null, why = "";
+      if (!m || !m.topo.editable) why = m ? `${m.name} cannot be edited` : "no model";
+      else {
+        const picked = app.selected(m);
+        try { g = { ...await app.post("api/helix_axis", { m: m.index, atoms: picked }), model: m, picked }; }
+        catch (e) { why = e.message; }
+      }
+      if (mine !== helix.asked || bar.hidden) return;
+      const same = g && helix.aim && g.model === helix.aim.model && g.atoms.length === helix.aim.atoms.length
+        && `${g.picked}` === `${helix.aim.picked}` && g.model.pos === helix.pos;
+      if (!(kept || same)) { helix.done = [0, 0]; turn.value = slide.value = 0; show2(); }
+      helix.aim = g;
+      helix.pos = g ? g.model.pos : null;
+      for (const x of [turn, slide, deg, len, zero]) x.disabled = !g;
+      note.textContent = g ? `${g.picked.length ? "selected molecules" : g.model.name}: ${g.atoms.length} atoms, `
+        + `axis from ${g.trace} trace atoms` : why;
+      note.title = g ? `helix radius ${g.radius} Å. Select four or more residues of one helix to use that helix's axis`
+        : why;
+    };
+    helix.refresh = () => aim();
+    for (const [s, n] of [[turn, deg], [slide, len]]) {
+      s.oninput = () => { show2(); preview(); };
+      s.onchange = commit;
+      s.onpointerdown = () => { if (helix.aim && helix.aim.model.pos !== helix.pos) aim(); };
+      n.onkeydown = e => {
+        if (e.key !== "Enter") return;
+        const v = parseFloat(n.value);
+        if (!Number.isFinite(v)) { app.message("a number", true); show2(); return; }
+        s.value = Math.max(+s.min, Math.min(+s.max, v)); show2(); commit();
+      };
+    }
+    bar.append(el("span", { className: "what" }, "Helix turn"), turn, deg, el("span", { className: "what" }, "°"),
+               el("span", { className: "what" }, "slide"), slide, len, el("span", { className: "what" }, "Å"),
+               zero, note, close);
+    aim();
+  }
+
   // the selected residues, as the Protein Builder says them
   function selectedResidues() {
     const out = [];
@@ -5263,6 +5393,13 @@ export function setupUI(app) {
   // order, and that is the quickest and the exact way to fit them
   const PAIRED = { ca: cg => (cg ? "name BB GC" : "protein and name CA"),
                    backbone: cg => (cg ? "name BB" : "protein and backbone") };
+  // a model whose backbone was found from its bonds (a peptide mimic that is one ligand
+  // residue: no alpha carbons, no sequence): the atoms of it that stand where alpha
+  // carbons would, as a selection -- what it is superposed on.  Else null
+  const alphaLike = m => {
+    const ids = (m.topo.alphas || []).flat();
+    return ids.length && !m.topo.residues.kind.some(k => k) ? `index ${ids.join(" ")}` : null;
+  };
   async function alignPicked(ref, method, atoms = null) {
     const mobiles = app.live().filter(m => pickedModels.has(m.index) && m !== ref);
     const done = [], failed = [];
@@ -5271,7 +5408,11 @@ export function setupUI(app) {
       for (const m of mobiles) {
         try {
           const how = atoms ? { sel: PAIRED[atoms](m.topo.cg), ref_sel: PAIRED[atoms](ref.topo.cg) } : {};
-          const out = await app.post("api/align", { m: m.index, ref: ref.index, method, ...how, ref_frame: app.frameOf(ref) });
+          // a backbone found from bonds has neither: the atoms of it that stand for alpha carbons
+          if (atoms) Object.assign(how, { sel: alphaLike(m) || how.sel, ref_sel: alphaLike(ref) || how.ref_sel });
+          // no sequence to align on either side: by structure, on what stands for the alpha carbons
+          const by = !atoms && method === "matchmaker" && (alphaLike(m) || alphaLike(ref)) ? "cealign" : method;
+          const out = await app.post("api/align", { m: m.index, ref: ref.index, method: by, ...how, ref_frame: app.frameOf(ref) });
           // drawn once, after the last: drawing after each one builds the whole scene
           // again every time, which was all of the wait (forty models: half a minute)
           await app.reloadModel(m, false, null, true);
@@ -6709,25 +6850,38 @@ export function setupUI(app) {
         if (ranges.length) parts.push(`resid ${ranges.join(" ")}`);
         if (kind !== "cealign") {
           const at = atoms.value;
-          parts.push(at === "heavy" ? "not hydrogen" : at === "backbone" ? (m.topo.cg ? "name BB" : "backbone")
+          // a backbone found from bonds: the atoms of it that stand where alpha carbons would
+          const own = at === "heavy" ? null : alphaLike(m);
+          parts.push(own ? `(${own})` : at === "heavy" ? "not hydrogen" : at === "backbone" ? (m.topo.cg ? "name BB" : "backbone")
             : m.topo.cg ? "name BB GC" : "name CA");
         }
         return parts.join(" and ");
       };
+      // neither a sequence nor residues to pair in a backbone found from bonds
+      const bare = () => [a, b].some(s => alphaLike(state.models[+s.model.value]));
       const restricted = s => !!(s.sel.value.trim() || s.residues.value.trim());
       // matchmaker takes whole chains: a residue range or a selection fits matched residues instead
-      const how = () => method.value === "matchmaker" && (restricted(a) || restricted(b)) ? "superpose" : method.value;
+      const how = () => {
+        const kind = method.value === "matchmaker" && (restricted(a) || restricted(b)) ? "superpose" : method.value;
+        if (!bare() || kind === "pair" || kind === "cealign") return kind;
+        // as many atoms on each side: in order; else the structures are compared (CE)
+        return a.n != null && a.n === b.n ? "pair" : "cealign";
+      };
       let ticket = 0;
       async function refresh() {
         const t0 = ++ticket, kind = how();
         atoms.disabled = kind === "matchmaker" || kind === "cealign";
         for (const s of [a, b]) {
           if (kind === "matchmaker") { s.count.textContent = s.chain.value ? `chain ${s.chain.value}` : "every chain tried"; continue; }
-          const q = selection(s, kind);
+          const q = selection(s, bare() ? "pair" : kind);
           try {
             const ids = await app.selectIds(state.models[+s.model.value], q || "all");
-            if (t0 === ticket) s.count.textContent = `${ids.length} atoms: ${q || "all"}`;
-          } catch (e) { if (t0 === ticket) s.count.textContent = e.message; }
+            if (t0 !== ticket) return;
+            s.n = ids.length;
+            const own = alphaLike(state.models[+s.model.value]) && q.includes("index ");
+            const what = own ? "atoms of the backbone found from its bonds, where alpha carbons would be" : q || "all";
+            s.count.textContent = `${ids.length} atoms: ${what.length > 90 ? what.slice(0, 90) + "…" : what}`;
+          } catch (e) { if (t0 === ticket) { s.n = null; s.count.textContent = e.message; } }
         }
       }
       const go = button("Superpose", async () => {
@@ -6745,8 +6899,9 @@ export function setupUI(app) {
           app.centerView();
           const id = out.identity != null ? `, sequence identity ${(100 * out.identity).toFixed(0)}%` : "";
           const all = out.full_rmsd != null ? ` (all ${out.paired} pairs: ${out.full_rmsd} Å)` : "";
-          const swap = kind !== method.value ? " (residues chosen: fitted matched residues)" : "";
-          app.message(`${m.name} onto ${r.name} by ${out.method}${swap}: RMSD ${out.rmsd} Å over ${out.pairs} atom pairs${all}${id}. Undo puts it back.`);
+          const swap = kind === method.value ? "" : bare() ? " (a backbone found from its bonds has no sequence: "
+            + (kind === "pair" ? "atom for atom, in order)" : "by structure)") : " (residues chosen: fitted matched residues)";
+          app.message(`${m.name} onto ${r.name}${out.chain ? ` (its chain ${out.chain}, the best fit of its chains)` : ""} by ${out.method}${swap}: RMSD ${out.rmsd} Å over ${out.pairs} atom pairs${all}${id}. Undo puts it back.`);
         } catch (e) { app.message(e.message, true); }
       }, "blue");
       body.append(row(go));

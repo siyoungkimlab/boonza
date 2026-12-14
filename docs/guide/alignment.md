@@ -64,6 +64,16 @@ version of PyMOL's cealign, with the same results. It uses only CA (or C4′)
 geometry, so it works when sequences have diverged too far for matchmaker.
 `boonza.ce_align(ref_xyz, mobile_xyz)` runs it on raw coordinates.
 
+A peptide mimic drawn as one ligand residue has no CA atoms by name. `cealign`
+then finds its backbone from the bonds and uses the atoms that stand where
+alpha carbons would (`boonza.analyze.backbone_alphas`): the atom after each
+unit's nitrogen, and in a six-atom γ-AA unit (N-C-C-N-C-C(=O), which takes the
+place of two amino acids) the atom after its second nitrogen too. They are 3.6
+to 3.8 Å apart, as alpha carbons are, so a foldamer can be superposed on
+another one or on the peptide it mimics. A chain with fewer than 16 guide
+atoms is compared with a shorter window (down to 4); CE's z-score is
+calibrated for a window of 8 and means nothing there.
+
 ## `superpose`, `kabsch`, `rmsd`
 
 ```python

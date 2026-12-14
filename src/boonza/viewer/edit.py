@@ -671,6 +671,117 @@ def delete(s, atoms) -> np.ndarray:
     return s.delete_atoms(sorted(gone))
 
 
+#: heavy atoms of two molecules closer than this (A) are one atom drawn twice
+OVERLAP = 0.3
+
+
+def overlaps(s, tolerance: float = OVERLAP) -> list[tuple[int, int]]:
+    """The heavy atoms of different molecules that sit on each other, as pairs: a
+    molecule built in pieces, each piece capped with the first atoms of the next, has
+    them where its pieces meet."""
+    from scipy.spatial import cKDTree
+
+    heavy = np.flatnonzero(np.asarray(s.atoms["anum"]) > 1)
+    if len(heavy) < 2:
+        return []
+    frag = np.asarray(s.fragids)[heavy]
+    pairs = cKDTree(np.asarray(s.positions, float)[heavy]).query_pairs(
+        tolerance, output_type="ndarray"
+    )
+    pairs = pairs[frag[pairs[:, 0]] != frag[pairs[:, 1]]]
+    return sorted((int(heavy[i]), int(heavy[j])) for i, j in pairs)
+
+
+def join_overlaps(s, tolerance: float = OVERLAP) -> dict:
+    """Make one molecule of pieces that overlap: of two heavy atoms of different
+    molecules within ``tolerance`` of each other, the one with fewer heavy neighbors
+    (the cap) goes, with its hydrogens, and what it was bonded to is bonded to the one
+    that stays.  A piece's cap is the next piece's own atom, so nothing is added and
+    no atom moves.  Returns ``{"joined": pairs, "molecules": [before, after],
+    "kept": atoms, "index": the old-to-new index map}``."""
+    pairs = overlaps(s, tolerance)
+    if not pairs:
+        raise ValueError("no atoms of separate molecules sit on each other "
+                         f"(within {tolerance} Å)")  # fmt: skip
+    before = int(s.nfragments)
+    anum, adj = np.asarray(s.atoms["anum"]), _bonded(s)
+    heavy = lambda a: sum(1 for b, _ in neighbors(s, a, adj) if anum[b] > 1)  # noqa: E731
+    twin: dict[int, int] = {}  # the atom that goes -> the one that stays
+    for a, b in pairs:
+        a, b = twin.get(a, a), twin.get(b, b)  # three pieces on one spot: one stays
+        if a == b:
+            continue
+        keep, gone = (a, b) if heavy(a) >= heavy(b) else (b, a)
+        for k, v in twin.items():
+            if v == gone:
+                twin[k] = keep
+        twin[gone] = keep
+    drop, bonds = set(twin), {}
+    for gone, keep in twin.items():
+        for b, order in neighbors(s, gone, adj):
+            if anum[b] == 1:
+                drop.add(b)
+                continue
+            b = twin.get(b, b)
+            if b != keep and s.find_bond(keep, b) is None:
+                bonds[tuple(sorted((keep, b)))] = max(order, bonds.get(tuple(sorted((keep, b))), 1))
+    for (a, b), order in sorted(bonds.items()):
+        s.add_bond(a, b, order=int(order))
+    index = s.delete_atoms(sorted(drop))
+    return {"joined": len(twin), "molecules": [before, int(s.nfragments)],
+            "kept": sorted({int(index[k]) for k in twin.values()}), "index": index}  # fmt: skip
+
+
+def helix_axis(points) -> tuple[np.ndarray, np.ndarray, float]:
+    """The axis of a helix through ``points`` (its trace, in order: alpha carbons, or
+    what stands for them): ``(a point on it, its direction from the first point to the
+    last, the helix's radius)``.  At each point the trace bends toward the axis, and
+    by how much two bends in a row turn says how far away it is: every point gives a
+    point of the axis, and the line through those is the axis (so ends that fray, and
+    a unit of two unlike halves, average out).  A trace that does not wind (a strand,
+    a coil pulled straight) has its long axis, through its centroid, and radius 0."""
+    p = np.asarray(points, float).reshape(-1, 3)
+    if len(p) < 4:
+        raise ValueError(f"an axis needs a trace of at least 4 points: {len(p)}")
+    long = np.linalg.svd(p - p.mean(0))[2][0]
+    bend = p[:-2] - 2 * p[1:-1] + p[2:]  # at p[1:-1], toward the axis
+    size = np.linalg.norm(bend, axis=1)
+    on_axis, radii = [], []
+    if (size > 0.3).all():
+        unit = bend / size[:, None]
+        twist = 1 - (unit[:-1] * unit[1:]).sum(1)  # 1 - cos of the turn between two points
+        for k in np.flatnonzero(twist > 0.02):
+            r = 0.5 * (size[k] + size[k + 1]) / (2 * twist[k])
+            if r < 10:  # (no helix is 20 A wide: a kink in a straight stretch)
+                on_axis += [p[k + 1] + r * unit[k], p[k + 2] + r * unit[k + 1]]
+                radii.append(r)
+    centre, axis, radius = p.mean(0), long, 0.0
+    if radii:
+        o = np.array(on_axis)
+        centre, radius = o.mean(0), float(np.mean(radii))
+        _, spread, rows = np.linalg.svd(o - centre)
+        # too short a helix to draw a line through: about what its bends turn
+        turn = np.cross(bend[:-1], bend[1:]).sum(0)
+        axis = rows[0] if spread[0] > 1.0 else turn / np.linalg.norm(turn)
+    if axis @ (p[-1] - p[0]) < 0:
+        axis = -axis
+    return centre, axis, radius
+
+
+def turn_about_axis(s, atoms, centre, axis, degrees: float = 0.0, slide: float = 0.0) -> None:
+    """Turn ``atoms`` by ``degrees`` about the line through ``centre`` along ``axis``
+    (right-handed, looking along it they turn clockwise) and move them ``slide`` A
+    along it."""
+    atoms = np.asarray(atoms, np.int64)
+    u = np.asarray(axis, float) / np.linalg.norm(axis)
+    pos = np.array(s.positions, float)
+    v = pos[atoms] - centre
+    a = np.radians(degrees)
+    v = v * np.cos(a) + np.cross(u, v) * np.sin(a) + np.outer(v @ u, u) * (1 - np.cos(a))
+    pos[atoms] = centre + v + slide * u
+    s.positions = pos
+
+
 # --- minimization ------------------------------------------------------------------
 
 

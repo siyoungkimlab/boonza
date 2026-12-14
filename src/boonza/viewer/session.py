@@ -167,6 +167,49 @@ def trace_secondary_structure(pos, chain, kind, bead: str = "CA") -> list[str]:
     return [str(x) for x in ss]
 
 
+def strand_secondary_structure(pos) -> list[str]:
+    """Helix (H), strand (E) or coil (C) for each point of a backbone found from bonds
+    (:func:`boonza.analyze.backbone_strands`), from the trace alone.  What P-SEA calls
+    an alpha helix or a strand is one; so is any other regular helix, which a foldamer
+    makes with numbers of its own (a sulfono-gamma-AA helix has four alpha-like atoms a
+    turn, 5.1 A from one to the fourth on, where an alpha helix has 6.4): four
+    consecutive points whose virtual dihedral is 10 to 80 degrees, of one hand, and
+    whose virtual angles are 75 to 115, in runs of at least five points."""
+    pos = np.asarray(pos, float)
+    n = len(pos)
+    ss = np.array(trace_secondary_structure(pos, [0] * n, [1] * n, "CA"), dtype=object)
+    if n < 5:
+        return [str(x) for x in ss]
+    step = np.linalg.norm(np.diff(pos, axis=0), axis=1)
+
+    def angle(a, b, c):
+        u, v = pos[a] - pos[b], pos[c] - pos[b]
+        return np.degrees(np.arccos(np.clip(u @ v / np.linalg.norm(u) / np.linalg.norm(v), -1, 1)))
+
+    def dihedral(a, b, c, d):
+        b0, b1, b2 = pos[a] - pos[b], pos[c] - pos[b], pos[d] - pos[c]
+        b1 = b1 / np.linalg.norm(b1)
+        v, w = b0 - b0 @ b1 * b1, b2 - b2 @ b1 * b1
+        return np.degrees(np.arctan2(np.cross(b1, v) @ w, v @ w))
+
+    for hand in (1, -1):
+        turn = np.zeros(n, bool)
+        for i in range(n - 3):
+            t = hand * dihedral(i, i + 1, i + 2, i + 3)
+            if ((step[i : i + 3] < 4.6).all() and 10 < t < 80
+                    and all(75 < angle(k, k + 1, k + 2) < 115 for k in (i, i + 1))):  # fmt: skip
+                turn[i : i + 4] = True
+        i = 0
+        while i < n:
+            j = i
+            while j < n and turn[j]:
+                j += 1
+            if j - i >= 5:
+                ss[i:j] = "H"
+            i = max(j, i + 1)
+    return [str(x) for x in ss]
+
+
 def bead_radii(system) -> np.ndarray:
     """Radius of each bead: sigma/2 from its force field, else from its type's table."""
     from ..pockets.core import bead_radii as table_radii
@@ -669,11 +712,25 @@ class Session:
 
         # a peptide-like backbone where no residue is traced -- a pseudopeptide or a
         # mimic that is one ligand residue, atoms named anyhow: found from the bonds
-        strands = []
+        strands, alphas = [], []
         if not self.cg and self.radii is None and s.nbonds:
             from ..analyze import backbone_strands
 
             strands = backbone_strands(s, (trace < 0)[atom_res])
+            if strands:
+                from ..analyze import backbone_alphas
+
+                alphas = backbone_alphas(s, (trace < 0)[atom_res])
+        xyz = np.asarray(s.positions, float)
+        strand_ss = [strand_secondary_structure(xyz[[t for t, _ in run]]) for run in strands]
+        # atoms of separate molecules on each other: a molecule drawn in overlapping
+        # pieces, which Build | Join Overlapping Pieces makes one (no backbone, no
+        # ribbon and no force field until then)
+        overlapping = 0
+        if not self.cg and self.radii is None and self.trajectory is None and s.nbonds:
+            from .edit import overlaps
+
+            overlapping = len(overlaps(s))
 
         if self.radii is not None:
             radius = self.radii
@@ -775,8 +832,16 @@ class Session:
                 "guide": guide.tolist(),
                 "kind": kind.tolist(),
             },
-            # backbones the residues do not trace, each [[trace atom, guide atom], ...]
-            "strands": [[[int(t), int(g)] for t, g in run] for run in strands],
+            # backbones the residues do not trace, each [[trace atom, guide atom (-1:
+            # none), code], ...]
+            # and how it is drawn there: helix (H), strand (E) or coil (C), from the trace
+            "strands": [
+                [[int(t), int(g), c] for (t, g), c in zip(run, codes, strict=True)]
+                for run, codes in zip(strands, strand_ss, strict=True)
+            ],  # fmt: skip
+            # and the atoms of each that stand where alpha carbons would, to superpose on
+            "alphas": alphas,
+            "overlaps": overlapping,
             "chains": {
                 "name": [str(x) for x in C.column("name")],
                 "segid": [str(x) for x in C.column("segid")],
@@ -830,9 +895,10 @@ class Session:
                 "undo": len(getattr(self, "_undo", []))}  # fmt: skip
 
     def edit(self, op: str, atoms=(), value=None, hydrogens: bool = True) -> dict:
-        """One edit (see boonza.viewer.edit): ``op`` is element, charge, bond, delete or
-        hydrogens; ``hydrogens`` adjusts the touched atoms' hydrogens after it.  The
-        result's ``picked`` is where ``atoms`` went (-1 for deleted ones)."""
+        """One edit (see boonza.viewer.edit): ``op`` is element, charge, bond, delete,
+        hydrogens or join (overlapping pieces into one molecule); ``hydrogens`` adjusts
+        the touched atoms' hydrogens after it.  The result's ``picked`` is where
+        ``atoms`` went (-1 for deleted ones)."""
         from ..elements import atomic_number, symbol
         from . import edit
 
@@ -843,7 +909,7 @@ class Session:
         if op == "delete" and (self.trajectory is not None or self.radii is not None):
             return self._drop(atoms)
         self._editable()
-        if not atoms and op not in ("molecule", "cap", "cleanup", "protonate"):
+        if not atoms and op not in ("molecule", "cap", "cleanup", "protonate", "join"):
             raise ValueError("pick atoms first")
         if op == "molecule":  # a new molecule from SMILES, at the view's centre
             from .edit import add_molecule
@@ -861,6 +927,22 @@ class Session:
             atoms = list(range(s.natoms))
         if op == "cleanup":  # positions only
             return self._geometry_edit(lambda s: edit.clean_up(s, atoms))
+        if (
+            op == "join"
+        ):  # pieces that overlap (each capped with the next one's atoms): one molecule
+            with self._lock:
+                self._remember()
+                try:
+                    report = edit.join_overlaps(s)
+                except Exception:
+                    self.system = self._undo.pop()[0]
+                    raise
+                self._param = None
+                index = np.asarray(report.pop("index"))
+                was = np.full(s.natoms, -1, np.int64)
+                was[index[index >= 0]] = np.flatnonzero(index >= 0)
+                return {**self._changed(topology=True), **report, "picked": [],
+                        "was": was.tolist()}  # fmt: skip
         if op == "protonate":  # the force field's hydrogens: amino acids and water by template
             with self._lock:
                 self._remember()
@@ -1358,6 +1440,72 @@ class Session:
         a, b = (int(x) for x in atoms)
         return self._geometry_edit(lambda s: {"value": round(set_distance(s, a, b, length), 4)})
 
+    def helix_trace(self, atoms=()) -> tuple[np.ndarray, np.ndarray]:
+        """What a turn about a helix's axis moves and the trace its axis is read from:
+        ``(atoms, trace atoms)``.  The whole molecules of ``atoms`` move (every atom,
+        with none given), and the trace is their alpha carbons in order, or for a
+        backbone found from bonds the atoms that stand for them; where ``atoms``
+        themselves hold four or more of those (one helix of several, selected), the
+        axis is that helix's."""
+        from ..analyze import backbone_alphas
+
+        s = self.system
+        picked = np.unique(np.asarray(list(atoms), np.int64))
+        if len(picked):
+            frag = np.asarray(s.fragids)
+            moving = np.flatnonzero(np.isin(frag, frag[picked]))
+        else:
+            moving = np.arange(s.natoms)
+        if self.cg:
+            trace = s.select("name BB GC").ids
+        else:
+            trace = s.select("protein and name CA").ids
+        trace = trace[np.isin(trace, moving)]
+        if not len(trace) and s.nbonds and not self.cg:
+            trace = np.array([a for run in backbone_alphas(s, moving) for a in run], np.int64)
+        own = trace[np.isin(trace, picked)]
+        if len(own) >= 4:
+            trace = own
+        if len(trace) < 4:
+            raise ValueError(
+                "no backbone to read an axis from: select a helix (four residues of it "
+                "or more), or atoms of a molecule with one"
+            )
+        return moving, trace
+
+    def helix_axis(self, atoms=()) -> dict:
+        """The axis a turn of ``atoms`` would be about and what it would move (see
+        helix_trace), for the page to show the turn while its slider is dragged."""
+        from . import edit
+
+        moving, trace = self.helix_trace(atoms)
+        centre, axis, radius = edit.helix_axis(np.asarray(self.system.positions, float)[trace])
+        return {"atoms": [int(a) for a in moving], "trace": int(len(trace)),
+                "radius": round(float(radius), 2), "axis": [float(x) for x in axis],
+                "centre": [float(x) for x in centre]}  # fmt: skip
+
+    def turn_helix(self, atoms=(), degrees: float = 0.0, slide: float = 0.0) -> dict:
+        """Turn the molecules of ``atoms`` (all, with none) by ``degrees`` about the
+        axis of their helix and move them ``slide`` A along it, N to C: which side
+        chains face a partner, and the register, without tilting the helix.  The axis
+        is read from the trace (see helix_trace) each time, so turns add up."""
+        from . import edit
+
+        degrees, slide = float(degrees), float(slide)
+        if not (np.isfinite(degrees) and np.isfinite(slide)):
+            raise ValueError("an angle in degrees and a distance in Å")
+
+        def change(s):
+            moving, trace = self.helix_trace(atoms)
+            centre, axis, radius = edit.helix_axis(np.asarray(s.positions, float)[trace])
+            edit.turn_about_axis(s, moving, centre, axis, degrees, slide)
+            return {"degrees": degrees, "slide": slide, "atoms": int(len(moving)),
+                    "trace": int(len(trace)), "radius": round(radius, 2),
+                    "axis": [round(float(x), 4) for x in axis],
+                    "centre": [round(float(x), 3) for x in centre]}  # fmt: skip
+
+        return self._geometry_edit(change)
+
     def set_angle(self, atoms, degrees: float) -> dict:
         from .edit import set_angle
 
@@ -1405,13 +1553,16 @@ class Session:
         the chains), cealign (structure only), superpose (one atom a residue, paired by
         sequence) or pair (``sel`` atom for atom onto ``ref_sel``, in order, no pruning).
         ``sel`` and ``ref_sel`` (default: ``sel``) are the atoms of each that count, by
-        default the alpha carbons; the whole model moves.  ``ref_frame``: the frame of
-        a reference that is a trajectory (default: its first), superposed onto as it
-        is drawn -- glued, wrapped and fitted.  Its structure's own positions are the
-        ones it was loaded with, which a run has since wrapped by whole lattice
-        vectors, and superposing onto those leaves the two a box apart."""
+        default the alpha carbons; the whole model moves.  A model whose backbone is
+        found from its bonds (a peptide mimic that is one ligand residue) has no alpha
+        carbons and no sequence: cealign and pair take the atoms of its backbone that
+        stand where alpha carbons would (boonza.analyze.backbone_alphas).
+        ``ref_frame``: the frame of a reference that is a trajectory (default: its
+        first), superposed onto as it is drawn -- glued, wrapped and fitted.  Its
+        structure's own positions are the ones it was loaded with, which a run has
+        since wrapped by whole lattice vectors, and superposing onto those leaves the
+        two a box apart."""
         from ..align import superpose
-        from ..ce import cealign
         from ..matchmaker import matchmaker
 
         if method not in ("matchmaker", "cealign", "superpose", "pair"):
@@ -1428,6 +1579,28 @@ class Session:
             if q and not len(s.select(q)):
                 raise ValueError(f"no atoms of {name} in {q!r}")
 
+        def found(s):
+            """The alpha-like atoms of a backbone found from bonds, in a model no
+            residue of which is traced (else nothing)."""
+            if not s.nbonds or len(s.select("name CA BB GC or (nucleic and name P)")):
+                return []
+            from ..analyze import backbone_alphas
+
+            return [a for run in backbone_alphas(s) for a in run]
+
+        def alphas(s, q):
+            """``q``, or with none given the alpha carbons -- of a model that has
+            none, the atoms of a backbone found from its bonds that stand for them."""
+            ids = [] if q else found(s)
+            return q or ("index " + " ".join(map(str, ids)) if ids else "name CA")
+
+        # a backbone found from bonds has no sequence to align: by structure, or in order
+        bare = [name for name, s, _ in sides if found(s)]
+        if bare and method in ("matchmaker", "superpose"):
+            raise ValueError(f"{bare[0]} has no residues with a sequence to align "
+                             "(a backbone found from its bonds): superpose by structure "
+                             "only (CE), or atom for atom")  # fmt: skip
+
         def change(s):
             if method == "matchmaker":
                 r = matchmaker(s, ref, mobile_chain=chain or None,
@@ -1439,22 +1612,63 @@ class Session:
                         "pairs": int(len(r.kept)), "paired": int(len(r.mobile_atoms)),
                         "identity": round(same / len(pairs), 3) if pairs else None}  # fmt: skip
             if method == "cealign":
-                r = cealign(s, ref, sel=sel or None, ref_sel=ref_sel or None)
+                r, onto = self._ce_best(s, ref, sel or None, ref_sel or sel or None)
                 return {"rmsd": round(float(r.rmsd), 3), "pairs": int(len(r.mobile_atoms)),
-                        "z_score": round(float(r.z_score), 2)}  # fmt: skip
+                        "z_score": round(float(r.z_score), 2), "chain": onto}  # fmt: skip
             if method == "pair":
-                a, b = s.select(sel or "name CA"), ref.select(ref_sel or sel or "name CA")
+                qa, qb = alphas(s, sel), alphas(ref, ref_sel or sel)
+                a, b = s.select(qa), ref.select(qb)
                 if len(a) != len(b):
                     raise ValueError("atom for atom needs as many atoms on each side: "
                                      f"{len(a)} and {len(b)}")  # fmt: skip
-                r = superpose(s, ref, sel=sel or "name CA", ref_sel=ref_sel or sel or "name CA",
-                              match="order", cutoff=None)  # fmt: skip
+                r = superpose(s, ref, sel=qa, ref_sel=qb, match="order", cutoff=None)
                 return {"rmsd": round(float(r.rmsd), 3), "pairs": int(r.n_used)}
             r = superpose(s, ref, sel=sel or "protein and name CA", ref_sel=ref_sel or None)
             return {"rmsd": round(float(r.rmsd), 3), "pairs": int(r.n_used)}
 
         out = self._geometry_edit(change)
         return {**out, "method": method}
+
+    @staticmethod
+    def _ce_best(s, ref, sel, ref_sel):
+        """CE of ``s`` onto ``ref``, and onto each chain of ``ref`` by itself where it
+        has several: ``(the best result, applied; the chain it is onto, or None for the
+        reference as a whole)``.  CE keeps the longest path it finds, so a short helix
+        set against a receptor and the peptide bound to it is strung along the receptor,
+        loosely, when it lies on the peptide almost atom for atom.  The results are
+        ranked as a TM-score ranks them -- every pair counts, by how close it is --
+        and one chain is taken only where it is clearly better than the whole."""
+        from ..ce import _guide_atoms, cealign
+
+        def score(r):
+            return len(r.mobile_atoms) / (1.0 + (float(r.rmsd) / 3.0) ** 2)
+
+        best, onto, failed = None, None, None
+        try:
+            best = cealign(s, ref, sel=sel, ref_sel=ref_sel, apply=False)
+        except (ValueError, RuntimeError) as e:  # no path through the whole: a chain may do
+            failed = e
+        guide = _guide_atoms(ref, ref_sel)
+        chain = np.asarray(ref.residues["chain"])[np.asarray(ref.atoms["residue"])[guide]]
+        if len(set(chain.tolist())) > 1:
+            top = 1.2 * score(best) if best else 0.0
+            for c in dict.fromkeys(chain.tolist()):
+                ids = guide[chain == c]
+                if len(ids) < 8:
+                    continue
+                try:
+                    r = cealign(s, ref, sel=sel, ref_sel="index " + " ".join(map(str, ids)),
+                                apply=False)  # fmt: skip
+                except (ValueError, RuntimeError):
+                    continue
+                if score(r) > top:
+                    best, top, onto = r, score(r), str(ref.chains["name"][c])
+        if best is None:
+            raise failed
+        s.positions = best.apply(s.positions)
+        if s.cell.any():
+            s.cell = s.cell @ best.rotation.T
+        return best, onto
 
     def atom_info(self, a: int, assign: bool = False) -> dict:
         """What an atom is, and its force field: the partial charge and Lennard-Jones

@@ -271,6 +271,21 @@ body.dark .label.meter { color: #ffd34d; }
   padding: 5px 10px; background: color-mix(in srgb, var(--panel) 92%, transparent); border: 1px solid var(--line);
   border-radius: 9px; z-index: 6; }
 #player[hidden], #cli[hidden] { display: none; }
+/* a helix turned about its axis and moved along it: two sliders, bottom middle */
+#helixbar { position: absolute; left: 50%; transform: translateX(-50%); bottom: 10px; z-index: 6; display: flex;
+  gap: 6px; align-items: center; max-width: calc(100% - 20px); padding: 4px 8px; font-size: 11px; white-space: nowrap;
+  background: color-mix(in srgb, var(--panel) 92%, transparent); border: 1px solid var(--line); border-radius: 9px; }
+#helixbar[hidden] { display: none; }
+#stage:has(#player:not([hidden])) #helixbar { bottom: 46px; }
+#helixbar input[type=range] { width: 150px; min-width: 60px; accent-color: var(--accent); }
+#helixbar input[type=range]:disabled { opacity: 0.4; }
+#helixbar input.num { width: 44px; font-size: 11px; padding: 1px 3px; text-align: right; background: var(--field);
+  border: 1px solid var(--line); border-radius: 4px; }
+#helixbar .what { color: var(--muted); }
+#helixbar .note { color: var(--muted); max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
+#helixbar button { padding: 1px 5px; font-size: 11px; line-height: 16px; background: var(--button);
+  border: 1px solid var(--line); border-radius: 4px; }
+#helixbar button:hover { background: var(--hover); border-color: var(--accent); }
 #player button { background: var(--accent); color: var(--accent-text); border: none; border-radius: 50%; width: 24px; height: 24px; }
 #slider { flex: 1; accent-color: var(--accent); }
 #frame-label { font: 11px Menlo, monospace; min-width: 110px; }

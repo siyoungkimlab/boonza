@@ -15,11 +15,14 @@ The page (``data/viewer``, plain WebGL2, no libraries) only draws.  It asks:
     GET  /api/smiles?m=M&sel=a,b  SMILES of the molecules of those atoms (default: ligands)
     POST /api/select          {"m": M, "sel": text, "frame": N} -> {"ids": [...]}
     POST /api/glue            {"m": M, "whole": bool, "center": sel, "fit": sel}
-    POST /api/edit            {"m": M, "op": element|charge|bond|delete|hydrogens,
+    POST /api/edit            {"m": M, "op": element|charge|bond|delete|hydrogens|join,
                                "atoms": [...], "value": ..., "hydrogens": bool}
     POST /api/undo, /redo, /save   {"m": M[, "path": file]}
     POST /api/set_positions   {"m": M, "atoms": [...], "xyz": [...]} (atoms moved by mouse)
     POST /api/set_distance, /api/set_angle   {"m": M, "atoms": [...], "value": x}
+    POST /api/turn_helix      {"m": M, "atoms": [...], "degrees": x, "slide": A}: the atoms'
+                               molecules about their helix's axis, and along it
+    POST /api/helix_axis      {"m": M, "atoms": [...]} -> that axis, and the atoms it moves
     POST /api/open            {"path": file or folder} -> the new models; /api/close {"m": M}
     POST /api/build           {"smiles": ..., "centre": [x, y, z]} -> a new model of it; or
                               {"sequence": one-letter codes, "conformation":
@@ -523,6 +526,11 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(session.set_positions(body["atoms"], body["xyz"]))
         elif url.path == "/api/set_distance":
             self._json(session.set_distance(body["atoms"], float(body["value"])))
+        elif url.path == "/api/helix_axis":
+            self._json(session.helix_axis(body.get("atoms", ())))
+        elif url.path == "/api/turn_helix":
+            self._json(session.turn_helix(body.get("atoms", ()), float(body.get("degrees", 0)),
+                                          float(body.get("slide", 0))))  # fmt: skip
         elif url.path == "/api/set_angle":
             self._json(session.set_angle(body["atoms"], float(body["value"])))
         elif url.path == "/api/save":
