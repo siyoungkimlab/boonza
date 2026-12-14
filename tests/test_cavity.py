@@ -167,7 +167,9 @@ def test_traj_cli(tmp_path):
     rows = list(csv.DictReader(open(out / "pockets.csv", encoding="utf-8")))
     assert rows and 0 < float(rows[0]["occupancy"]) <= 1
     assert (out / "sites.pkl").exists() and (out / "view.pml").exists()
-    assert {"md_frame", "best_md_frame", "centre_x", "centre_y", "centre_z"} <= set(rows[0])
+    # the lean table: no ligand, so no DCA to fill
+    assert list(rows[0]) == ["rank", "Vmax", "Vmedian", "p_max", "md_frame", "centre_x",
+                             "centre_y", "centre_z", "occupancy", "core_residues"]  # fmt: skip
     timing = json.loads((out / "timing.json").read_text(encoding="utf-8"))
     assert {"load_and_fit", "site_finding", "grouping", "ranking", "report"} <= set(
         timing["stages_s"]
@@ -175,13 +177,23 @@ def test_traj_cli(tmp_path):
     assert timing["frames"] == 3 and not timing["site_finding"]["from_cache"]
     assert timing["site_finding"]["grid_cpu"] > 0 and timing["site_finding"]["workers"] == 1
     assert "site_finding" in (out / "timing.txt").read_text(encoding="utf-8")
-    # ranked by each pocket's best frame (p_max: with volume200, its largest site)
-    assert [r["rank_p_max"] for r in rows] == [str(k) for k in range(1, len(rows) + 1)]
-    assert all(float(r["p_q90_open"]) <= float(r["p_max"]) for r in rows)
-    # a second run reuses the frames' sites, here grouped by the residues lining them
+    # ranked by each pocket's best frame (p_max: with volume200, its largest site, so Vmax
+    # falls with p_max and fixes it: p_max = 1 / (1 + exp(-0.1 sqrt(Vmax))))
+    p = [float(r["p_max"]) for r in rows]
+    assert p == sorted(p, reverse=True)
+    for r in rows:
+        from_vmax = 1 / (1 + np.exp(-0.1 * np.sqrt(float(r["Vmax"]))))
+        assert float(r["p_max"]) == pytest.approx(from_vmax, abs=1e-3)
+        assert float(r["Vmedian"]) <= float(r["Vmax"])
+    # a second run reuses the frames' sites, here grouped by the residues lining them and
+    # ranked another way, whose value the table then gives after p_max
     assert main(["traj", "--workdir", str(run), "--model", "martini3", "-o", str(out),
-                 "-j", "1", "--top", "3", "--grouping", "consensus"]) == 0  # fmt: skip
-    assert list(csv.DictReader(open(out / "pockets.csv", encoding="utf-8")))
+                 "-j", "1", "--top", "3", "--grouping", "consensus",
+                 "--rank", "p_q90_open"]) == 0  # fmt: skip
+    rows = list(csv.DictReader(open(out / "pockets.csv", encoding="utf-8")))
+    assert list(rows[0])[3:5] == ["p_max", "p_q90_open"]
+    q = [float(r["p_q90_open"]) for r in rows]
+    assert q == sorted(q, reverse=True)
     assert json.loads((out / "timing.json").read_text(encoding="utf-8"))["site_finding"][
         "from_cache"
     ]
@@ -252,12 +264,32 @@ def test_traj_cli_with_holo(tmp_path):
     assert main(["traj", "--workdir", str(run), "--model", "martini3", "-o", str(out),
                  "-j", "1", *holo]) == 0  # fmt: skip
     rows = list(csv.DictReader(open(out / "pockets.csv", encoding="utf-8")))
-    assert {"PPc", "MOc", "LVC", "PVN", "frames_PPc"} <= set(rows[0])
-    assert any(r["PPc"] == "True" for r in rows)
+    assert list(rows[0])[4:10] == ["md_frame", "DCA", "DCC", "LVC", "PVN", "fill"]
+    assert not {"PPc", "MOc", "frames_PPc"} & set(rows[0])
+    assert any(float(r["DCA"]) < 4.0 for r in rows)  # PPc-right
+    for r in rows:
+        assert float(r["fill"]) == pytest.approx(np.sqrt(float(r["LVC"]) * float(r["PVN"])),
+                                                 abs=1e-3)  # fmt: skip
     view = (out / "view.pml").read_text(encoding="utf-8")
     assert "load holo.pdb, holo" in view and "create ligand, holo and (" in view
     assert json.loads((out / "ligand.json").read_text(encoding="utf-8"))["file"] == "holo.pdb"
     assert not (out / "ligand.pdb").exists()
+    # ChimeraX: the same scene, every file it opens beside it, the heme as sticks
+    cxc = (out / "view.cxc").read_text(encoding="utf-8").splitlines()
+    opened = [line.split(" ", 1)[1] for line in cxc if line.startswith("open ")]
+    assert opened[0] == "holo.pdb" and opened[1].startswith("beads.") and opened[2] == "sites.pqr"
+    assert all((out / f).is_file() for f in opened)
+    assert any(line.startswith("style #1/A:155 stick") for line in cxc)  # resname HEM
+    assert any(line.startswith("label #3:1 residues") for line in cxc)
+    # boonza view: the script runs in the console against the folder boonza view opens
+    from boonza import viewer
+    from boonza.viewer.console import Console
+
+    v = viewer.from_paths([out])
+    ran = Console(v).run((out / "view.py").read_text(encoding="utf-8"))
+    assert not ran.get("output", "").strip()  # no traceback
+    done = [(a["do"], v.models[a["m"]].name) for a in ran["actions"]]
+    assert ("show", "beads") in done and done[-1] == ("center", "pocket 1")
 
 
 def test_grid_keeps_its_ray_step(tmp_path):

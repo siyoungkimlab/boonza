@@ -1,11 +1,26 @@
 """What a trajectory's pockets are, as a table and a PyMOL view.
 
-``pockets.csv``: one row per pocket, in ``rank`` order: occupancy (the share of
-frames it is in), its value and place under every traj.RANKINGS, scores,
-volumes, its best MD frame, the residues lining it (its core: those lining at
-least half its sites), the probe molecules at it in its best frame, and the
-pharmacophore hotspots in it (pharm.py: family, enrichment over bulk, distinct
-probe molecules).
+``pockets.csv``: one row per pocket, in ``rank`` order (COLUMNS):
+
+  rank        its place under ``--rank`` (traj.RANKINGS; p_max by default)
+  Vmax        its largest site over the frames, A^3 (what p_max is a function of
+              under volume200: p_max = 1 / (1 + exp(-0.1 sqrt(Vmax))))
+  Vmedian     the median volume of its sites, A^3 (over traj.MAX_MEDIAN_VOLUME a
+              pocket goes after every other, whatever its p)
+  p_max       its best frame's SiteScore as a probability, 1 / (1 + exp(-score))
+  <rank>      the value it is ranked by, when ``--rank`` is not p_max
+  md_frame    the MD frame to view it in: its medoid's, the frame frame_<rank>_md<F>
+              and sites_<rank> are written in (the top ``--top``), and the frame
+              LVC and PVN are measured in
+  DCA, DCC    with a holo ligand: its centre to the ligand's nearest heavy atom and
+              to the ligand's centroid, A (boonza.sites.dca, dcc; PPc is DCA < 4 A)
+  LVC, PVN    the share of the ligand's volume in its medoid site and of that site
+              within 2 A of the ligand (boonza.pockets.overlap.volume_overlap)
+  fill        sqrt(LVC x PVN)
+  centre_x/y/z  its centre, the mean centre of all its sites, in the run's fitted
+              frame (that of the frame files, apo and holo)
+  occupancy   the share of the analysed frames it is open in
+  core_residues  the residues lining at least half its sites
 
 ``view.pml`` (run from anywhere: it loads its files relative to itself), in the
 run's fitted frame:
@@ -14,10 +29,8 @@ run's fitted frame:
   beads           the protein's beads in the first frame (off at the start)
   pocket_<rank>   a group per pocket, holding
     site_<rank>     its medoid site, coloured by rank (the top 10 each its own
-                    colour, the rest grey), labelled with rank, occupancy, p90 (the
-                    90th percentile of its p over the frames it is open in), p
-                    (its best SiteScore as a probability) and the medoid's MD
-                    frame
+                    colour, the rest grey), labelled with rank, Vmax, occupancy
+                    and the medoid's MD frame, and with a holo ligand DCA and fill
     sites_<rank>    the site of every frame it is in, as small dots (off); the
                     file links each frame's points as site finding does, so
                     "show lines, sites_<rank>" draws how they connect
@@ -39,6 +52,15 @@ alone, zoomed), as buttons at the foot of the viewer, PgUp/PgDn or ``scene
 <name>``; and the commands ``overview`` and ``only <rank>`` (that pocket alone):
 turning a group on turns on everything in it, and a scene is the way back.
 
+``view.cxc`` draws the same in ChimeraX (``open view.cxc``; it opens its files beside
+itself): the apo as a cartoon, the holo's ligand as sticks, every drawn pocket's medoid
+site coloured as in view.pml and labelled, and each pocket's frame, probes, site points
+and hotspots as models of their own, hidden, listed at its head.
+
+``view.py`` is a boonza view script (``boonza view OUT --script OUT/view.py``): boonza
+view draws the folder as it is, and the script adds the core residues of the best
+SCRIPT_TOP pockets as sticks in each pocket's colour and centres the first.
+
 Probes and hotspots are shown only: site finding and ranking never use them.
 """
 
@@ -51,12 +73,22 @@ from pathlib import Path
 import numpy as np
 
 PROBE_NEAR = 3.0  # A
+#: pockets.csv's columns, in order; DCA to fill only with a holo ligand, and the value
+#: of --rank after p_max when that is another ranking
+COLUMNS = ("rank", "Vmax", "Vmedian", "p_max", "md_frame", "DCA", "DCC", "LVC", "PVN",
+           "fill", "centre_x", "centre_y", "centre_z", "occupancy", "core_residues")  # fmt: skip
 #: pharmacophore colours, by boonza.pharmacophore.CODES
 PHARM_COLORS = {"DON": "skyblue", "ACC": "salmon", "CAT": "blue", "ANI": "red",
                 "ARO": "orange", "HYD": "green"}  # fmt: skip
 CODES = {"Donor": "DON", "Acceptor": "ACC", "Aromatic": "ARO", "Hydrophobe": "HYD",
          "PosIonizable": "CAT", "NegIonizable": "ANI"}  # fmt: skip
 MAX_SERIAL = 99999  # PDB atom serials: a pocket's frames beyond it are drawn without lines
+#: the PyMOL colours of pockets.view.RANK_COLORS as ChimeraX takes them, so a pocket is
+#: the same colour in view.pml and view.cxc (grey50 past the tenth)
+CHIMERAX_RANK_COLORS = ("#00ffff", "#00ff00", "#ff8000", "#bf00bf", "#ff00ff", "#bfff40",
+                        "#00bfbf", "#8080ff", "#ffa6d9", "#fcd1a5")  # fmt: skip
+#: pockets whose core residues view.py shows
+SCRIPT_TOP = 3
 
 
 def ligand_residues(system, sel: str) -> tuple[str, str]:
@@ -122,6 +154,142 @@ def _sites_pdb(path: Path, pocket, spacing: float) -> None:
     path.write_text("\n".join(atoms + conect + ["END"]) + "\n", encoding="utf-8")
 
 
+def _chimerax_color(rank: int) -> str:
+    return CHIMERAX_RANK_COLORS[rank - 1] if 1 <= rank <= len(CHIMERAX_RANK_COLORS) else "#808080"
+
+
+def chimerax_residues(system, residues) -> str:
+    """Residues (indices into ``system.residues``) as a ChimeraX spec by chain and
+    number, ``/A:833,834/B:12`` (``:833`` where a residue has no chain), so it holds in
+    any file of the same structure."""
+    res = system.residues
+    by_chain: dict[str, list[int]] = {}
+    for r in sorted(set(int(x) for x in residues)):
+        chain = str(system.chains["name"][res["chain"][r]]).strip()
+        by_chain.setdefault(chain, []).append(int(res["resid"][r]))
+    return "".join(f"{'/' + c if c else ''}:{','.join(map(str, sorted(set(ids))))}"
+                   for c, ids in by_chain.items())  # fmt: skip
+
+
+def boonza_residues(system, residues) -> str:
+    """Residues as a boonza selection by chain and number, for another file of the same
+    structure: ``(chain A and resid 833 834) or (chain B and resid 12)``."""
+    res = system.residues
+    by_chain: dict[str, list[int]] = {}
+    for r in sorted(set(int(x) for x in residues)):
+        chain = str(system.chains["name"][res["chain"][r]]).strip()
+        by_chain.setdefault(chain, []).append(int(res["resid"][r]))
+    parts = [" and ".join([*([f"chain {c}"] if c else []),
+                           f"resid {' '.join(map(str, sorted(set(ids))))}"])
+             for c, ids in by_chain.items()]  # fmt: skip
+    return " or ".join(f"({x})" for x in parts)
+
+
+def _write_chimerax(
+    out: Path, head: str, objects, drawn, fmt: str, apo_file, holo_file, holo_ligand_spec
+) -> Path:
+    """view.cxc: view.pml's scene in ChimeraX, its models numbered as they are opened."""
+    lines = [f"# {head}",
+             "# ChimeraX: open view.cxc (File > Open), from anywhere: its files are opened",
+             "# beside it.  Pockets are coloured as in view.pml.  'show #N models' turns on",
+             "# a hidden model below; 'view #S:K' goes to pocket K.",
+             "set bgColor black", "lighting soft"]  # fmt: skip
+    body, n = [], 0
+    if apo_file is not None:
+        n += 1
+        body += [f"open {apo_file}", f"hide #{n} atoms", f"cartoon #{n}", f"color #{n} wheat",
+                 f"transparency #{n} 45 target c"]  # fmt: skip
+        lines.append(f"# #{n} apo: the apo structure, superposed on the run")
+    if holo_file is not None:
+        n += 1
+        lig = f"#{n}{holo_ligand_spec}"
+        body += [f"open {holo_file}", f"hide #{n} atoms", f"cartoon hide #{n}",
+                 f"show {lig} atoms", f"style {lig} stick", f"color {lig} & C dodgerblue",
+                 f"color {lig} byhetero"]  # fmt: skip
+        lines.append(f"# #{n} holo: its ligand as sticks ('cartoon #{n}' compares the folds)")
+    n += 1
+    beads = n
+    body += [f"open beads.{fmt}", f"style #{n} sphere", f"color #{n} gray",
+             f"transparency #{n} 60 target a"]  # fmt: skip
+    if apo_file is not None:
+        body.append(f"hide #{n} models")
+    lines.append(f"# #{n} beads: the protein's beads in the first frame")
+    n += 1
+    sites = n
+    body += ["open sites.pqr", f"style #{n} sphere", f"size #{n} atomRadius 0.5"]
+    for k, label, _ in drawn:
+        body += [f"color #{n}:{k} {_chimerax_color(k)}",
+                 f'label #{n}:{k} residues text "{label}" height 1.2 color white']  # fmt: skip
+    lines.append(f"# #{n} pockets: each drawn pocket's medoid site, residue K for rank K")
+    for k, names in objects:
+        color = _chimerax_color(k)
+        n += 1
+        body += [
+            f"open {names['sites']}",
+            f"style #{n} sphere",
+            f"size #{n} atomRadius 0.3",
+            f"color #{n} {color}",
+            f"transparency #{n} 60 target a",
+            f"hide #{n} models",
+        ]
+        own = [f"#{n} its sites in every frame"]
+        n += 1
+        body += [f"open {names['frame']}", f"style #{n} sphere", f"color #{n} gray",
+                 f"transparency #{n} 50 target a", f"hide #{n} models"]  # fmt: skip
+        own.append(f"#{n} the protein in its medoid's frame")
+        if "probes" in names:
+            n += 1
+            body += [f"open {names['probes']}", f"style #{n} stick", f"color #{n} white",
+                     f"hide #{n} models"]  # fmt: skip
+            own.append(f"#{n} the probes there then")
+        if "pharm" in names:
+            n += 1
+            body += [
+                f"open {names['pharm']}",
+                f"style #{n} sphere",
+                f"hide #{n} models",
+                *[
+                    f"size #{n}@@serial_number={j} atomRadius {r:.2f}"
+                    for j, r in enumerate(names["radii"], 1)
+                ],
+                *[f"color #{n}:{code} {PHARM_COLORS[code]}" for code in PHARM_COLORS],
+            ]
+            own.append(f"#{n} its pharmacophore hotspots")
+        lines.append(f"# pocket {k}: " + ", ".join(own))
+    lines += body
+    lines += [f"view #{1 if apo_file is not None else beads}",
+              f"# the best pocket: view #{sites}:1"]  # fmt: skip
+    path = out / "view.cxc"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def _write_view_script(out: Path, head: str, protein: str, cores) -> Path:
+    """view.py: a boonza view script for this folder.  ``cores``: [(rank, boonza
+    selection of its core residues)] of the best pockets."""
+    from ..viewer.outputs import POCKET_COLOURS
+
+    lines = [f"# {head}",
+             "# A boonza view script.  From anywhere:",
+             "#   boonza view <this folder> --script <this folder>/view.py",
+             "# boonza view draws the folder (the protein, the ligand, every pocket); this adds",
+             f"# the core residues of the best {len(cores)} pockets (pockets.csv core_residues, as",
+             "# the run numbers them) as sticks in each pocket's colour, and centres pocket 1.",
+             f"protein = {protein!r}",
+             "cores = {"]  # fmt: skip
+    lines += [f"    {k}: {sel!r}," for k, sel in cores]
+    colours = {k: POCKET_COLOURS[(k - 1) % len(POCKET_COLOURS)] for k, _ in cores}
+    lines += ["}",
+              f"colours = {colours!r}",
+              "for rank, sel in cores.items():",
+              "    view.show(sel, model=protein, style='sticks')",
+              "    view.color(sel, colours[rank], model=protein)",
+              "view.center(model='pocket 1')"]  # fmt: skip
+    path = out / "view.py"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
 def _drawable(system, ids, xyz):
     """The beads ``ids`` at ``xyz``, without bonds longer than BOND_MAX: what a viewer
     should draw lines along (the elastic network is gone already from a view system)."""
@@ -161,8 +329,8 @@ def write(out, model: str, pockets, n_frames: int, every: int, system, ids, coor
     view.dms, boonza's for_viewing), atom for atom as ``system``, for the frames' bonds.
     ``holo``, ``holo_ligand``, ``ligand``: a holo structure superposed on the run, its
     ligand's selection and that ligand's heavy atoms there: every pocket is measured
-    against it -- PPc at its centre, MOc, LVC and PVN of its medoid site -- and by the
-    share of its frames whose site is PPc-right (frames_PPc).  ``apo_format``,
+    against it -- DCA and DCC from its centre, LVC, PVN and fill of its medoid site.
+    ``apo_format``,
     ``holo_format``: what apo and holo (with its ligand) are written as, their inputs'
     own (pockets.cli.structure_format), so an MAE keeps its bond orders.
     ``max_median_volume``: pockets of median volume over this many A^3 go last under
@@ -176,7 +344,7 @@ def write(out, model: str, pockets, n_frames: int, every: int, system, ids, coor
     from .pharm import assign
     from .presets import preset
     from .structure import _against
-    from .traj import MAX_MEDIAN_VOLUME, RANKINGS, ranked
+    from .traj import MAX_MEDIAN_VOLUME, ranked
 
     if max_median_volume is None:
         max_median_volume = MAX_MEDIAN_VOLUME
@@ -192,10 +360,6 @@ def write(out, model: str, pockets, n_frames: int, every: int, system, ids, coor
     t0 = perf_counter()
     summaries = {id(p): p.summary(n_frames) for p in pockets}
     pockets = ranked(pockets, summaries, rank, max_median_volume)
-    places = {}
-    for name in RANKINGS:
-        order = ranked(pockets, summaries, name, max_median_volume)
-        places[name] = {id(p): k for k, p in enumerate(order, 1)}
     timing = {} if timing is None else timing
     timing.update(ranking=perf_counter() - t0, ligand=0.0)
     spacing = preset(model)["spacing"]
@@ -213,39 +377,38 @@ def write(out, model: str, pockets, n_frames: int, every: int, system, ids, coor
         if len(pids):
             d2 = ((pcoords[f][:, None] - site.xyz[None]) ** 2).sum(-1).min(1)
             near = np.isin(pres, np.unique(pres[d2 <= PROBE_NEAR**2]))
-        probe_names = sorted({str(system.residues["name"][r]).strip() for r in pres[near]})
         mine = owned[k - 1]
-        rows.append({"rank": k, "occupancy": round(s["occupancy"], 3), "frames": s["frames"],
-                     **{name: round(s[name], 3) for name in RANKINGS if name != "occupancy"},
-                     **{f"rank_{name}": places[name][id(p)] for name in RANKINGS},
-                     "best_score": round(s["best_score"], 3),
-                     "mean_score": round(s["mean_score"], 3),
-                     "median_volume": s["median_volume"], "max_volume": s["max_volume"],
-                     "md_frame": f * every, "best_md_frame": p.best.frame * every,
-                     **{f"centre_{a}": round(float(v), 2)
-                        for a, v in zip("xyz", centre, strict=True)},
-                     "core_residues": _residue_names(system, p.core),
-                     "probes_at_md_frame": " ".join(probe_names),
-                     "hotspots": "; ".join(f"{CODES[h.family]} x{h.enrichment:.0f} "
-                                           f"({h.ligands} probes)" for h in mine)})  # fmt: skip
+        row = {
+            "rank": k,
+            "Vmax": round(s["max_volume"], 1),
+            "Vmedian": round(s["median_volume"], 1),
+            "p_max": round(s["p_max"], 3),
+        }
+        if rank not in ("p_max", "occupancy"):
+            row[rank] = round(s[rank], 3)
+        row["md_frame"] = f * every
         verdict = ""
         if ligand is not None:
-            from ..pockets.overlap import ppc
+            from ..sites import dca, dcc
 
             t1 = perf_counter()
-            m = {**_against(site, spacing, ligand), "PPc": ppc(centre[None], ligand)}
-            per_frame = p.per_frame_best().values()
-            rows[-1].update(
-                {
-                    **m,
-                    "frames_PPc": round(float(np.mean([ppc(x.xyz, ligand) for x in per_frame])), 3),
-                }
-            )
-            verdict = f"{' PPc' if m['PPc'] else ''}{' MOc' if m['MOc'] else ''} LVC {m['LVC']:.2f}"
+            m = _against(site, spacing, ligand)
+            dist = {
+                "DCA": round(dca(centre[None], ligand), 2),
+                "DCC": round(dcc(centre[None], ligand), 2),
+            }
+            fill = round(float(np.sqrt(m["LVC"] * m["PVN"])), 3)
+            row.update({**dist, "LVC": m["LVC"], "PVN": m["PVN"], "fill": fill})
+            verdict = f" DCA {dist['DCA']:.1f} fill {fill:.2f}"
             timing["ligand"] += perf_counter() - t1
+        row.update({**{f"centre_{a}": round(float(v), 2)
+                       for a, v in zip("xyz", centre, strict=True)},
+                    "occupancy": round(s["occupancy"], 3),
+                    "core_residues": _residue_names(system, p.core)})  # fmt: skip
+        rows.append(row)
         if top is not None and k > top:
             continue
-        label = (f"{k} occ {s['occupancy']:.2f} p90 {s['p_q90_open']:.2f} p {s['p_max']:.2f} "
+        label = (f"{k} Vmax {s['max_volume']:.0f} occ {s['occupancy']:.2f} "
                  f"md frame {f * every}{verdict}")  # fmt: skip
         drawn.append((k, label, centre))
         frame = _drawable(view_system or system, ids, coords[f])
@@ -377,4 +540,15 @@ def write(out, model: str, pockets, n_frames: int, every: int, system, ids, coor
               "python end"]  # fmt: skip
     view = out / "view.pml"
     view.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    head = lines[0][2:]  # the run, as view.pml's first line says it
+    lig_cx = ""
+    if holo is not None:
+        lig_res = np.asarray(holo.atoms["residue"])[holo.select(lig_sel).ids]
+        lig_cx = chimerax_residues(holo, lig_res)
+    _write_chimerax(out, head, objects, drawn, fmt,
+                    f"apo.{apo_format}" if apo is not None else None,
+                    f"holo.{holo_format}" if holo is not None else None, lig_cx)  # fmt: skip
+    cores = [(k, boonza_residues(system, p.core))
+             for k, p in enumerate(pockets[:SCRIPT_TOP], 1) if p.core]  # fmt: skip
+    _write_view_script(out, head, "apo" if apo is not None else "beads", cores)
     return view

@@ -1914,9 +1914,11 @@ def from_triage(d, merge: bool = False, fit: str = "", scaffold=None) -> Viewer:
     return Viewer(models, title=f"{d.name}: {len(models)} runs", columns=columns, align=ALIGN)
 
 
-#: pockets.csv columns shown in the table, those the file has, in this order
-POCKET_COLUMNS = ("rank", "p", "p_max", "p_q90_open", "occupancy", "SiteScore", "score",
-                  "volume", "md_frame", "PPc", "MOc", "LVC")  # fmt: skip
+#: pockets.csv columns shown in the table, those the file has, in this order: boonza
+#: cavity traj's (its pockets.csv order), then what cavity structure's adds
+POCKET_COLUMNS = ("rank", "Vmax", "Vmedian", "p_max", "md_frame", "DCA", "DCC", "LVC", "PVN",
+                  "fill", "occupancy", "p", "SiteScore", "score", "volume", "PPc",
+                  "MOc")  # fmt: skip
 
 
 def _pharm_radii(d, k: int) -> dict[int, float]:

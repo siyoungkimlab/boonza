@@ -86,7 +86,8 @@ class Rates:
             return True  # nothing measured to contradict the frames
         return abs(a - b) <= 0.1 + 0.25 * max(a, b)
 
-    def summary(self) -> str:
+    def summary(self, number: int | None = None) -> str:
+        """The rates in a few lines, headed "site <number>" (default: the site's index)."""
         lo, hi = self.dG_interval
         if np.isfinite(self.dG):
             head = (f"dG {self.dG:+.2f} kcal/mol [{lo:+.2f}, {hi:+.2f}] "
@@ -95,7 +96,7 @@ class Rates:
             missing = [what for what, n in (("departures", self.events),
                                             ("arrivals", self.arrivals)) if not n]  # fmt: skip
             head = "no dG: no " + " and no ".join(missing) + " completed in these runs"
-        out = [f"site {self.site}: {head}"]
+        out = [f"site {self.site if number is None else number}: {head}"]
         stay = f"{self.residence_ns:.2f} ns" if np.isfinite(self.residence_ns) else "not measured"
         held = f"{1e3 * self.KD:.3g} mM" if np.isfinite(self.KD) else "not measured"
         out.append(

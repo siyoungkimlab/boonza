@@ -1267,8 +1267,16 @@ VIEWER_COLORS = {"donor": "skyblue", "acceptor": "salmon", "aromatic": "violet",
 POCKET_LEVEL = 0.5
 
 
-def write_viewer_scripts(directory, sites, level: float = 50.0) -> list[Path]:
-    """Write ``sites.pml`` and ``sites.tcl`` beside the maps; return what was written.
+def write_viewer_scripts(directory, sites, level: float = 50.0, structure=None) -> list[Path]:
+    """Write ``sites.pml``, ``sites.tcl``, ``sites.cxc`` (ChimeraX) and ``sites.pdb`` beside
+    the maps, and with ``structure`` (the System the sites are measured in, as it should be
+    drawn) that structure and ``sites.py`` (a boonza view script); return what was written.
+
+    ``sites.pdb`` is one atom per site at its pocket's centre (the centre sites.csv gives
+    and DCA is measured from), residue number its rank and B-factor the share of frames
+    it is occupied, for the viewers that draw a site as an atom: ChimeraX and boonza view.
+    The structure is written as ``structure.mae`` (``.pdb`` without bonds), in the frame
+    the maps are in, so the folder can be looked at without the run.
 
     They load each pocket as a solid surface, the enrichment maps as isosurfaces
     at ``level`` times bulk, each feature map beside them (switched off, to turn
@@ -1330,16 +1338,16 @@ def write_viewer_scripts(directory, sites, level: float = 50.0) -> list[Path]:
         "set boonza_here [file dirname [file normalize [info script]]]",
         'if {[info script] ne ""} { cd $boonza_here }',
     ]
-    for k in range(len(sites)):  # each site's own pocket: enclosed, against the protein
-        if not (d / f"pocket{k}.dx").is_file():
+    for n in range(1, len(sites) + 1):  # each site's own pocket, by rank: enclosed
+        if not (d / f"pocket{n}.dx").is_file():
             continue
-        pml += [f"load {file(f'pocket{k}.dx')}, pocket{k}_map",
-                f"isosurface pocket{k}, pocket{k}_map, {POCKET_LEVEL:g}",
-                f"color {'orange' if k % 2 == 0 else 'marine'}, pocket{k}",
-                f"set transparency, 0.4, pocket{k}"]  # fmt: skip
-        tcl += [f"mol new {file(f'pocket{k}.dx')} type dx waitfor all",
+        pml += [f"load {file(f'pocket{n}.dx')}, pocket{n}_map",
+                f"isosurface pocket{n}, pocket{n}_map, {POCKET_LEVEL:g}",
+                f"color {'orange' if n % 2 == 1 else 'marine'}, pocket{n}",
+                f"set transparency, 0.4, pocket{n}"]  # fmt: skip
+        tcl += [f"mol new {file(f'pocket{n}.dx')} type dx waitfor all",
                 f"mol modstyle 0 top Isosurface {POCKET_LEVEL:g} 0 0 1 1 1",
-                f"mol rename top pocket{k}"]  # fmt: skip
+                f"mol rename top pocket{n}"]  # fmt: skip
     if (d / "occupancy.dx").is_file():  # every pocket at once, and the bulk with it
         pml += [f"load {file('occupancy.dx')}, occupancy",
                 f"isomesh occupancy_mesh, occupancy, {level:g}",
@@ -1368,17 +1376,146 @@ def write_viewer_scripts(directory, sites, level: float = 50.0) -> list[Path]:
         tcl += [f"mol new {file('hotspots.pdb')} waitfor all",
                 "mol modstyle 0 top VDW 0.3 12", "mol rename top hotspots"]  # fmt: skip
     tcl += ["draw materials on", "draw color red"]
-    for k, site in enumerate(sites):
+    for n, site in enumerate(sites, 1):  # by rank, as sites.csv numbers them
         x, y, z = (round(float(v), 2) for v in site.center)
         held = 100 * site.occupancy
-        pml += [f"# site {k}: {held:.1f}% of frames, {site.copies} copies",
-                f"pseudoatom site{k}, pos=[{x}, {y}, {z}], label=site{k}",
-                f"show spheres, site{k}", f"color red, site{k}",
-                f"select around{k}, byres (polymer within 6 of site{k})"]  # fmt: skip
-        tcl += [f"# site {k}: {held:.1f}% of frames, {site.copies} copies",
+        pml += [f"# site {n}: {held:.1f}% of frames, {site.copies} copies",
+                f"pseudoatom site{n}, pos=[{x}, {y}, {z}], label=site{n}",
+                f"show spheres, site{n}", f"color red, site{n}",
+                f"select around{n}, byres (polymer within 6 of site{n})"]  # fmt: skip
+        tcl += [f"# site {n}: {held:.1f}% of frames, {site.copies} copies",
                 f"draw sphere {{{x} {y} {z}}} radius 1.5 resolution 20"]  # fmt: skip
     if len(sites):
-        pml += ["deselect", "orient around0", "zoom around0, 4"]
+        pml += ["deselect", "orient around1", "zoom around1, 4"]
     (d / "sites.pml").write_text("\n".join(pml) + "\n", encoding="utf-8")
     (d / "sites.tcl").write_text("\n".join(tcl) + "\n", encoding="utf-8")
-    return [d / "sites.pml", d / "sites.tcl"]
+    written = [d / "sites.pml", d / "sites.tcl", _write_site_markers(d, sites)]
+    shape = None
+    if structure is not None:
+        from .io import save
+
+        shape = f"structure.{'mae' if structure.nbonds else 'pdb'}"
+        save(structure, d / shape)
+        written.append(d / shape)
+    written.append(_write_sites_chimerax(d, sites, level, shape, at))
+    if shape is not None:
+        written.append(_write_sites_view_script(d, sites, shape))
+    return written
+
+
+#: residues within this of a site's centre are drawn as its own, as sites.pml's around<rank>
+AROUND = 6.0  # A
+#: sites whose surroundings sites.py shows
+SCRIPT_TOP = 3
+
+
+def _write_site_markers(d: Path, sites) -> Path:
+    """sites.pdb: an atom per site at its pocket's centre, residue number its rank."""
+    lines = []
+    for n, site in enumerate(sites, 1):
+        x, y, z = (float(v) for v in site.pocket_center())
+        lines.append(f"HETATM{n:5d}  C   STE S{n % 10000:4d}    {x:8.3f}{y:8.3f}{z:8.3f}"
+                     f"{1.0:6.2f}{min(100 * site.occupancy, 999.99):6.2f}           C")  # fmt: skip
+    path = d / "sites.pdb"
+    path.write_text("\n".join([*lines, "END"]) + "\n", encoding="utf-8")
+    return path
+
+
+def _write_sites_chimerax(d: Path, sites, level: float, shape: str | None, at) -> Path:
+    """sites.cxc: sites.pml's scene in ChimeraX."""
+    lines = ["# boonza sites.  ChimeraX: open sites.cxc (File > Open), from anywhere: its files",
+             "# are opened beside it, so this directory can be copied anywhere.",
+             f"# Written in {at}.",
+             f"# Each pocket is drawn solid at {POCKET_LEVEL:g} (pocket<rank>.dx is 1 inside it);",
+             f"# the enrichment maps are meshes at {level:g}x bulk, hidden: 'show #N models'.",
+             "set bgColor black", "lighting soft"]  # fmt: skip
+    body, n = [], 0
+    if shape is not None:
+        n += 1
+        protein = n
+        body += [
+            f"open {shape}",
+            f"color #{n} gray",
+            f"transparency #{n} 50 target a",
+            f"cartoon #{n}",
+            f"hide #{n} & protein atoms",
+            f"style #{n} sphere",
+        ]
+        lines.append(f"# #{n} the structure the sites are measured in")
+    n += 1
+    marks = n
+    body += [
+        "open sites.pdb",
+        f"style #{n} sphere",
+        f"size #{n} atomRadius 1.5",
+        f"color #{n} red",
+        *[f'label #{n}:{k} residues text "site {k}" height 1.2' for k in range(1, len(sites) + 1)],
+    ]
+    lines.append(f"# #{n} sites: a marker at each pocket's centre, residue K for rank K")
+    for k in range(1, len(sites) + 1):
+        if not (d / f"pocket{k}.dx").is_file():
+            continue
+        n += 1
+        colour = "orange" if k % 2 == 1 else "#3366cc"
+        body += [f"open pocket{k}.dx", f"volume #{n} level {POCKET_LEVEL:g} style surface "
+                 f"color {colour} transparency 0.4"]  # fmt: skip
+        lines.append(f"# #{n} pocket {k}")
+    for name, colour in (("occupancy", "gray"), ("density", "#b3b3b3"),
+                         *VIEWER_COLORS.items()):  # fmt: skip
+        if not (d / f"{name}.dx").is_file():
+            continue
+        n += 1
+        body += [f"open {name}.dx", f"volume #{n} level {level:g} style mesh color {colour}",
+                 f"hide #{n} models"]  # fmt: skip
+        lines.append(f"# #{n} {name} (hidden)")
+    if (d / "hotspots.pdb").is_file():
+        n += 1
+        body += ["open hotspots.pdb", f"style #{n} sphere", f"size #{n} atomRadius 0.3"]
+        lines.append(f"# #{n} hotspots")
+    if shape is not None and len(sites):
+        near = f"(#{marks}:1 :<{AROUND:g}) & #{protein}"
+        body += [
+            f"show {near} atoms",
+            f"style {near} stick",
+            f"# the residues within {AROUND:g} A of site 1, as sites.pml's around1",
+        ]
+    body.append(f"view #{marks}:1" if len(sites) else "view")
+    path = d / "sites.cxc"
+    path.write_text("\n".join(lines + body) + "\n", encoding="utf-8")
+    return path
+
+
+def _write_sites_view_script(d: Path, sites, shape: str) -> Path:
+    """sites.py: a boonza view script, for the structure, the markers and the maps."""
+    maps = [f"pocket{k}.dx" for k in range(1, len(sites) + 1) if (d / f"pocket{k}.dx").is_file()]
+    maps += [f"{m}.dx" for m in ("density",) if (d / f"{m}.dx").is_file()]
+    top = min(SCRIPT_TOP, len(sites))
+    centres = {n: [round(float(v), 3) for v in s.pocket_center()]
+               for n, s in enumerate(sites[:top], 1)}  # fmt: skip
+    colours = ("orange", "cyan", "magenta")
+    lines = ["# boonza sites: a boonza view script.  From this folder:",
+             f"#   boonza view {shape} sites.pdb {' '.join(maps)} --script sites.py",
+             "# It shows the site markers, and the residues within "
+             f"{AROUND:g} A of the best {top} sites as",
+             "# sticks in the site's colour (as sites.pml's around<rank>), and centres site 1.",
+             "import numpy as np",
+             f"protein, marks = {shape!r}, 'sites.pdb'",
+             f"centres = {centres!r}",
+             f"colours = {dict(zip(centres, colours, strict=False))!r}",
+             "view.show(model=marks, style='spheres')",
+             "view.color(None, 'red', model=marks)",
+             "s = models[protein]",
+             "polymer = s.select('polymer').ids",
+             "res = np.asarray(s.atoms['residue'])",
+             "for rank, centre in centres.items():",
+             "    far = np.linalg.norm(s.positions[polymer] - centre, axis=1)",
+             f"    close = polymer[far <= {AROUND:g}]",
+             "    ids = np.flatnonzero(np.isin(res, res[close]))",
+             "    if len(ids):",
+             "        view.show(ids, model=protein, style='sticks')",
+             "        view.color(ids, colours[rank], model=protein)",
+             "    view.color(f'resid {rank}', colours[rank], model=marks)",
+             "view.center('resid 1', model=marks)" if len(sites) else "view.center()"]  # fmt: skip
+    path = d / "sites.py"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path

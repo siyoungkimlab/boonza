@@ -245,18 +245,20 @@ def cmd_traj(args) -> int:
     timing.update(ranking=inside["ranking"], ligand_scoring=inside["ligand"])
     _write_timing(out, timing, frames_timing, len(coords), len(ids))
     print(f"{len(pockets)} pockets, ranked by {args.rank} -> {out / 'pockets.csv'}, {view}")
+    print(f"  ChimeraX: open {out / 'view.cxc'}    boonza view: boonza view {out} "
+          f"--script {out / 'view.py'}")  # fmt: skip
     huge = sum(1 for p in pockets if args.max_median_volume
                and p.summary(len(coords))["median_volume"] > args.max_median_volume)  # fmt: skip
     if huge:
         print(f"{huge} pockets of median volume over {args.max_median_volume:.0f} A^3 ranked "
               "after the rest (--max-median-volume)")  # fmt: skip
-    import csv
-
-    rows = list(csv.DictReader(open(out / "pockets.csv", encoding="utf-8")))
+    summaries = {id(p): p.summary(len(coords)) for p in pockets}
+    shown = T.ranked(pockets, summaries, args.rank, args.max_median_volume)
+    number = {id(p): k for k, p in enumerate(shown, 1)}
     print("the first five under each ranking (pocket numbers as in the view):")
     for name in T.RANKINGS:
-        top5 = sorted(rows, key=lambda r: int(r[f"rank_{name}"]))[:5]
-        print(f"  {name:12s} {' '.join(r['rank'] for r in top5)}")
+        top5 = T.ranked(pockets, summaries, name, args.max_median_volume)[:5]
+        print(f"  {name:12s} {' '.join(str(number[id(p)]) for p in top5)}")
     return 0
 
 
@@ -304,8 +306,8 @@ def main(argv=None) -> int:
                         "beads the protein keyword does not find")  # fmt: skip
     t.add_argument("--apo", help="an all-atom apo structure to draw, superposed on the run")
     t.add_argument("--holo", help="a structure of the same protein with a ligand, superposed on "
-                   "the run: each pocket is scored against that ligand in its best frame (PPc, "
-                   "MOc, LVC, PVN) and by the share of its frames that are PPc-right")  # fmt: skip
+                   "the run: each pocket is measured against that ligand (DCA and DCC from its "
+                   "centre; LVC, PVN and fill of its medoid site)")  # fmt: skip
     t.add_argument("--holo-ligand", default=None, metavar="SEL",
                    help="the ligand in --holo (default: its largest residue that is neither "
                         "protein, nucleic, solvent nor a buffer salt)")  # fmt: skip
@@ -364,7 +366,7 @@ def main(argv=None) -> int:
         "--rank",
         default=RANK,
         choices=RANKINGS,
-        help="how pockets are ordered (all are in pockets.csv)",
+        help="how pockets are ordered (pockets.csv gives the value when it is not p_max)",
     )
     t.add_argument(
         "-j",

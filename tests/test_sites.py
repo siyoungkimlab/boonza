@@ -454,17 +454,39 @@ def test_a_pocket_map_is_a_mask_of_the_volume_reported(tmp_path, buried, capsys)
     printed = capsys.readouterr().out
     volume = float(printed.split("A^3")[0].split()[-1])
 
-    lines = (out / "pocket0.dx").read_text(encoding="utf-8").splitlines()
+    lines = (out / "pocket1.dx").read_text(encoding="utf-8").splitlines()  # by rank, from 1
     values = np.array([float(x) for line in lines[7:-1] for x in line.split()])
     assert set(np.unique(values).tolist()) == {0.0, 1.0}
     assert float((values == 1.0).sum()) == volume  # at 1 A spacing, a cell is a cubic A
-    assert not (out / "pocket1.dx").exists()  # the wanderer has no pocket
+    assert not (out / "pocket2.dx").exists()  # the wanderer has no pocket
 
     # and the viewer scripts draw it at half of that one value, as a surface
     tcl = (out / "sites.tcl").read_text(encoding="utf-8")
     pml = (out / "sites.pml").read_text(encoding="utf-8")
     assert f"mol modstyle 0 top Isosurface {POCKET_LEVEL:g}" in tcl
-    assert f"isosurface pocket0, pocket0_map, {POCKET_LEVEL:g}" in pml
+    assert f"isosurface pocket1, pocket1_map, {POCKET_LEVEL:g}" in pml
+
+    # ChimeraX and boonza view read the folder alone: the structure the maps are in, and a
+    # marker per site at its pocket's centre, residue number its rank
+    shape = next(out.glob("structure.*"))
+    assert shape.suffix in (".mae", ".pdb")
+    marks = [line for line in (out / "sites.pdb").read_text(encoding="utf-8").splitlines()
+             if line.startswith("HETATM")]  # fmt: skip
+    rows = list(csv.DictReader((out / "sites.csv").open(encoding="utf-8")))
+    assert len(marks) == len(rows)
+    cxc = (out / "sites.cxc").read_text(encoding="utf-8").splitlines()
+    opened = [line.split(" ", 1)[1] for line in cxc if line.startswith("open ")]
+    assert opened[:3] == [shape.name, "sites.pdb", "pocket1.dx"]
+    assert all((out / f).is_file() for f in opened)
+    assert f"volume #3 level {POCKET_LEVEL:g} style surface color orange transparency 0.4" in cxc
+    from boonza import viewer
+    from boonza.viewer.console import Console
+
+    v = viewer.from_paths([shape, out / "sites.pdb"])
+    ran = Console(v).run((out / "sites.py").read_text(encoding="utf-8"))
+    assert not ran.get("output", "").strip()  # no traceback
+    done = [(a["do"], v.models[a["m"]].name) for a in ran["actions"]]
+    assert ("show", shape.name) in done and done[-1] == ("center", "sites.pdb")
     assert "isomesh density_mesh, density, 50" in pml  # the other maps keep their level
 
 
@@ -1075,7 +1097,21 @@ def test_the_table_and_the_csv_carry_both_measures(tmp_path, capsys):
     printed = capsys.readouterr().out
     with (out / "sites.csv").open(encoding="utf-8") as fh:
         reader = csv.DictReader(fh)
-        assert "dpa_A" in reader.fieldnames and "dca_A" in reader.fieldnames
+        # boonza cavity's columns first, in its order, then the site's own
+        assert reader.fieldnames[:11] == [
+            "rank",
+            "V",
+            "DCA",
+            "DCC",
+            "LVC",
+            "PVN",
+            "fill",
+            "centre_x",
+            "centre_y",
+            "centre_z",
+            "occupied",
+        ]
+        assert "DPA" in reader.fieldnames and "covered" not in reader.fieldnames
         rows = list(reader)
 
     # whether a synthetic groove holds a pocket is geometry on a knife edge --
@@ -1084,12 +1120,21 @@ def test_the_table_and_the_csv_carry_both_measures(tmp_path, capsys):
     # where there is a row to read it from.  The run returning 0 above is what
     # catches a measure that reaches one writer and not another.
     if rows:
-        assert "DCA" in printed and "DPA" in printed
+        assert "DCA" in printed and "DPA" in printed and "LVC" in printed
+        assert [r["rank"] for r in rows] == [str(k) for k in range(1, len(rows) + 1)]
         doc = json.loads((out / "sites.json").read_text(encoding="utf-8"))
-        scored = [v for v in doc["sites"] if "dca_A" in v]
-        assert scored and all("dpa_A" in v for v in scored)
-        best = min(rows, key=lambda r: float(r["dca_A"]))
-        assert float(best["dca_A"]) <= 4.0 and float(best["dpa_A"]) <= 4.0
+        scored = [v for v in doc["sites"] if "DCA" in v]
+        assert scored and all({"DCC", "LVC", "PVN", "fill", "DPA"} <= set(v) for v in scored)
+        best = min(rows, key=lambda r: float(r["DCA"]))
+        assert float(best["DCA"]) <= 4.0 and float(best["DPA"]) <= 4.0
+        for r in rows:  # fill is LVC and PVN's geometric mean, as in pockets.csv
+            assert float(r["fill"]) == pytest.approx(np.sqrt(float(r["LVC"]) * float(r["PVN"])),
+                                                     abs=1e-3)  # fmt: skip
+        # DCA is measured from the pocket's centre, which is the centre the table gives
+        for r, v in zip(rows, doc["sites"], strict=True):
+            # (sites.csv writes six significant figures)
+            assert [float(r[f"centre_{a}"]) for a in "xyz"] == pytest.approx(v["pocket_centre"],
+                                                                            abs=1e-3)  # fmt: skip
 
 
 def test_the_output_records_what_it_was_asked_for(tmp_path):
