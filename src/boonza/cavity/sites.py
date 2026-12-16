@@ -12,6 +12,9 @@ Site finding, each step a threshold on grid.py's numbers or a grouping:
   merging     two groups whose closest points lie within merge_gap A
               across outside space, while one of them is no larger than
               merge_cap (A^3)                                        (6.5 A; 100 points)
+              merge_open False drops the across-outside-space test, so
+              that only the gap and the cap decide (the gap alone already
+              keeps a bead centre off the line for most bead types)
   sites       the largest max_sites groups; beyond the first, at least
               min_volume A^3                                         (10; 15 points)
 
@@ -48,6 +51,7 @@ DEFAULTS = {
     "min_points": 3,
     "merge_gap": 6.5,
     "merge_cap": 100.0,
+    "merge_open": True,
     "max_sites": 10,
     "min_volume": 15.0,
 }
@@ -162,7 +166,8 @@ def _merge(g: Grid, groups: list, p: dict) -> list:
     if len(groups) < 2:
         return groups
     xyz = g.xyz
-    is_out = _outside_lookup(g, p["outside"])
+    open_path = p.get("merge_open", True)
+    is_out = _outside_lookup(g, p["outside"]) if open_path else None
     v = g.spacing**3
     groups = [np.asarray(x) for x in groups]
     while True:
@@ -179,10 +184,12 @@ def _merge(g: Grid, groups: list, p: dict) -> list:
                 gap = float(np.sqrt(d2[i, j]))
                 if gap > p["merge_gap"] or (best is not None and gap >= best[0]):
                     continue
-                steps = max(int(np.ceil(gap / (g.spacing / 2))), 1)
-                line = pa[i] + (pb[j] - pa[i]) * np.linspace(0, 1, steps + 1)[:, None]
-                if is_out(line):
-                    best = (gap, a, b)
+                if open_path:
+                    steps = max(int(np.ceil(gap / (g.spacing / 2))), 1)
+                    line = pa[i] + (pb[j] - pa[i]) * np.linspace(0, 1, steps + 1)[:, None]
+                    if not is_out(line):
+                        continue
+                best = (gap, a, b)
         if best is None:
             return groups
         _, a, b = best
