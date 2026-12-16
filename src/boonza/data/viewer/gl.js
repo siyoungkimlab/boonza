@@ -142,6 +142,25 @@ uniform sampler2D uColor;
 out vec4 frag;
 void main() { frag = texelFetch(uColor, ivec2(gl_FragCoord.xy), 0); }`;
 
+// a picture's tile averaged down, uSS x uSS pixels to one, from uPad in and the top row
+// first: the tile holds color times coverage (a transparent background is 0, a
+// see-through layer over it a part), so the sums over a block divided by its coverage
+// are the block's color.  Done on the card, so that only the picture's own pixels are
+// read back and not the uSS x uSS times as many it was drawn with
+const REDUCE_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uColor;
+uniform int uSS, uPad, uRows;  // samples a side, the tile's margin, its rows
+out vec4 frag;
+void main() {
+  ivec2 o = ivec2(gl_FragCoord.xy) * uSS + uPad;
+  vec4 sum = vec4(0.0);
+  for (int dy = 0; dy < uSS; dy++)
+    for (int dx = 0; dx < uSS; dx++)
+      sum += texelFetch(uColor, ivec2(o.x + dx, uRows - 1 - (o.y + dy)), 0);
+  frag = sum.a > 0.0 ? vec4(sum.rgb / sum.a, sum.a / float(uSS * uSS)) : vec4(0.0);
+}`;
+
 // the finishing pass of a picture (and of Render | Lighting | Publication):
 // silhouettes where depth jumps, and ambient occlusion from the depths around
 // each pixel -- a point with much nearer surface around it is in a crevice
@@ -224,6 +243,8 @@ export class Renderer {
       post: this.program(POST_VS, POST_FS, ["uColor", "uDepth", "uClip", "uOrtho", "uPx", "uOutline", "uAO", "uRadius", "uBack"]),
     };
     this.programs.copy = this.program(POST_VS, COPY_FS, ["uColor"]);
+    this.programs.reduce = this.program(POST_VS, REDUCE_FS, ["uColor", "uSS", "uPad", "uRows"]);
+    this.holding = false;      // a movie: the pictures' targets are kept from one to the next
     this.publication = false;  // the finishing pass on screen too
 
     // shared by every layer: a sphere's quad; a cylinder's tube of quads (a picture,
@@ -456,6 +477,17 @@ export class Renderer {
     gl.enable(gl.DEPTH_TEST);
   }
 
+  // the pictures' targets let go: they are big
+  release() {
+    const gl = this.gl;
+    for (const k of ["picture-scene", "picture-out", "picture-small"]) {
+      const t = this.targets?.[k];
+      if (!t) continue;
+      gl.deleteFramebuffer(t.fb); gl.deleteTexture(t.color); gl.deleteTexture(t.depth);
+      delete this.targets[k];
+    }
+  }
+
   // a picture of w x h pixels: drawn `quality` times larger in tiles (so any size fits
   // the GPU), finished with outlines and occlusion, and averaged down -- the edges come
   // out smooth.  Returns a canvas.
@@ -475,7 +507,12 @@ export class Renderer {
     const keep = { bg: this.background, fog: this.fog.on };
     if (background) this.background = background;
     this.fog.on = fog && !transparent;
-    const out = new ImageData(w, h), n = ss * ss;
+    const out = new ImageData(w, h);
+    // the targets are as large as the largest tile, and a smaller one (at the right and
+    // the bottom) uses a part: none is made again between tiles, or between a movie's
+    // pictures.  What is beyond a tile's part is only ever looked at from its margin
+    const mw = Math.min(tile, w), mh = Math.min(tile, h);
+    const reduce = this.programs.reduce;
     try {
       for (let y0 = 0; y0 < h; y0 += tile) {
         for (let x0 = 0; x0 < w; x0 += tile) {
@@ -490,9 +527,9 @@ export class Renderer {
             const p0 = proj[4 * c], p1 = proj[4 * c + 1], p2 = proj[4 * c + 2], p3 = proj[4 * c + 3];
             P[4 * c] = sx * p0 + tx * p3; P[4 * c + 1] = sy * p1 + ty * p3; P[4 * c + 2] = p2; P[4 * c + 3] = p3;
           }
-          const scene = this.target(TW, TH, "picture-scene");
+          const scene = this.target(mw * ss + 2 * pad, mh * ss + 2 * pad, "picture-scene");
           this.drawScene(camera, TW, TH, scene.fb, P, "opaque");
-          const fin = this.target(TW, TH, "picture-out");
+          const fin = this.target(mw * ss + 2 * pad, mh * ss + 2 * pad, "picture-out");
           gl.bindFramebuffer(gl.FRAMEBUFFER, fin.fb);
           this.finish(camera, scene, TW, TH, { outline: line, ao: ao ? 0.6 : 0, px, radius,
                                                 back: transparent ? [0, 0, 0, 0] : null });
@@ -500,41 +537,34 @@ export class Renderer {
             this.copyDepth(scene, fin, TW, TH);
             this.drawScene(camera, TW, TH, fin.fb, P, "glass");
           }
-          const pixels = new Uint8Array(TW * TH * 4);
-          gl.readPixels(0, 0, TW, TH, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-          // average each ss x ss block: the tile holds color times coverage (a
-          // transparent background is 0, a see-through layer over it a part), so the
-          // sums over the block divided by its coverage are the block's color
+          const small = this.target(mw, mh, "picture-small");
+          gl.bindFramebuffer(gl.FRAMEBUFFER, small.fb);
+          gl.viewport(0, 0, tw, th);
+          gl.disable(gl.DEPTH_TEST);
+          gl.useProgram(reduce.p);
+          gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, fin.color);
+          gl.uniform1i(reduce.uniforms.uColor, 0);
+          gl.uniform1i(reduce.uniforms.uSS, ss);
+          gl.uniform1i(reduce.uniforms.uPad, pad);
+          gl.uniform1i(reduce.uniforms.uRows, TH);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
+          gl.enable(gl.DEPTH_TEST);
+          const pixels = new Uint8Array(tw * th * 4);
+          gl.readPixels(0, 0, tw, th, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
           for (let oy = 0; oy < th; oy++) {
-            for (let ox = 0; ox < tw; ox++) {
-              let r = 0, g = 0, b = 0, a = 0;
-              for (let dy = 0; dy < ss; dy++) {
-                const row = TH - 1 - (pad + oy * ss + dy);  // GL rows count up from the bottom
-                let k = 4 * (row * TW + pad + ox * ss);
-                for (let dx = 0; dx < ss; dx++, k += 4) {
-                  r += pixels[k] * 255; g += pixels[k + 1] * 255; b += pixels[k + 2] * 255; a += pixels[k + 3];
-                }
-              }
-              const o = 4 * ((y0 + oy) * w + x0 + ox);
-              if (a > 0) { out.data[o] = r / a; out.data[o + 1] = g / a; out.data[o + 2] = b / a; }
-              out.data[o + 3] = a / n;
-            }
+            out.data.set(pixels.subarray(4 * oy * tw, 4 * (oy + 1) * tw), 4 * ((y0 + oy) * w + x0));
           }
         }
       }
     } finally {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      for (const k of ["picture-scene", "picture-out"]) {  // big: let them go
-        const t = this.targets?.[k];
-        if (!t) continue;
-        gl.deleteFramebuffer(t.fb); gl.deleteTexture(t.color); gl.deleteTexture(t.depth);
-        delete this.targets[k];
-      }
+      if (!this.holding) this.release();
       this.background = keep.bg; this.fog.on = keep.fog;
     }
     const canvas = document.createElement("canvas");
     canvas.width = w; canvas.height = h;
-    canvas.getContext("2d").putImageData(out, 0, 0);
+    // its pixels are read again (the encoder, a PNG): kept where reading them is cheap
+    canvas.getContext("2d", { willReadFrequently: true }).putImageData(out, 0, 0);
     return canvas;
   }
 

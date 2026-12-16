@@ -4925,7 +4925,7 @@ def test_a_movie_of_the_view(served):
     get, _post = served(viewer.Session(boonza.load(DATA / "1LYZ.cif")))
     status, headers, _body = get("movie.js")
     assert status == 200 and headers["Content-Type"].startswith("text/javascript")
-    assert 'import { canEncode, crc32, h264, timeText, zipper } from "./movie.js";' in ui
+    assert 'import { breathe, canEncode, crc32, h264, timeText, zipper } from "./movie.js";' in ui
     # the detailed scene is built once for the whole movie, and put back whatever happens
     assert "async function withPictureScenes(work)" in main and "await app.withPictureScenes(" in ui
     film = ui[ui.index('const film = button("Save Movie"') :][:5000]

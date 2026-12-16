@@ -141,6 +141,20 @@ function showProgress(f, began, said = null, stage = null) {
 
 async function getFrame(model, i) {
   if (model.frames.has(i)) return model.frames.get(i);
+  // one already on its way (read ahead, for a movie) is waited for, not asked for again
+  const coming = model.coming || (model.coming = new Map());
+  if (!coming.has(i)) coming.set(i, readFrame(model, i).finally(() => coming.delete(i)));
+  return coming.get(i);
+}
+
+// the frames a movie draws next, asked for while it draws this one
+function readAhead(frames) {
+  for (const i of frames) for (const m of shownModels()) {
+    if (i < m.topo.nframes) getFrame(m, i).catch(() => { /* said when it is its turn */ });
+  }
+}
+
+async function readFrame(model, i) {
   const r = await fetch(apiURL(`api/frame?m=${model.index}&i=${i}`));
   if (!r.ok) throw new Error(STATIC ? `frame ${i + 1} is not on this page` : (await r.json()).error);
   let f;
@@ -1157,11 +1171,13 @@ function withPictureScene(draw) {
 // through them, whatever it changes on the way (the frame, the camera)
 async function withPictureScenes(work) {
   state.picture = true;
+  renderer.holding = true;  // the pictures' targets, until the last one
   setDetail(2); renderer.detail = 2;
   try {
     rebuild();
     return await work(renderer);
   } finally {
+    renderer.holding = false; renderer.release();
     state.picture = false;
     setDetail(1); renderer.detail = 1;
     rebuild();
@@ -1825,7 +1841,7 @@ const app = {
   selected, selection, targets, select, clearSelection, visibleAtom, setNoClip, setSelectionColor, pocketSelection, pocketReps,
   rebuild, redraw, draw, flyTo, flyToView, cameraView, stopFlight, centerView, resetView, viewAll, bounds, measure, xyz,
   pick, inRect, unproject, nearerAtom, beginMove, rotateSelected, translateSelected, turnDihedral, endMove,
-  setFrame, play, nframes, frameOf, updatePlayer, refreshContacts, refreshHbonds, TOKEN,
+  setFrame, readAhead, play, nframes, frameOf, updatePlayer, refreshContacts, refreshHbonds, TOKEN,
   range, STYLE, pageState, restorePage, PYTHON, withPictureScene, withPictureScenes, addMaps, redrawMaps,
   REP_STYLES, MATERIALS, makeRep, colorRep, repIds, isRibbon, repStyle, repsChanged, aggregate, repAlpha,
   onSelection: () => {}, onModels: () => {}, onEmpty: () => {}, onReps: () => {}, onFrame: () => {}, onMaps: () => {},  // ui.js fills these in

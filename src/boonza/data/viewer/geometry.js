@@ -11,22 +11,26 @@ const PINK = [1, 0.45, 0.85];
 let HIGHLIGHT = PINK;  // the selection's color: View's choice, pink unless one is made
 export function setHighlight(rgb) { HIGHLIGHT = rgb || PINK; }
 
-class Grow {  // a growable Float32Array
-  constructor() { this.a = new Float32Array(1024); this.n = 0; }
+class Grow {  // a growable Float32Array (or another kind of typed array)
+  constructor(Type = Float32Array) { this.a = new Type(1024); this.n = 0; }
+  room(k) {  // for k more: what writes very many (a ribbon's vertices) asks once, then fills a itself
+    if (this.n + k <= this.a.length) return;
+    const b = new this.a.constructor(Math.max(this.a.length * 2, this.n + k));
+    b.set(this.a.subarray(0, this.n));
+    this.a = b;
+  }
   push(...v) {
-    if (this.n + v.length > this.a.length) {
-      const b = new Float32Array(Math.max(this.a.length * 2, this.n + v.length));
-      b.set(this.a);
-      this.a = b;
-    }
-    for (const x of v) this.a[this.n++] = x;
+    this.room(v.length);
+    for (let k = 0; k < v.length; k++) this.a[this.n++] = v[k];
+  }
+  push3(x, y, z) {
+    if (this.n + 3 > this.a.length) this.room(3);
+    const a = this.a, n = this.n;
+    a[n] = x; a[n + 1] = y; a[n + 2] = z;
+    this.n = n + 3;
   }
   append(v) {  // a whole array (a surface's): no spread, which overflows the stack
-    if (this.n + v.length > this.a.length) {
-      const b = new Float32Array(Math.max(this.a.length * 2, this.n + v.length));
-      b.set(this.a.subarray(0, this.n));
-      this.a = b;
-    }
+    this.room(v.length);
     this.a.set(v, this.n);
     this.n += v.length;
   }
@@ -51,7 +55,7 @@ export function buildScene(models) {
       layers.set(key, { alpha, shine, noclip, s: { center: new Grow(), radius: new Grow(), color: new Grow() },
                         c: { a: new Grow(), b: new Grow(), radius: new Grow(), color: new Grow() },
                         l: { position: new Grow(), color: new Grow() },
-                        m: { position: new Grow(), normal: new Grow(), color: new Grow(), index: [] } });
+                        m: { position: new Grow(), normal: new Grow(), color: new Grow(), index: new Grow(Uint32Array) } });
     }
     return layers.get(key);
   };
@@ -65,7 +69,7 @@ export function buildScene(models) {
     alpha, shine, noclip,
     spheres: { center: s.center.array, radius: s.radius.array, color: s.color.array },
     cylinders: { a: c.a.array, b: c.b.array, radius: c.radius.array, color: c.color.array },
-    mesh: { position: m.position.array, normal: m.normal.array, color: m.color.array, index: new Uint32Array(m.index) },
+    mesh: { position: m.position.array, normal: m.normal.array, color: m.color.array, index: m.index.array },
     lines: { position: l.position.array, color: l.color.array },
   }));
   return { layers: out };
@@ -87,6 +91,8 @@ function addModel({ topo, pos, ss, state, dashes }, s, c, l, m) {
   for (const d of dashes || []) dash(d, l, c);
   const P = a => [pos[3 * a], pos[3 * a + 1], pos[3 * a + 2]];
   const C = a => sel[a] ? HIGHLIGHT : [rgb[3 * a], rgb[3 * a + 1], rgb[3 * a + 2]];
+  const paint = (out, a) => sel[a] ? out.push3(HIGHLIGHT[0], HIGHLIGHT[1], HIGHLIGHT[2])
+    : out.push3(rgb[3 * a], rgb[3 * a + 1], rgb[3 * a + 2]);
 
   // bonds: a line where either end is drawn as lines, a stick where both are sticks
   const bonded = new Uint8Array(n);
@@ -121,10 +127,18 @@ function addModel({ topo, pos, ss, state, dashes }, s, c, l, m) {
     const si = style[i], sj = style[j];
     if (si === SPACE || sj === SPACE) continue;
     bonded[i] = bonded[j] = 1;
-    const pi = P(i), pj = P(j);
     const line = si === LINE || sj === LINE || si === BALLLINE || sj === BALLLINE;
     const order = topo.cg ? 1 : Math.min(B.order[k] || 1, 3);
     const r0 = si === BALLSTICK || sj === BALLSTICK ? size.bond : size.stick;
+    if (order === 1 && (!line || DETAIL > 1)) {  // most bonds: two sticks, written straight in
+      const r = line ? (topo.cg ? LINE_RADIUS.beads : LINE_RADIUS.atoms) : r0;
+      const x0 = pos[3 * i], y0 = pos[3 * i + 1], z0 = pos[3 * i + 2], x1 = pos[3 * j], y1 = pos[3 * j + 1], z1 = pos[3 * j + 2];
+      const x = (x0 + x1) / 2, y = (y0 + y1) / 2, z = (z0 + z1) / 2;
+      c.a.push3(x0, y0, z0); c.b.push3(x, y, z); c.radius.push(r); paint(c.color, i);
+      c.a.push3(x, y, z); c.b.push3(x1, y1, z1); c.radius.push(r); paint(c.color, j);
+      continue;
+    }
+    const pi = P(i), pj = P(j);
     // a double bond is two strands, a triple three, side by side in the plane of a neighbor
     const w = order > 1 ? offsetDirection(topo, pos, i, j) : null;
     const strands = order === 1 ? [[0, 1]] : order === 2 ? [[-1, 0.5], [1, 0.5]] : [[-1, 0.4], [0, 0.4], [1, 0.4]];
@@ -166,7 +180,7 @@ function addModel({ topo, pos, ss, state, dashes }, s, c, l, m) {
     else if (DETAIL > 1 && bonded[a]) r = topo.cg ? LINE_RADIUS.beads : LINE_RADIUS.atoms;  // a picture's line joints
     if (sel[a]) r = Math.max(r, size.picked);  // a selected atom shows as a pink ball
     if (r > 0) {
-      s.center.push(...P(a)); s.radius.push(r); s.color.push(...C(a));
+      s.center.push3(pos[3 * a], pos[3 * a + 1], pos[3 * a + 2]); s.radius.push(r); paint(s.color, a);
     } else if (!bonded[a]) {
       const p = P(a);
       for (let d = 0; d < 3; d++) {
@@ -339,6 +353,8 @@ function perpendicular(t) {
 }
 
 function cartoon(topo, pos, inRep, ss, color, m, SHAPE) {
+  const around = Array.from({ length: RING }, (_, j) => 2 * Math.PI * j / RING);
+  const COS = around.map(Math.cos), SIN = around.map(Math.sin);
   const P = a => [pos[3 * a], pos[3 * a + 1], pos[3 * a + 2]];
   for (const seg of ribbonRuns(topo, pos, inRep, ss)) {
     const n = seg.length;
@@ -370,8 +386,10 @@ function cartoon(topo, pos, inRep, ss, color, m, SHAPE) {
     const at = k => pts[Math.min(Math.max(k, 0), n - 1)];
 
     // samples along a Catmull-Rom spline through the trace
-    const first = m.position.n / 3;
-    let rings = 0;
+    const first = m.position.n / 3, size = 3 * RING * ((n - 1) * SUB + 1);
+    m.position.room(size); m.normal.room(size); m.color.room(size);
+    const MP = m.position.a, MN = m.normal.a, MC = m.color.a;
+    let rings = 0, v = m.position.n;  // (the three are filled alike)
     for (let k = 0; k < n - 1; k++) {
       for (let s = 0; s < (k === n - 2 ? SUB + 1 : SUB); s++) {
         const u = s / SUB;
@@ -395,20 +413,27 @@ function cartoon(topo, pos, inRep, ss, color, m, SHAPE) {
         else if (code[k] === "E" && code[k + 1] !== "E") { w = SHAPE.C[0]; h = SHAPE.C[1]; }
         const col = cols[res];
         for (let j = 0; j < RING; j++) {
-          const a = 2 * Math.PI * j / RING, ca = Math.cos(a), sa = Math.sin(a);
-          m.position.push(...[0, 1, 2].map(d => p[d] + nrm[d] * w * ca + bin[d] * h * sa));
-          m.normal.push(...norm([0, 1, 2].map(d => nrm[d] * ca / w + bin[d] * sa / h)));
-          m.color.push(...col);
+          const ca = COS[j], sa = SIN[j];
+          const x = nrm[0] * ca / w + bin[0] * sa / h, y = nrm[1] * ca / w + bin[1] * sa / h, z = nrm[2] * ca / w + bin[2] * sa / h;
+          const len = Math.sqrt(x * x + y * y + z * z) || 1;
+          MP[v] = p[0] + nrm[0] * w * ca + bin[0] * h * sa; MN[v] = x / len; MC[v++] = col[0];
+          MP[v] = p[1] + nrm[1] * w * ca + bin[1] * h * sa; MN[v] = y / len; MC[v++] = col[1];
+          MP[v] = p[2] + nrm[2] * w * ca + bin[2] * h * sa; MN[v] = z / len; MC[v++] = col[2];
         }
         rings++;
       }
     }
+    m.position.n = m.normal.n = m.color.n = v;
+    m.index.room(6 * RING * (rings - 1));
+    const MI = m.index.a;
+    let t = m.index.n;
     for (let q = 0; q < rings - 1; q++) {
       for (let j = 0; j < RING; j++) {
         const a = first + q * RING + j, b = first + q * RING + (j + 1) % RING;
-        m.index.push(a, a + RING, b, b, a + RING, b + RING);
+        MI[t++] = a; MI[t++] = a + RING; MI[t++] = b; MI[t++] = b; MI[t++] = a + RING; MI[t++] = b + RING;
       }
     }
+    m.index.n = t;
   }
 }
 
