@@ -54,7 +54,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from numba import njit
 
-from .align import THREE2ONE, kabsch
+from .align import THREE2ONE, kabsch, one_letter
 
 _BLOSUM62 = """
    A  R  N  D  C  Q  E  G  H  I  L  K  M  F  P  S  T  W  Y  V  B  Z  X  *
@@ -269,11 +269,18 @@ class MatchResult:
         return np.asarray(positions, dtype=np.float64) @ self.rotation.T + self.translation
 
 
+#: the bead of a coarse-grained amino acid that stands at its alpha carbon: Martini's, SIRAH's
+TRACE_BEADS = ("BB", "GC")
+#: SIRAH's amino acids: a letter after an s (sX a cystine)
+SIRAH_AMINO = frozenset(f"s{c}" for c in "ACDEFGHIKLMNPQRSTVWXY")
+
+
 def chain_sequence(system, chain):
     """(one-letter sequence, residue indices, principal atom per residue or -1) of a chain.
 
     Residues are the chain's amino acids and nucleotides in order (as in a
-    ChimeraX chain), whether or not their backbone is complete.
+    ChimeraX chain), whether or not their backbone is complete.  The principal atom
+    of a coarse-grained residue is the bead at its alpha carbon (:data:`TRACE_BEADS`).
     """
     res = system.chain_residues(chain)
     names = system.residues["name"][res].tolist()
@@ -284,6 +291,8 @@ def chain_sequence(system, chain):
             letters.append(THREE2ONE[key])
         elif key in NUCLEIC:
             letters.append(NUCLEIC[key])
+        elif nm in SIRAH_AMINO:
+            letters.append(one_letter(nm))
         else:
             continue
         keep.append(res[k])
@@ -292,7 +301,8 @@ def chain_sequence(system, chain):
     atom_names = system.atoms["name"]
     principal = np.full(len(keep), -1, np.int64)
     where = {int(r): k for k, r in enumerate(keep.tolist())}
-    for target in ("CA", "C4'", "P"):  # amino acids, then nucleotides, then P-only traces
+    # amino acids, then nucleotides, then P-only traces, then beads
+    for target in ("CA", "C4'", "P", *TRACE_BEADS):
         hits = np.flatnonzero(atom_names == target)
         for a, r in zip(hits.tolist(), atom_res[hits].tolist(), strict=True):
             k = where.get(r)
@@ -329,10 +339,11 @@ def matchmaker(mobile, reference, mobile_chain=None, reference_chain=None, cutof
     ``mobile_chain``/``reference_chain``: chain index or chain name; by
     default every pair of chains with sequence is tried and the best
     alignment score wins.  ``ss``: use secondary structure from
-    ``chimerax_ss`` (True), none (False), or a dict {system id: per-residue
-    H/S/O array}.  ``cutoff=None`` fits all pairs without pruning.  Extra
-    keywords go to ``needleman_wunsch`` (``gap_open``, ``ss_fraction``, ...).
-    ``apply`` moves ``mobile`` (positions and cell).
+    ``chimerax_ss`` (True; unknown for coarse-grained residues), none (False), or a
+    dict {system id: per-residue H/S/O array}.  ``cutoff=None`` fits all pairs without pruning.
+    Extra keywords go to ``needleman_wunsch`` (``gap_open``, ``ss_fraction``, ...).
+    ``apply`` moves ``mobile`` (positions and cell).  A coarse-grained protein
+    (Martini, SIRAH) pairs by its backbone beads, onto another or an all-atom one.
     """
     from .secondary import chimerax_ss
 
@@ -348,7 +359,14 @@ def matchmaker(mobile, reference, mobile_chain=None, reference_chain=None, cutof
 
     def ss_of(s):
         if ss is True:
-            return chimerax_ss(s)
+            found = chimerax_ss(s)
+            # beads have no hydrogen bonds to tell it from: unknown, which scores nothing,
+            # and not "other", which would count against every helix it is aligned to
+            beads = np.isin(s.atoms["name"], TRACE_BEADS)
+            if beads.any():
+                found = found.copy()
+                found[s.atoms["residue"][beads]] = " "
+            return found
         if isinstance(ss, dict):
             return np.asarray(ss[id(s)])
         return None

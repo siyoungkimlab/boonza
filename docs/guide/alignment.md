@@ -32,7 +32,9 @@ itself to check this. Each step works as follows:
   own DSSP.
 - **Gaps:** opening costs 18 inside helices and strands, 6 elsewhere and 12
   at chain ends; extension costs 1.
-- **Pairing:** aligned residues pair by CA, or C4′ for nucleotides.
+- **Pairing:** aligned residues pair by CA, or C4′ for nucleotides. A
+  coarse-grained protein pairs by its backbone bead (Martini BB, SIRAH GC), so it
+  superposes onto an all-atom one; its secondary structure is left unknown.
 - **Pruning:** fitting repeats while discarding the worst pairs, at most 10%
   per round and at most half of those beyond 2 Å, until every remaining pair
   is within `cutoff`.
