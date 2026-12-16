@@ -6,7 +6,7 @@
 
 import { colorAtoms, colorResidues, isColor, named } from "./colors.js";
 import { MOUSE_MODES } from "./mouse.js";
-import { canEncode, crc32, h264, timeText, zipper } from "./movie.js";
+import { breathe, canEncode, crc32, h264, timeText, zipper } from "./movie.js";
 import { histogram } from "./volume.js";
 import { GRIDS } from "./surface.js";
 
@@ -724,6 +724,7 @@ export function setupUI(app) {
                 moved = true;
                 await app.setFrame(p.frames[k]);
                 if (state.frame !== p.frames[k]) throw new Error(`frame ${p.frames[k] + 1} could not be shown: the movie stops there`);
+                app.readAhead(p.frames.slice(k + 1, k + 4));
               }
               cam.rot = home.rot.slice(); cam.center = home.center.slice();
               cam.rotate(0, 1, 0, p.angle(k));
@@ -737,7 +738,7 @@ export function setupUI(app) {
                 sink.add(`${name}-${String(k + 1).padStart(digits, "0")}.png`, new Uint8Array(await png.arrayBuffer()));
               }
               app.message(`movie: picture ${k + 1} of ${p.count} drawn (Stop ends it)`);
-              await new Promise(ok => setTimeout(ok, 0));  // the message, and a press of Stop
+              await breathe();  // the message, and a press of Stop
             }
           });
           if (job.stop) said = ["the movie was stopped: nothing saved"];

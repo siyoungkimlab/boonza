@@ -130,6 +130,15 @@ export function i420(rgba, w, h) {
   return out;
 }
 
+// A turn for the page (a message shown, a press of Stop) between two pictures.  Not
+// setTimeout: a browser holds the timers of a tab out of sight to one a second, and after
+// some minutes to one a minute, so a movie left to itself all but stopped
+export const breathe = () => new Promise(ok => {
+  const { port1, port2 } = new MessageChannel();
+  port1.onmessage = () => { port1.close(); ok(); };
+  port2.postMessage(0);
+});
+
 // the H.264 level a size and rate need (its limits: macroblocks a frame, and a second)
 const LEVELS = [[0x1f, 3600, 108000], [0x28, 8192, 245760], [0x2a, 8704, 522240], [0x32, 22080, 589824],
                 [0x33, 36864, 983040], [0x34, 36864, 2073600]];
@@ -175,7 +184,7 @@ export async function h264(w, h, fps) {
       encoder.encode(frame, { keyFrame: count % Math.max(1, Math.round(2 * fps)) === 0 });  // a place to seek to every 2 s
       frame.close();
       count++;
-      while (encoder.encodeQueueSize > 4 && !failed) await new Promise(ok => setTimeout(ok, 4));
+      while (encoder.encodeQueueSize > 4 && !failed) await breathe();
     },
     async finish() {
       await encoder.flush();
