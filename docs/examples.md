@@ -2035,9 +2035,9 @@ fragment 0 in site 0, over 115 frames:
 1 poses of 115 frames (cut at 1.5 A)
   pose 0: frame 83, 100.0% of frames, spread 0.43 A
 
-site 0: dG -1.33 kcal/mol [-1.42, -1.28] from 20 departures and 18 arrivals
-  residence 3.08 ns, KD 107 mM, [L] 80.5 mM, bound for 62 of 135 ns
-  occupancy 0.456 by frames, 0.430 by rates
+site 0: dG -2.48 kcal/mol [-2.93, -2.33] from the site occupied 40 of 45 ns
+  KD 15.1 mM at [L] 127 mM; residence 3.08 ns, from 20 departures and 24 arrivals
+  occupied 0.893 of the time, and 0.939 from the rates
 
 6 fragments visited site 0; they touch
   run 0 fragment 0: ALA6 ALA7 ALA10

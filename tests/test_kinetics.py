@@ -72,6 +72,44 @@ def test_the_rates_come_back(box):
     assert r.consistent and r.events > 30
 
 
+def test_many_copies_and_one_site_is_the_site_that_is_counted(box):
+    """Twenty copies compete for a site that holds one.  It is full most of the time,
+    though each copy is in it a twentieth of that: the affinity is the site's
+    occupancy, and an arrival needs the site empty."""
+    rng = np.random.default_rng(3)
+    copies, nruns, nframes = 20, 6, 4000
+    p_off, p_on = 1 - np.exp(-K_OFF * DT), 1 - np.exp(-K_ON_PSEUDO * DT)  # p_on: per free copy
+    centre = np.array([5.0, 0.0, 0.0])
+    xyz, where, flags = [], [], []
+    full = 0
+    for r in range(nruns):
+        holder = -1
+        for f in range(nframes):
+            if holder >= 0 and rng.random() < p_off:
+                holder = -1
+            elif holder < 0:
+                came = np.flatnonzero(rng.random(copies) < p_on)
+                holder = int(rng.choice(came)) if len(came) else -1
+            full += holder >= 0
+            for c in range(copies):
+                v = rng.normal(size=3)
+                away = centre + v / np.linalg.norm(v) * rng.uniform(14.0, 18.0)
+                xyz.append(centre + rng.normal(scale=0.5, size=3) if c == holder else away)
+                where.append((r, c, f))
+                flags.append(c == holder)
+    found = _as_site(np.array(xyz), np.array(where), np.array(flags), nruns)
+    r = boonza.kinetics(box, found, 0, interval_ns=DT, bootstrap=200)
+    theta = full / (nruns * nframes)
+    assert theta > 0.8 and r.occupancy == pytest.approx(theta, abs=0.01)
+    assert r.bound_ns / (r.bound_ns + r.unbound_ns) == pytest.approx(theta / copies, abs=0.01)
+    assert r.k_off == pytest.approx(K_OFF, rel=0.2)
+    assert r.k_on == pytest.approx(K_ON, rel=0.2)
+    assert r.dG == pytest.approx(DG, abs=0.2)
+    assert r.dG_interval[0] <= DG <= r.dG_interval[1]
+    assert r.KD == pytest.approx(r.concentration * (1 - theta) / theta, rel=0.02)
+    assert r.consistent
+
+
 def test_hysteresis_is_what_stops_invented_events(box):
     """A ligand rattling near the boundary crosses it constantly. One boundary
     counts every crossing as a departure; two do not."""
