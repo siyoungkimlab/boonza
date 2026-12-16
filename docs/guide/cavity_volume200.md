@@ -24,12 +24,14 @@ boonza cavity traj --workdir run/md_solute --model martini3 -o cavity/ --preset 
 
 | | outside | enclosure (of 110 rays, within 10 A) |
 |---|---|---|
-| Martini 2 | 1.75 | 0.70 |
+| Martini 2 | 2.00 | 0.65 |
 | Martini 3 | 2.75 | 0.60 |
 | SIRAH | 3.00 | 0.60 |
 
-Martini 2 was moved to 2.25 / 0.60 on 2026-12-16 and back the same day; see "Martini 2
-retuned for mapped all-atom coordinates, and put back" below.
+Martini 2 went 1.75 / 0.70 -> 2.25 / 0.60 -> 2.00 / 0.65 on 2026-12-16; see "Martini 2 has
+to serve two paths" below.  **No threshold in this table has been retuned under the site
+finding that replaced the old grouping that day** -- they were all chosen against the
+neighbour test and the merge step, and both are gone.
 
 ## How the two thresholds were chosen
 
@@ -47,9 +49,34 @@ On those frames (Top-1 / 3 / 5 / 10, fill):
 | Martini 3 | 0.63 / 0.77 / 0.80 / 0.82, 0.30 |
 | SIRAH | 0.51 / 0.67 / 0.72 / 0.74, 0.22 |
 
-## Martini 2 retuned for mapped all-atom coordinates, and put back (2026-12-16)
+## Martini 2 has to serve two paths (2026-12-16)
 
-**The retune below was undone the same day, and the reason is worth keeping.** It was
+Martini 2 is the one model whose thresholds answer two questions at once: what suits
+coarse-grained frames, which they were tuned on, and what suits all-atom frames mapped onto
+beads, which pack more tightly and want a looser `outside`.  Measured on the Schrödinger
+set's 43 pairs x 3 replicates, under the site finding of this page, PPc Top-10:
+
+| | coarse-grained Martini 2 | AA mapped to Martini 2 |
+|---|---|---|
+| | no probes / whole aa / side chain | no probes / whole aa / side chain |
+| 1.75 / 0.70 | **81 / 88 / 78** | 80 / 72 / 70 |
+| **2.00 / 0.65** | 81 / 81 / 77 | 84 / 84 / 81 |
+| 2.25 / 0.60 | 76 / 75 / 75 | 84 / **87 / 86** |
+
+The first row is the best for coarse-grained runs alone and the last for mapped all-atom
+runs alone.  2.00 / 0.65 keeps nearly all of the mapped-all-atom gain and gives back most of
+the coarse-grained loss, and it was already fourth of 110 on the fpocketSet200 scan the pair
+was first tuned on (objective 0.4747 against 0.4804 for 1.75 / 0.70).  What it gives up is
+coarse-grained Top-10 with whole-amino-acid probes, 88 to 81.  Replicate SDs here are 2 to
+11 points, so read the 7-to-12-point differences and ignore the rest.
+
+The honest caveat: every pair above was tuned against the grouping that site finding used
+before 2026-12-16, and none has been retuned under the present one.  A scan under the
+current grouping might find a pair that serves both paths better than any of these.
+
+### What was measured when Martini 2 first moved, and why it was undone
+
+**This retune was undone the same day, and the reason is worth keeping.** It was
 measured against the grouping of the time -- the neighbour test and the merge step -- and
 both were removed hours later (see the site-finding section above). The cliff that made
 1.75 fail on mapped all-atom coordinates was a property of that grouping: a site could be

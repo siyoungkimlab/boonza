@@ -3,9 +3,9 @@
   "spacing": 2.0,
   "ray_step": 2.0,
   "params": {
-   "outside": 1.75,
+   "outside": 2.0,
    "ray_length": 10.0,
-   "enclosure": 0.7,
+   "enclosure": 0.65,
    "neighbour_radius": 1.76,
    "neighbours": 3,
    "min_points": 3,
@@ -20,7 +20,7 @@
   "trained": {
    "set": "md_train200r2_martini2 (5 frames, 20-100 ns, of each of the 200 training complexes' 100-ns runs, ligand removed; rays sampled every 2 A)",
    "tuned": "outside and enclosure only, on 1/2 (1/2 (Top-3 + Top-7) + fill); sites ranked by volume (no score weights fitted); every other threshold SiteMap's",
-   "retuned": "2026-12-16: moved to 2.25 / 0.60 and back. The move was chosen on all-atom frames mapped onto Martini 2 beads, where 1.75 sat on a cliff and lost 10-16 points of Top-3 -- but that cliff was a property of the grouping of the time (the neighbour test and the merge step), and both were removed the same day. Under the grouping that replaced them a site is a solid lump of touching points, the cliff is gone, and on the Schrodinger set 2.25 / 0.60 cost native Martini 2 10 points of Top-10 with whole-amino-acid probes while the all-atom path kept its gain from the grouping alone. So the pair tuned on coarse-grained frames stands, and the thresholds want retuning under the new grouping rather than inheriting a fix for the old one."
+   "retuned": "2026-12-16: 1.75 / 0.70 -> 2.00 / 0.65, after a day at 2.25 / 0.60. Martini 2 is the one model whose thresholds have to serve two paths: coarse-grained frames, which they were tuned on, and all-atom frames mapped onto beads, which pack more tightly and want a looser outside. Measured on the Schrodinger set's 43 pairs x 3 replicates under the current grouping (Top-10, coarse-grained / mapped all-atom, over no probes, whole-amino-acid probes and side-chain probes): 1.75 / 0.70 gives 81, 88, 78 / 80, 72, 70; 2.00 / 0.65 gives 81, 81, 77 / 84, 84, 81; 2.25 / 0.60 gives 76, 75, 75 / 84, 87, 86. The first is best for coarse-grained alone and the last for mapped all-atom alone; 2.00 / 0.65 keeps nearly all of the mapped-all-atom gain and gives back most of the coarse-grained loss, and it was already fourth of 110 on the fpocketSet200 scan the pair was first tuned on (objective 0.4747 against 0.4804). What it gives up is coarse-grained Top-10 with whole-amino-acid probes, 88 to 81. Every threshold here was tuned against the grouping that site finding used before 2026-12-16 and none has been retuned under the present one."
   }
  },
  "martini3": {
