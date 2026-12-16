@@ -2091,12 +2091,20 @@ def _view(args) -> int:
         what = viewer.from_paths(paths)
         single = len(what.models) == 1
     if not single:
+        # a trajectory among several files: --center, --glue, --fit and --no-whole are how
+        # its frames are read, and --fit then also puts the other models onto the first
+        moving = any(is_trajectory(p) for p in paths)
+        if moving and not (args.coordinates or args.selection or args.ligand):
+            several_fit, flags = args.fit, None
         if flags and not several_fit:
             raise ValueError("-c, -s, --ligand, --center and --glue go with one structure "
-                             "(and trajectory); --fit alone also with several models")  # fmt: skip
+                             "(and trajectory); --fit alone also with several models, and "
+                             "--center and --glue with a trajectory among them")  # fmt: skip
         if not (paths[0].lower().endswith(".sdf") or _is_mae(paths[0])) or len(paths) > 1:
+            frames = {"whole": False if args.no_whole else None, "center": args.center,
+                      "glue": args.glue, "fit": args.fit} if moving else None  # fmt: skip
             what = viewer.from_paths(paths, merge=args.merge, fit=args.merge_fit,
-                                     cg_frames=args.cg_frames,
+                                     cg_frames=args.cg_frames, frames=frames,
                                      scaffold=args.merge_scaffold or None)  # fmt: skip
         if several_fit:
             what.fit_models(several_fit)
@@ -2146,7 +2154,8 @@ def _parser() -> argparse.ArgumentParser:
     q.add_argument("paths", nargs="*", help="none (an empty view, to build molecules or "
                    "open files in), a structure (a topology with -c) or a PDB ID "
                    "(downloaded from RCSB into this folder) and optionally its trajectory "
-                   "(DCD, XTC, TRR, NetCDF, DTR/STK); or several structures; or the output "
+                   "(DCD, XTC, TRR, NetCDF, DTR/STK); or several structures, a trajectory after "
+                   "the one it is of; or the output "
                    "folder of boonza modes, triage, cavity or fep (the receptor and the "
                    "ligands' results), "
                    "or any folder with a view.json; and with any of them, density maps "
@@ -2189,7 +2198,8 @@ def _parser() -> argparse.ArgumentParser:
                    "closest")  # fmt: skip
     q.add_argument("--fit", help="superpose every frame onto the first on these atoms; "
                    "with several models (an MAE of many structures, several files), "
-                   "every model onto the first")  # fmt: skip
+                   "every model onto the first (onto its first frame, if it has a "
+                   "trajectory, whose frames are fitted too)")  # fmt: skip
     q.add_argument("--no-whole", action="store_true", help="leave molecules split across "
                    "the box")  # fmt: skip
     q.add_argument("--port", type=int, help="default: 8765, or the next free one if it is in "

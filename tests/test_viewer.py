@@ -415,6 +415,28 @@ def test_several_files_and_a_manifest(tmp_path):
     v = viewer.from_paths([a, DATA / "1HHO.pdb"])
     assert [m.name for m in v.models] == ["a.pdb", "1HHO.pdb"] and len(v.listing()["models"]) == 2
 
+    # a trajectory among several files is the frames of the structure before it, not a model
+    system = boonza.load(a)
+    with boonza.open_writer(tmp_path / "run.dcd", system.natoms) as w:
+        for shift in (0.0, 1.0, 2.0):
+            w.write(system.positions + shift)
+    v = viewer.from_paths([a, tmp_path / "run.dcd", DATA / "1HHO.pdb"])
+    assert [m.name for m in v.models] == ["a.pdb", "1HHO.pdb"]
+    assert v.session(0).topology()["nframes"] == 3 and v.session(1).topology()["nframes"] == 1
+    with pytest.raises(ValueError, match="right after"):
+        viewer.from_paths([tmp_path / "run.dcd", a, DATA / "1HHO.pdb"])
+    # its frames are read as asked (boonza view --fit, --glue, --center), and the other
+    # models go onto its first frame as drawn
+    moved = tmp_path / "moved.pdb"
+    other = boonza.load(a)
+    other.positions = other.positions + 30.0
+    boonza.save(other, moved)
+    v = viewer.from_paths([a, tmp_path / "run.dcd", moved], frames={"fit": "name CA"})
+    v.fit_models("name CA")
+    first = v.session(0).frame(0)[0]
+    assert np.allclose(v.session(0).frame(2)[0], first, atol=1e-3)
+    assert np.allclose(v.session(1).system.positions, first, atol=1e-2)
+
     (tmp_path / "view.json").write_text(json.dumps({
         "title": "mine", "columns": ["score"],
         "models": [{"name": "lyso", "file": "a.pdb", "row": {"score": "1.5"},

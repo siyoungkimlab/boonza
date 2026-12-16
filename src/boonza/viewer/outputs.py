@@ -192,7 +192,11 @@ class Viewer:
         if len(a) < 3 or len(b) < 3:
             return
         # the same system pairs in order, another one by sequence
-        superpose(s.system, ref.system, sel=self.align,
+        onto = ref.system
+        if ref.trajectory is not None:  # a trajectory is drawn as its frames, glued: onto the first
+            onto = onto.clone()
+            onto.positions = np.asarray(ref.frame(0)[0], float)
+        superpose(s.system, onto, sel=self.align,
                   match="order" if len(a) == len(b) else "sequence")  # fmt: skip
         s.set_glue(s.whole, s.center, s.fit, s.glued)  # drop frames cached before the fit
 
@@ -1499,9 +1503,11 @@ def from_session(path) -> Viewer:
 
 
 def from_paths(paths, merge: bool = False, fit: str = "", scaffold=None, cg_frames: bool = False,
-               around=None, **kwargs) -> Viewer:  # fmt: skip
+               around=None, frames: dict | None = None, **kwargs) -> Viewer:  # fmt: skip
     """Files (a model each), folders (see the module docstring) and saved sessions
-    (.bview), in order."""
+    (.bview), in order.  A trajectory is not a model: it is the frames of the
+    structure file before it, read with ``frames`` (a Session's ``whole``, ``center``,
+    ``glue`` and ``fit``)."""
     paths = [Path(p) for p in paths]
     if len(paths) == 1 and paths[0].suffix == ".bview":
         return from_session(paths[0])
@@ -1512,9 +1518,22 @@ def from_paths(paths, merge: bool = False, fit: str = "", scaffold=None, cg_fram
     models, columns, maps = [], [], []
     if around is None and any(p.suffix.lower() == ".mtz" for p in paths):
         around = extent_of_files(paths)  # an MTZ's maps cover the structure beside them
+    from ..trajectory import is_trajectory
+
+    alone = None  # the last path's model and file, when it is one structure: a trajectory's
     for p in paths:
+        before, alone = alone, None
         if p.is_file() and is_map(p):
             maps += load_maps(p, around)
+            alone = before  # a map between a structure and its trajectory changes nothing
+        elif p.exists() and is_trajectory(p):
+            if before is None:
+                raise ValueError(f"{p.name} is a trajectory: it goes right after the one "
+                                 "structure file it is of")  # fmt: skip
+            k, structure = before
+            how = {**kwargs, **(frames or {})}
+            load = lambda s=structure, t=p, how=how: _session(s, t, **how)  # noqa: E731
+            models[k] = Model(structure.name, load, group="files")
         elif p.is_dir():
             v = from_folder(p, merge=merge, fit=fit, scaffold=scaffold, cg_frames=cg_frames)
             for m in v.models:
@@ -1529,6 +1548,7 @@ def from_paths(paths, merge: bool = False, fit: str = "", scaffold=None, cg_fram
             models += members
         else:
             models.append(Model(p.name, lambda p=p: _session(p, **kwargs), group="files"))
+            alone = len(models) - 1, p
     title = " + ".join(p.name for p in paths)
     v = Viewer(models, title=title, columns=columns)
     v.maps = maps
