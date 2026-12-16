@@ -50,18 +50,31 @@ VALENCE = {6: 4, 7: 3, 8: 2, 16: 2, 5: 3}
 
 def guess_bond_orders(system, atoms=None, force: bool = False) -> int:
     """Double and triple bonds from names (amino acids) and geometry (the rest), in
-    place.  Only when no bond of ``atoms`` (default all) is above single, unless
-    ``force``.  Returns the number of bonds made double or triple."""
+    place.  A molecule of ``atoms`` (default all) that has a bond above single
+    already is left as it is, unless ``force``: a ligand with no orders is given
+    them beside a protein that has its own.  Returns the number of bonds made
+    double or triple."""
     ids = np.arange(system.natoms) if atoms is None else system._ids("atom", atoms)
     mine = np.zeros(system.natoms, bool)
     mine[ids] = True
     bi, bj = np.asarray(system.bonds["i"]), np.asarray(system.bonds["j"])
     order = np.asarray(system.bonds["order"]).copy()
     inside = mine[bi] & mine[bj]
-    if not force and (order[inside] > 1).any():
-        return 0
-    order[inside] = np.where(order[inside] > 1, 1, order[inside])
     anum = np.asarray(system.atoms["anum"])
+    if not force:
+        from .graph import connected_components
+
+        molecule, n = connected_components(system.natoms, bi[inside], bj[inside])
+        has_order, bonded = np.zeros(n, bool), np.zeros(n, bool)
+        has_order[molecule[bi[inside & (order > 1)]]] = True
+        # water, and anything else with no bond between heavy atoms, has nothing to guess
+        bonded[molecule[bi[inside & (anum[bi] > 1) & (anum[bj] > 1)]]] = True
+        mine &= (bonded & ~has_order)[molecule]
+        ids = ids[mine[ids]]
+        inside = mine[bi] & mine[bj]
+        if not inside.any():
+            return 0
+    order[inside] = np.where(order[inside] > 1, 1, order[inside])
     pos = np.asarray(system.positions, float)
     nbrs: list[list[tuple[int, int]]] = [[] for _ in range(system.natoms)]
     for k, (i, j) in enumerate(zip(bi.tolist(), bj.tolist(), strict=True)):

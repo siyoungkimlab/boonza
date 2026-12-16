@@ -1750,8 +1750,10 @@ on yellow.
 ### `boonza.guess_bond_orders(system, atoms=None, force: 'bool' = False) -> 'int'`
 
 Double and triple bonds from names (amino acids) and geometry (the rest), in
-place.  Only when no bond of ``atoms`` (default all) is above single, unless
-``force``.  Returns the number of bonds made double or triple.
+place.  A molecule of ``atoms`` (default all) that has a bond above single
+already is left as it is, unless ``force``: a ligand with no orders is given
+them beside a protein that has its own.  Returns the number of bonds made
+double or triple.
 
 ### `boonza.hotspots(maps, enrichment: 'float' = 20.0, min_volume: 'float' = 3.0) -> 'list[Hotspot]'`
 
