@@ -835,7 +835,7 @@ def test_new_run_and_restarts(tmp_path, dipeptide):
               "integrator_xml", "checkpoint", "final_configuration", "equilibrated_dms",
               "equilibrated_pdb", "equilibrated_mae", "final_dms", "final_pdb", "final_mae",
               "equilibration_dcd", "equilibration_csv", "trajectory_dcd", "state_csv",
-              "performance_csv", "dihedral_restraints_csv"):  # fmt: skip
+              "performance_csv", "hardware_csv", "dihedral_restraints_csv"):  # fmt: skip
         assert getattr(p, f).is_file(), f
     # the snapshots: a .dms keeps every atom where it sits and every decimal, a
     # .pdb rounds to 0.001 A, a .mae moves pseudo particles to the end
@@ -1612,3 +1612,35 @@ def test_boonza_md_refuses_membrane_options_that_do_not_go_together(capsys):
             parse_arguments(["--model", "martini3", "--solvate", "membrane", "--upper", "POPC:1",
                              *extra])  # fmt: skip
         assert message in capsys.readouterr().err
+
+
+def test_hardware_csv_gains_a_row_per_execution(tmp_path, dipeptide):
+    """hardware.csv says what each execution ran on: one row as the run starts, another
+    when it resumes, so a chained run on mixed hardware can be told apart afterwards."""
+    import csv as _csv
+
+    from boonza.md import hardware
+
+    work = tmp_path / "run"
+    run_workflow(parse_arguments([str(dipeptide), "--workdir", str(work), *SHORT]), log=quiet)
+    p = RunPaths(work)
+    rows = list(_csv.DictReader(open(p.hardware_csv, encoding="utf-8")))
+    assert len(rows) == 1
+    assert list(rows[0]) == list(hardware.FIELDS)
+    assert rows[0]["host"] and rows[0]["platform"] and rows[0]["openmm"]
+    assert int(rows[0]["cpus"]) >= 1
+    # resuming appends rather than replacing: the first execution is still there
+    run_workflow(parse_arguments([str(dipeptide), "--workdir", str(work), *SHORT]), log=quiet)
+    again = list(_csv.DictReader(open(p.hardware_csv, encoding="utf-8")))
+    assert len(again) == 2
+    assert again[0] == rows[0]
+    assert again[1]["started"] >= rows[0]["started"]
+
+
+def test_hardware_describes_the_machine_without_a_context():
+    """A run that stops before it builds a simulation still says where it was."""
+    from boonza.md import hardware
+
+    row = hardware.describe()
+    assert row["host"] and row["cpus"] and row["openmm"]
+    assert row["platform"] == "" and row["device"] == ""
