@@ -258,16 +258,19 @@ class CEResult:
 
 def _guide_atoms(system, sel):
     """CA of amino acids and C4' of nucleotides, in residue order (Biopython's guide
-    atoms).  Where there are none -- a peptide mimic that is one ligand residue, its
-    atoms named anyhow -- the atoms of its backbone that stand where alpha carbons
-    would, found from the bonds (:func:`boonza.analyze.backbone_alphas`)."""
+    atoms), and the backbone bead of a coarse-grained residue.  Where there are none --
+    a peptide mimic that is one ligand residue, its atoms named anyhow -- the atoms of
+    its backbone that stand where alpha carbons would, found from the bonds
+    (:func:`boonza.analyze.backbone_alphas`)."""
     from .align import THREE2ONE
-    from .matchmaker import NUCLEIC
+    from .matchmaker import NUCLEIC, SIRAH_AMINO, TRACE_BEADS
 
     ids = np.arange(system.natoms) if sel is None else system.select(sel).ids
     names = system.atoms["name"][ids]
-    resnames = np.strings.upper(system.residues["name"][system.atoms["residue"][ids]])
-    amino = np.isin(resnames, list(THREE2ONE)) & (names == "CA")
+    written = system.residues["name"][system.atoms["residue"][ids]]
+    resnames = np.strings.upper(written)
+    known = np.isin(resnames, list(THREE2ONE)) | np.isin(written, list(SIRAH_AMINO))
+    amino = known & np.isin(names, ["CA", *TRACE_BEADS])
     nucleic = np.isin(resnames, list(NUCLEIC)) & (names == "C4'")
     if not (amino | nucleic).any() and system.nbonds:
         from .analyze import backbone_alphas

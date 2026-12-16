@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 import boonza
+from boonza.align import one_letter
 from boonza.matchmaker import chain_sequence, matchmaker, needleman_wunsch
 from boonza.secondary import chimerax_ss
 
@@ -107,3 +108,33 @@ def test_needleman_wunsch_basics():
     score, i, j = needleman_wunsch("ACDEFGHIK", "ACDFGHIK")
     assert list(zip(i.tolist(), j.tolist(), strict=True))[:3] == [(0, 0), (1, 1), (2, 2)]
     assert len(i) == 8 and score > 0
+
+
+def _beads(s, name):
+    """The protein of ``s`` as a coarse-grained model has it: one bead a residue, where
+    its alpha carbon is, beside a chain of water beads."""
+    cg = s.clone(s.select("protein and name CA").ids)
+    cg.atoms["name"][:] = name
+    if name == "GC":  # SIRAH writes its residues as sA, sK, ...
+        cg.residues["name"][:] = ["s" + one_letter(x) for x in cg.residues["name"]]
+    return cg
+
+
+@pytest.mark.parametrize("bead", ["BB", "GC"])
+def test_beads_superpose_onto_atoms(bead):
+    """A coarse-grained protein has no CA: its backbone bead is paired instead, with no
+    chain named, either way round, by sequence and by structure."""
+    atoms, moved = _load("1LYZ"), _load("1LYZ")
+    moved.positions = moved.positions @ np.array([[0.0, -1, 0], [1, 0, 0], [0, 0, 1]]) + 20
+    beads = _beads(moved, bead)
+    n = beads.natoms
+    for fit in (matchmaker, boonza.cealign):
+        for mobile, reference in ((beads, atoms), (atoms, beads), (beads, beads.clone(range(n)))):
+            r = fit(mobile, reference, apply=False)
+            # (CE leaves out a few residues at the ends, and need not find the exact fit)
+            assert r.rmsd < (1e-3 if fit is matchmaker else 1.0)
+            assert len(r.mobile_atoms) >= (n if fit is matchmaker else 0.9 * n)
+    # a homolog: nearly the pairs the atoms themselves give
+    full = matchmaker(_load("1LZ1"), atoms, apply=False)
+    cg = matchmaker(_beads(_load("1LZ1"), bead), atoms, apply=False)
+    assert abs(len(cg.kept) - len(full.kept)) <= 5 and abs(cg.rmsd - full.rmsd) < 0.1
