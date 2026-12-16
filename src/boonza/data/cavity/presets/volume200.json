@@ -3,9 +3,9 @@
   "spacing": 2.0,
   "ray_step": 2.0,
   "params": {
-   "outside": 1.75,
+   "outside": 2.25,
    "ray_length": 10.0,
-   "enclosure": 0.7,
+   "enclosure": 0.6,
    "neighbour_radius": 1.76,
    "neighbours": 3,
    "min_points": 3,
@@ -19,7 +19,8 @@
   },
   "trained": {
    "set": "md_train200r2_martini2 (5 frames, 20-100 ns, of each of the 200 training complexes' 100-ns runs, ligand removed; rays sampled every 2 A)",
-   "tuned": "outside and enclosure only, on 1/2 (1/2 (Top-3 + Top-7) + fill); sites ranked by volume (no score weights fitted); every other threshold SiteMap's"
+   "tuned": "outside and enclosure only, on 1/2 (1/2 (Top-3 + Top-7) + fill); sites ranked by volume (no score weights fitted); every other threshold SiteMap's",
+   "retuned": "2026-12-16: outside 1.75 -> 2.25, enclosure 0.70 -> 0.60, chosen on all-atom frames mapped onto Martini 2 beads (cavity traj's all-atom path), where 1.75 sits on a cliff and loses 10-16 points of Top-3. On native Martini 2 MD the picture depends on the set: on the 200 training runs' own coarse-grained frames the old pair is better by 0.029 of the objective (Top-3 0.639 vs 0.604), but on the Schrodinger set's 129 coarse-grained runs the two are indistinguishable (0.004, the old pair ahead in 59 percent of resamples, and 2.25 / 0.60 ahead at Top-1 and Top-3), so the coarse-grained cost does not reproduce outside the set the thresholds were first tuned on. Pass 1.75 / 0.70 back if a coarse-grained run needs the old behaviour."
   }
  },
  "martini3": {

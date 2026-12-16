@@ -24,9 +24,12 @@ boonza cavity traj --workdir run/md_solute --model martini3 -o cavity/ --preset 
 
 | | outside | enclosure (of 110 rays, within 10 A) |
 |---|---|---|
-| Martini 2 | 1.75 | 0.70 |
+| Martini 2 | 2.25 | 0.60 |
 | Martini 3 | 2.75 | 0.60 |
 | SIRAH | 3.00 | 0.60 |
+
+Martini 2 was 1.75 / 0.70 until 2026-12-16; see "Martini 2 retuned for mapped all-atom
+coordinates" below, and pass 1.75 / 0.70 back for coarse-grained trajectories.
 
 ## How the two thresholds were chosen
 
@@ -40,9 +43,56 @@ On those frames (Top-1 / 3 / 5 / 10, fill):
 
 | model | volume200 |
 |---|---|
-| Martini 2 | 0.49 / 0.64 / 0.68 / 0.71, 0.21 |
+| Martini 2 | 0.49 / 0.64 / 0.68 / 0.71, 0.21 (at the old 1.75 / 0.70) |
 | Martini 3 | 0.63 / 0.77 / 0.80 / 0.82, 0.30 |
 | SIRAH | 0.51 / 0.67 / 0.72 / 0.74, 0.22 |
+
+## Martini 2 retuned for mapped all-atom coordinates (2026-12-16)
+
+`cavity traj` reads an all-atom run by mapping each frame onto the model's beads. Mapped
+beads sit on idealised all-atom geometry and pack more tightly than thermalised ones, and
+Martini 2's `outside` 1.75 sat on a cliff: at 1.50 the whole surface merges into one site.
+Rescanning 99 pairs on mapped all-atom frames put 1.75 / 0.70 **43rd**, 0.093 of the
+objective behind 2.25 / 0.60 (bootstrap over systems: every resample). Martini 3 (2.75) and
+SIRAH (3.00) sit on flat ground and were unaffected.
+
+Confirmed through the whole pipeline on the Schrödinger set's 43 pairs, 3 replicates
+(PPc Top-1 / 3 / 5 / 10, %, all-atom runs mapped onto each model):
+
+| model | no probes | whole-amino-acid probes | side-chain probes |
+|---|---|---|---|
+| Martini 2, 1.75 / 0.70 | 40 / 59 / 70 / 80 | 38 / 57 / 66 / 72 | 33 / 54 / 62 / 68 |
+| **Martini 2, 2.25 / 0.60** | **50 / 68 / 73 / 84** | **51 / 70 / 75 / 81** | **48 / 66 / 78 / 85** |
+| Martini 3 | 50 / 71 / 78 / 83 | 42 / 68 / 76 / 81 | 47 / 66 / 76 / 81 |
+| SIRAH | 49 / 71 / 78 / 88 | 52 / 71 / 75 / 83 | 48 / 67 / 80 / 86 |
+
+Replicate by replicate, 2.25 / 0.60 is ahead of 1.75 / 0.70 in 31 of 36 cells
+(3 probe sets x 4 k x 3 replicates), and level with Martini 3 and SIRAH.
+
+**The cost on native Martini 2 MD, and why it is smaller than it first looked.** Rescanning
+the 200 training runs' own coarse-grained frames puts 2.25 / 0.60 12th of 110, behind
+1.75 / 0.70 by 0.029 of the objective (Top-3 0.604 vs 0.639, Top-10 0.664 vs 0.713;
+bootstrap over the 200 systems [+0.007, +0.054], the old pair better in every resample).
+That loss does not reproduce on the Schrödinger set's own coarse-grained runs (129 runs,
+every 10th frame), where the two pairs are indistinguishable and 2.25 / 0.60 is ahead at
+the shallow ranks:
+
+| coarse-grained Martini 2, Schrödinger set | Top-1 | Top-3 | Top-5 | Top-7 | Top-10 | fill | objective | rank |
+|---|---|---|---|---|---|---|---|---|
+| 1.75 / 0.70 | 0.416 | 0.530 | 0.582 | 0.609 | 0.626 | 0.218 | 0.3934 | 6 / 99 |
+| 2.25 / 0.60 | 0.429 | 0.543 | 0.576 | 0.591 | 0.599 | 0.213 | 0.3897 | 9 / 99 |
+
+0.004 apart, the old pair ahead in 59% of resamples: a coin toss. So the coarse-grained
+penalty is specific to the set the thresholds were first tuned on. For a coarse-grained run
+that needs the old behaviour, pass a presets file with 1.75 / 0.70 back
+(`--preset mine.json`); on that set the best pair is 2.00 / 0.625 (0.4093), which neither
+default uses.
+
+A scan winner does not always carry: Martini 3's best mapped-all-atom pair, 2.50 / 0.55,
+gained Top-1 but lost Top-3, 5 and 10 in all three probe sets on the full pipeline, so
+Martini 3 kept 2.75 / 0.60 — though both scans agree that its `outside` wants to be 2.50
+rather than 2.75, and they disagree only on the enclosure (0.55 mapped-AA, 0.575
+coarse-grained). 2.50 / 0.575 has not been through the pipeline.
 
 ## Validation: the Schrodinger set's apo runs
 
@@ -54,6 +104,8 @@ On those frames (Top-1 / 3 / 5 / 10, fill):
 | Martini 2 | 0.43 / 0.63 / 0.75 / 0.85 |
 | Martini 3 | 0.55 / 0.68 / 0.80 / 0.90 |
 | SIRAH | 0.55 / 0.60 / 0.63 / 0.75 |
+
+These are coarse-grained runs, Martini 2 at the old 1.75 / 0.70.
 
 MxMD + SiteMap on the same pairs, scored the same way: 0.50 / 0.68 / 0.75 / 0.93.
 
@@ -72,6 +124,8 @@ frames it is open in. On the Schrödinger set's 43 final apo runs (EN 700 kJ/mol
 | Martini 2 | 0.44 / 0.63 / 0.72 / 0.86 | 0.42 / 0.70 / 0.77 / 0.86 |
 | Martini 3 | 0.51 / 0.77 / 0.81 / 0.91 | 0.58 / 0.79 / 0.81 / 0.86 |
 | SIRAH | 0.47 / 0.60 / 0.67 / 0.74 | 0.51 / 0.65 / 0.74 / 0.84 |
+
+Coarse-grained runs again, Martini 2 at the old 1.75 / 0.70.
 
 MxMD + SiteMap on the same 43 pairs, scored the same way: 0.47 / 0.65 / 0.74 / 0.93. Ranked
 by `p_q90_open` the same pockets reach Top-10 0.77 / 0.88 / 0.72 with probes: `p_max` gains

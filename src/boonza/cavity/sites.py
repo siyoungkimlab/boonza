@@ -4,16 +4,32 @@ Site finding, each step a threshold on grid.py's numbers or a grouping:
 
   outside     d^2 / R_i^2 >= outside for every bead                   (SiteMap 2.5)
   enclosed    >= enclosure of the rays enter a bead within ray_length  (0.5 within 8 A)
-  neighbours  >= neighbours other candidates within neighbour_radius
-              grid steps                                              (3 within 1.76 A
-                                                                       on a 1 A grid)
-  groups      connected by SiteMap's step rule: sum |di| <= 3 and
-              sum di^2 <= 5 (grid steps); groups below min_points dropped
-  merging     two groups whose closest points lie within merge_gap A
-              across outside space, while one of them is no larger than
-              merge_cap (A^3)                                        (6.5 A; 100 points)
+  groups      candidates that touch, 26-neighbour: every offset of at most one grid
+              step; groups below min_points dropped
   sites       the largest max_sites groups; beyond the first, at least
               min_volume A^3                                         (10; 15 points)
+
+A site is therefore a solid lump of enclosed grid points and nothing else.  SiteMap's
+other two grouping steps are left out, measured on all 43 Schrodinger pairs x 3 probe
+sets x 4 coarse-grained force fields (2026-12-16, analysis/20261216_group_pipeline):
+
+  neighbours  a candidate needed >= 3 other candidates within 1.76 grid steps, and
+              groups were connected by SiteMap's step rule (sum |di| <= 3, sum di^2 <= 5),
+              which on a 2 A grid reaches 4.47 A, twice SiteMap's reach on its own 1 A
+              grid -- so a site could be several blobs with empty space between them.
+  merging     two groups merged when their closest points lay within merge_gap A across
+              outside space while the smaller was at most merge_cap A^3 (6.5 A; 100 A^3),
+              nearest pair first, repeated.  Because the cap tested the smaller group,
+              this only ever absorbed crumbs of 3-12 points, and it changed Top-5 and
+              Top-10 by at most 0.2 points in all 18 arm x probe cells: a no-op.  Its
+              open-path test (merge_open) was not: dropping that alone cost ~1.6 points,
+              because it was the only thing keeping the 6.5 A gap from fusing real
+              pockets.  Both go together.
+
+Dropping all of it gains Top-5 +3.3 [+1.0, +5.6] and Top-10 +2.7 [+0.8, +4.8] points per
+system on coarse-grained runs (100 % of bootstrap resamples over the pairs), and is
+neutral on all-atom frames mapped onto beads.  It is weakest with side-chain-only probes,
+where the old grouping still wins in 5 of 7 force fields.
 
 Volumes are in A^3 so that a site's size does not depend on the grid: on
 SiteMap's 1 A grid a site point is 1 A^3.
@@ -43,11 +59,7 @@ DEFAULTS = {
     "outside": 2.5,
     "ray_length": 8.0,
     "enclosure": 0.5,
-    "neighbour_radius": 1.76,
-    "neighbours": 3,
     "min_points": 3,
-    "merge_gap": 6.5,
-    "merge_cap": 100.0,
     "max_sites": 10,
     "min_volume": 15.0,
 }
@@ -72,7 +84,8 @@ def _offsets(rule) -> np.ndarray:
     return off[[rule(o) for o in off]]
 
 
-LINK = _offsets(lambda o: np.abs(o).sum() <= 3 and (o * o).sum() <= 5)
+#: the 26 offsets of at most one grid step: two candidates touch, so they are one site
+TOUCH = _offsets(lambda o: np.abs(o).max() <= 1)
 
 
 def _keys(ijk: np.ndarray, dims: np.ndarray) -> np.ndarray:
@@ -107,32 +120,9 @@ def _shut(hit: np.ndarray, length: float, step: float) -> np.ndarray:
 
 
 def candidates(g: Grid, p: dict) -> np.ndarray:
-    """Indices of the grid points that pass the outside, enclosure and neighbour tests."""
+    """Indices of the grid points that pass the outside and enclosure tests."""
     ok = (g.ratio >= p["outside"]) & (_shut(g.hit, p["ray_length"], g.ray_step) >= p["enclosure"])
-    idx = np.flatnonzero(ok)
-    if not len(idx):
-        return idx
-    near = _offsets(lambda o: (o * o).sum() <= p["neighbour_radius"] ** 2 + 1e-9)
-    bi, bj = _pairs(g.ijk[idx], near)
-    count = np.bincount(np.r_[bi, bj], minlength=len(idx))
-    return idx[count >= p["neighbours"]]
-
-
-def _outside_lookup(g: Grid, outside: float):
-    dims = g.ijk.max(0) + 3
-    keys = _keys(g.ijk + 1, dims)
-    good = np.sort(keys[g.ratio >= outside])
-
-    def is_out(xyz):
-        ijk = np.rint((xyz - g.origin) / g.spacing).astype(np.int64) + 1
-        if (ijk < 0).any() or (ijk >= dims).any():
-            return False
-        k = _keys(ijk, dims)
-        pos = np.searchsorted(good, k)
-        pos[pos >= len(good)] = 0
-        return bool((good[pos] == k).all())
-
-    return is_out
+    return np.flatnonzero(ok)
 
 
 def find_sites(g: Grid, params: dict | None = None) -> list[Site]:
@@ -143,11 +133,10 @@ def find_sites(g: Grid, params: dict | None = None) -> list[Site]:
     idx = candidates(g, p)
     if not len(idx):
         return []
-    bi, bj = _pairs(g.ijk[idx], LINK)
+    bi, bj = _pairs(g.ijk[idx], TOUCH)
     labels, n = connected_components(len(idx), bi, bj)
     groups = [idx[labels == k] for k in range(n)]
     groups = [x for x in groups if len(x) >= p["min_points"]]
-    groups = _merge(g, groups, p)
     v = g.spacing**3
     groups.sort(key=len, reverse=True)
     kept = [x for k, x in enumerate(groups) if k == 0 or len(x) * v >= p["min_volume"]]
@@ -155,39 +144,6 @@ def find_sites(g: Grid, params: dict | None = None) -> list[Site]:
     for s in sites:
         s.props = properties(g, s, p)
     return sites
-
-
-def _merge(g: Grid, groups: list, p: dict) -> list:
-    """Merge groups across exposed gaps of at most merge_gap, SiteMap's last step."""
-    if len(groups) < 2:
-        return groups
-    xyz = g.xyz
-    is_out = _outside_lookup(g, p["outside"])
-    v = g.spacing**3
-    groups = [np.asarray(x) for x in groups]
-    while True:
-        best = None
-        for a in range(len(groups)):
-            for b in range(a + 1, len(groups)):
-                if min(len(groups[a]), len(groups[b])) * v > p["merge_cap"]:
-                    continue
-                pa, pb = xyz[groups[a]], xyz[groups[b]]
-                if (np.abs(pa.mean(0) - pb.mean(0)) > p["merge_gap"] + 60).any():
-                    continue
-                d2 = ((pa[:, None] - pb[None]) ** 2).sum(-1)
-                i, j = np.unravel_index(d2.argmin(), d2.shape)
-                gap = float(np.sqrt(d2[i, j]))
-                if gap > p["merge_gap"] or (best is not None and gap >= best[0]):
-                    continue
-                steps = max(int(np.ceil(gap / (g.spacing / 2))), 1)
-                line = pa[i] + (pb[j] - pa[i]) * np.linspace(0, 1, steps + 1)[:, None]
-                if is_out(line):
-                    best = (gap, a, b)
-        if best is None:
-            return groups
-        _, a, b = best
-        groups[a] = np.concatenate([groups[a], groups[b]])
-        del groups[b]
 
 
 def properties(g: Grid, site: Site, p: dict) -> dict:

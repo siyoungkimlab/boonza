@@ -17,10 +17,12 @@ from pathlib import Path
 
 import numpy as np
 
-#: pocket colours by rank, the top 10 each its own (not red or yellow, a cartoon's helices
+#: pocket colours by rank, the top 20 each its own (not red or yellow, a cartoon's helices
 #: and strands, the holo structure's or ligand's blue, or the probes' white); the others grey
 RANK_COLORS = ("cyan", "green", "orange", "purple", "magenta",
-               "limon", "teal", "slate", "pink", "wheat")  # fmt: skip
+               "limon", "teal", "slate", "pink", "wheat",
+               "olive", "violet", "brown", "palegreen", "hotpink",
+               "sand", "chocolate", "deepolive", "dirtyviolet", "splitpea")  # fmt: skip
 #: a trajectory's view draws the consensus pockets in the top this-many of any ranking
 VIEW_TOP = 5
 
@@ -38,14 +40,18 @@ def _color(rank: int) -> str:
     return RANK_COLORS[rank - 1] if 1 <= rank <= len(RANK_COLORS) else "grey50"
 
 
-def pocket_object_lines(source: str, drawn) -> list[str]:
+def pocket_object_lines(source: str, drawn, color=None) -> list[str]:
     """PyMOL lines making each pocket one object, ``pocket_<rank>``.
 
     ``source``: the object the alpha spheres were loaded into, one residue number
     per pocket.  ``drawn``: ``[(rank, label, centre)]``.  Each object holds the
     pocket's alpha spheres (scaled by 0.3, as fpocket's own script draws them,
     coloured by rank) and, as one more atom named LBL at its centre, its label.
+    ``color``: rank -> the PyMOL colour to use, by default RANK_COLORS' name.  Pass
+    ``lambda k: f"rank_{k}"`` with the colours defined in the script (cavity.report
+    does, from its RANK_RGB) to match another program exactly.
     """
+    color = _color if color is None else color
     lines = []
     for k, label, (x, y, z) in drawn:
         obj = f"pocket_{k}"
@@ -54,7 +60,7 @@ def pocket_object_lines(source: str, drawn) -> list[str]:
                   f'label="{label}"',
                   f"unbond {obj}, {obj}", f"hide everything, {obj}",
                   f"set sphere_scale, 0.3, {obj}", f"set sphere_transparency, 0.2, {obj}",
-                  f"show spheres, {obj} and not name LBL", f"color {_color(k)}, {obj}",
+                  f"show spheres, {obj} and not name LBL", f"color {color(k)}, {obj}",
                   f"show labels, {obj} and name LBL"]  # fmt: skip
     lines += [f"delete {source}", "set label_size, 18", "set label_color, white",
               "set label_position, (0, 0, 8)"]  # fmt: skip

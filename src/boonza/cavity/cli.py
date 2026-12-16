@@ -361,7 +361,7 @@ def main(argv=None) -> int:
         default=3,
         help="distinct probe molecules a pharmacophore hotspot needs",
     )
-    t.add_argument("--top", type=int, default=10, help="pockets drawn in the view")
+    t.add_argument("--top", type=int, default=20, help="pockets drawn in the view")
     t.add_argument(
         "--rank",
         default=RANK,
@@ -400,7 +400,7 @@ def main(argv=None) -> int:
     s.add_argument("--holo-fit", choices=["whole", "chain"], default="whole",
                    help="how the holo ligand is carried onto the structure: superposing the "
                         "whole holo protein (default) or the chain the ligand sits in")  # fmt: skip
-    s.add_argument("--top", type=int, default=10, help="sites drawn in the view")
+    s.add_argument("--top", type=int, default=20, help="sites drawn in the view")
     s.add_argument("--preset", metavar="NAME|FILE", default=DEFAULT,
                    help="presets to use: a named set kept in boonza or a presets file "
                         f"(default: {DEFAULT})")  # fmt: skip

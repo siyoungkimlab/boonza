@@ -68,7 +68,7 @@ def run(path, model: str, out, selection: str | None = None, ligand: str | None 
     from . import beads as B
     from .presets import find
     from .presets import preset as preset_of
-    from .report import _residue_names, ligand_residues, write_ligand
+    from .report import _residue_names, ligand_residues, pymol_rank_colors, write_ligand
     from .traj import LINING
 
     if ligand and holo:
@@ -175,7 +175,9 @@ def run(path, model: str, out, selection: str | None = None, ligand: str | None 
     lines += ["show spheres, beads", "set sphere_scale, 0.35, beads", "color grey70, beads",
               "set sphere_transparency, 0.6, beads", "show lines, beads"]  # fmt: skip
     lines += ["disable beads"] if all_atom else []
-    lines += BV.pocket_object_lines("sites_all", drawn)
+    lines += ["# one colour per rank, the same RGB cavity traj's four view scripts use",
+              *pymol_rank_colors([k for k, *_ in drawn])]  # fmt: skip
+    lines += BV.pocket_object_lines("sites_all", drawn, color=lambda k: f"rank_{k}")
     lines += [f"set sphere_scale, 0.5, pocket_{k}" for k, *_ in drawn]
     names = " ".join(f"pocket_{k}" for k, *_ in drawn)
     focus = "structure" if all_atom else "beads"
