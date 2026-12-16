@@ -28,7 +28,7 @@ run's fitted frame:
   apo             the all-atom apo structure, superposed on the run (if given)
   beads           the protein's beads in the first frame (off at the start)
   pocket_<rank>   a group per pocket, holding
-    site_<rank>     its medoid site, coloured by rank (the top 10 each its own
+    site_<rank>     its medoid site, coloured by rank (the top 20 each its own
                     colour, the rest grey), labelled with rank, Vmax, occupancy
                     and the medoid's MD frame, and with a holo ligand DCA and fill
     sites_<rank>    the site of every frame it is in, as small dots (off); the
@@ -83,10 +83,40 @@ PHARM_COLORS = {"DON": "skyblue", "ACC": "salmon", "CAT": "blue", "ANI": "red",
 CODES = {"Donor": "DON", "Acceptor": "ACC", "Aromatic": "ARO", "Hydrophobe": "HYD",
          "PosIonizable": "CAT", "NegIonizable": "ANI"}  # fmt: skip
 MAX_SERIAL = 99999  # PDB atom serials: a pocket's frames beyond it are drawn without lines
-#: the PyMOL colours of pockets.view.RANK_COLORS as ChimeraX takes them, so a pocket is
-#: the same colour in view.pml and view.cxc (grey50 past the tenth)
-CHIMERAX_RANK_COLORS = ("#00ffff", "#00ff00", "#ff8000", "#bf00bf", "#ff00ff", "#bfff40",
-                        "#00bfbf", "#8080ff", "#ffa6d9", "#fcd1a5")  # fmt: skip
+#: one RGB per rank, the single source every view script defines its own colours from, so
+#: a pocket is the same colour in PyMOL, ChimeraX, VMD and boonza view whatever each
+#: program's own palette holds.  The first ten are pockets.view.RANK_COLORS as PyMOL
+#: renders them, so folders written before this look unchanged; the rest avoid red and
+#: yellow (a cartoon's helices and strands), blue (the holo ligand) and white (the probes).
+RANK_RGB = ("#00ffff", "#00ff00", "#ff8000", "#bf00bf", "#ff00ff",
+            "#bfff40", "#00bfbf", "#8080ff", "#ffa6d9", "#fcd1a5",
+            "#c4b300", "#ff80ff", "#a6512b", "#a6e6a6", "#ff0080",
+            "#b88c4d", "#8e391c", "#999919", "#b38080", "#85bf00")  # fmt: skip
+GREY = "#808080"  #: every rank past RANK_RGB
+#: VMD has no named colour per rank, so the script redefines these ColorIDs; 0-12 are left
+#: alone, so the protein (tan, silver) and the ligand (blue) keep VMD's own colours
+VMD_COLOR_IDS = tuple(range(13, 13 + len(RANK_RGB)))
+
+
+def _vmd_color_id(rank: int) -> int:
+    """The VMD ColorID view.vmd redefines for this rank."""
+    return VMD_COLOR_IDS[(rank - 1) % len(VMD_COLOR_IDS)]
+
+
+def rank_rgb(rank: int) -> str:
+    """The rank's colour as #rrggbb."""
+    return RANK_RGB[rank - 1] if 1 <= rank <= len(RANK_RGB) else GREY
+
+
+def _floats(hexcolor: str) -> tuple[float, float, float]:
+    h = hexcolor.lstrip("#")
+    return tuple(round(int(h[i:i + 2], 16) / 255, 3) for i in (0, 2, 4))  # type: ignore[return-value]
+
+
+def pymol_rank_colors(ranks) -> list[str]:
+    """PyMOL lines defining one colour per rank, named ``rank_<k>``, from RANK_RGB."""
+    return [f"set_color rank_{k}, [{', '.join(f'{c:.3f}' for c in _floats(rank_rgb(k)))}]"
+            for k in ranks]  # fmt: skip
 #: pockets whose core residues view.py shows
 SCRIPT_TOP = 3
 
@@ -135,15 +165,15 @@ BOND_MAX = 5.5  # A: longer bonds of a frame are restraints (Martini 2.2's sheet
 
 def _sites_pdb(path: Path, pocket, spacing: float) -> None:
     """Every frame's site of ``pocket``, one residue per frame, with a CONECT bond for
-    each pair of its points site finding links (sites.LINK on the grid)."""
-    from .sites import LINK, _pairs
+    pair of its points that touch on the grid (sites.TOUCH, as site finding groups them)."""
+    from .sites import TOUCH, _pairs
 
     atoms, bonds, n = [], [], 0
     for s in sorted(pocket.sites, key=lambda s: s.frame):
         if n + len(s.xyz) > MAX_SERIAL:
             break
         ijk = np.rint(s.xyz / spacing).astype(np.int64)
-        bi, bj = _pairs(ijk, LINK)
+        bi, bj = _pairs(ijk, TOUCH)
         for x, y, z in s.xyz:
             n += 1
             atoms.append(f"HETATM{n:5d}  C   FRM F{s.frame % 10000:4d}    "
@@ -155,7 +185,7 @@ def _sites_pdb(path: Path, pocket, spacing: float) -> None:
 
 
 def _chimerax_color(rank: int) -> str:
-    return CHIMERAX_RANK_COLORS[rank - 1] if 1 <= rank <= len(CHIMERAX_RANK_COLORS) else "#808080"
+    return rank_rgb(rank)
 
 
 def chimerax_residues(system, residues) -> str:
@@ -183,6 +213,80 @@ def boonza_residues(system, residues) -> str:
                            f"resid {' '.join(map(str, sorted(set(ids))))}"])
              for c, ids in by_chain.items()]  # fmt: skip
     return " or ".join(f"({x})" for x in parts)
+
+
+def _write_vmd(out: Path, head: str, objects, fmt: str, apo_file, holo_file) -> Path:
+    """view.vmd: view.pml's scene in VMD (``cd`` here, then ``vmd -e view.vmd``).
+
+    The pockets are one molecule, sites.pqr, with a representation per pocket selected by
+    its rank (its residue number there) -- not the per-frame sites_<rank>.pdb files, whose
+    CONECT records give a grid point up to 26 bonds and trip VMD's limit of 12.  VMD has
+    no colour name per rank, so the script redefines ColorIDs VMD_COLOR_IDS to RANK_RGB:
+    a pocket is the colour it is in view.pml, view.cxc and view.py.  Those IDs keep their
+    new values for the rest of the VMD session; 0-12 are untouched, so the protein and
+    ligand colours below are VMD's own.
+    """
+    lines = [f"# {head}",
+             "# VMD: cd to this folder, then `vmd -e view.vmd`.  Pockets are coloured as in",
+             "# view.pml, view.cxc and view.py.  `pocket <rank>` shows one pocket alone,",
+             "# `overview` shows them all again.",
+             "display projection orthographic", "display depthcue off",
+             "color Display Background black", "axes location off",
+             "# one colour per rank, the same RGB the other three scripts use"]  # fmt: skip
+    for k, _ in objects:
+        r, g, b = _floats(rank_rgb(k))
+        lines.append(f"color change rgb {_vmd_color_id(k)} {r:.3f} {g:.3f} {b:.3f}")
+    n = -1
+    if apo_file is not None:
+        n += 1
+        lines += [f"mol new {apo_file} waitfor all", f"mol rename {n} apo",
+                  f"mol modstyle 0 {n} NewCartoon", f"mol modcolor 0 {n} ColorID 5",
+                  f"mol modmaterial 0 {n} Transparent"]  # fmt: skip
+    if holo_file is not None:
+        n += 1
+        lines += [f"mol new {holo_file} waitfor all", f"mol rename {n} holo",
+                  f"mol modstyle 0 {n} NewCartoon", f"mol modcolor 0 {n} ColorID 0",
+                  f"mol modselect 0 {n} protein",
+                  "# the holo ligand, to compare with where the pockets are",
+                  f"mol representation Licorice 0.2 12 12", f"mol color Name",
+                  f'mol selection "not protein and not water and not hydrogen"',
+                  f"mol addrep {n}", f"mol off {n}"]  # fmt: skip
+    n += 1
+    lines += [f"mol new beads.{fmt} waitfor all", f"mol rename {n} beads",
+              f"mol modstyle 0 {n} VDW 0.35 12", f"mol modcolor 0 {n} ColorID 6",
+              f"mol modmaterial 0 {n} Transparent"]  # fmt: skip
+    if apo_file is not None:
+        lines.append(f"mol off {n}")
+    n += 1
+    sites = n
+    lines += ["# every pocket, one representation each, picked out by its rank",
+              f"mol new sites.pqr waitfor all", f"mol rename {sites} pockets",
+              f"mol delrep 0 {sites}"]  # fmt: skip
+    for rep, (k, _) in enumerate(objects):
+        lines += [f"mol representation VDW 0.45 12", f"mol color ColorID {_vmd_color_id(k)}",
+                  f'mol selection "resid {k}"', f"mol material Opaque",
+                  f"mol addrep {sites}"]  # fmt: skip
+    ranks = [k for k, _ in objects]
+    lines += ["# `pocket <rank>`: that pocket alone; `overview`: all of them",
+              f"set _sites {sites}", f"set _ranks {{{' '.join(map(str, ranks))}}}",
+              "proc overview {} {",
+              "  global _sites _ranks",
+              "  for {set r 0} {$r < [llength $_ranks]} {incr r} { mol showrep $_sites $r on }",
+              "  display resetview",
+              "}",
+              "proc pocket {rank} {",
+              "  global _sites _ranks",
+              "  set r 0",
+              "  foreach k $_ranks {",
+              "    mol showrep $_sites $r [expr {$k == $rank}]",
+              "    incr r",
+              "  }",
+              "  display resetview",
+              "}",
+              "overview"]  # fmt: skip
+    path = out / "view.vmd"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
 
 
 def _write_chimerax(
@@ -471,9 +575,11 @@ def write(out, model: str, pockets, n_frames: int, every: int, system, ids, coor
     lines += ["show spheres, beads", "set sphere_scale, 0.35, beads", "color grey70, beads",
               "set sphere_transparency, 0.6, beads"]  # fmt: skip
     lines += [] if apo is None else ["disable beads"]
-    lines += BV.pocket_object_lines("sites_all", drawn)
+    lines += ["# one colour per rank, the same RGB as view.cxc, view.vmd and view.py use",
+              *pymol_rank_colors([k for k, _ in objects])]  # fmt: skip
+    lines += BV.pocket_object_lines("sites_all", drawn, color=lambda k: f"rank_{k}")
     for k, names in objects:
-        color = BV._color(k)
+        color = f"rank_{k}"
         lines += [f"set sphere_scale, 0.5, pocket_{k}", "set connect_mode, 1",
                   f"load {names['sites']}, sites_{k}", "set connect_mode, 0",
                   f"hide everything, sites_{k}",
@@ -548,6 +654,9 @@ def write(out, model: str, pockets, n_frames: int, every: int, system, ids, coor
     _write_chimerax(out, head, objects, drawn, fmt,
                     f"apo.{apo_format}" if apo is not None else None,
                     f"holo.{holo_format}" if holo is not None else None, lig_cx)  # fmt: skip
+    _write_vmd(out, head, objects, fmt,
+               f"apo.{apo_format}" if apo is not None else None,
+               f"holo.{holo_format}" if holo is not None else None)  # fmt: skip
     cores = [(k, boonza_residues(system, p.core))
              for k, p in enumerate(pockets[:SCRIPT_TOP], 1) if p.core]  # fmt: skip
     _write_view_script(out, head, "apo" if apo is not None else "beads", cores)
