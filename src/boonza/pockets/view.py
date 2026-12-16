@@ -17,10 +17,12 @@ from pathlib import Path
 
 import numpy as np
 
-#: pocket colours by rank, the top 10 each its own (not red or yellow, a cartoon's helices
+#: pocket colours by rank, the top 20 each its own (not red or yellow, a cartoon's helices
 #: and strands, the holo structure's or ligand's blue, or the probes' white); the others grey
 RANK_COLORS = ("cyan", "green", "orange", "purple", "magenta",
-               "limon", "teal", "slate", "pink", "wheat")  # fmt: skip
+               "limon", "teal", "slate", "pink", "wheat",
+               "olive", "violet", "brown", "palegreen", "hotpink",
+               "sand", "chocolate", "deepolive", "dirtyviolet", "splitpea")  # fmt: skip
 #: a trajectory's view draws the consensus pockets in the top this-many of any ranking
 VIEW_TOP = 5
 
