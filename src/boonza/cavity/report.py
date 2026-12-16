@@ -110,13 +110,15 @@ def rank_rgb(rank: int) -> str:
 
 def _floats(hexcolor: str) -> tuple[float, float, float]:
     h = hexcolor.lstrip("#")
-    return tuple(round(int(h[i:i + 2], 16) / 255, 3) for i in (0, 2, 4))  # type: ignore[return-value]
+    return tuple(round(int(h[i : i + 2], 16) / 255, 3) for i in (0, 2, 4))  # type: ignore[return-value]
 
 
 def pymol_rank_colors(ranks) -> list[str]:
     """PyMOL lines defining one colour per rank, named ``rank_<k>``, from RANK_RGB."""
     return [f"set_color rank_{k}, [{', '.join(f'{c:.3f}' for c in _floats(rank_rgb(k)))}]"
             for k in ranks]  # fmt: skip
+
+
 #: pockets whose core residues view.py shows
 SCRIPT_TOP = 3
 
@@ -248,8 +250,8 @@ def _write_vmd(out: Path, head: str, objects, fmt: str, apo_file, holo_file) -> 
                   f"mol modstyle 0 {n} NewCartoon", f"mol modcolor 0 {n} ColorID 0",
                   f"mol modselect 0 {n} protein",
                   "# the holo ligand, to compare with where the pockets are",
-                  f"mol representation Licorice 0.2 12 12", f"mol color Name",
-                  f'mol selection "not protein and not water and not hydrogen"',
+                  "mol representation Licorice 0.2 12 12", "mol color Name",
+                  'mol selection "not protein and not water and not hydrogen"',
                   f"mol addrep {n}", f"mol off {n}"]  # fmt: skip
     n += 1
     lines += [f"mol new beads.{fmt} waitfor all", f"mol rename {n} beads",
@@ -260,11 +262,11 @@ def _write_vmd(out: Path, head: str, objects, fmt: str, apo_file, holo_file) -> 
     n += 1
     sites = n
     lines += ["# every pocket, one representation each, picked out by its rank",
-              f"mol new sites.pqr waitfor all", f"mol rename {sites} pockets",
+              "mol new sites.pqr waitfor all", f"mol rename {sites} pockets",
               f"mol delrep 0 {sites}"]  # fmt: skip
-    for rep, (k, _) in enumerate(objects):
-        lines += [f"mol representation VDW 0.45 12", f"mol color ColorID {_vmd_color_id(k)}",
-                  f'mol selection "resid {k}"', f"mol material Opaque",
+    for k, _ in objects:
+        lines += ["mol representation VDW 0.45 12", f"mol color ColorID {_vmd_color_id(k)}",
+                  f'mol selection "resid {k}"', "mol material Opaque",
                   f"mol addrep {sites}"]  # fmt: skip
     ranks = [k for k, _ in objects]
     lines += ["# `pocket <rank>`: that pocket alone; `overview`: all of them",
