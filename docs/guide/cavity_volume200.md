@@ -24,12 +24,12 @@ boonza cavity traj --workdir run/md_solute --model martini3 -o cavity/ --preset 
 
 | | outside | enclosure (of 110 rays, within 10 A) |
 |---|---|---|
-| Martini 2 | 2.25 | 0.60 |
+| Martini 2 | 1.75 | 0.70 |
 | Martini 3 | 2.75 | 0.60 |
 | SIRAH | 3.00 | 0.60 |
 
-Martini 2 was 1.75 / 0.70 until 2026-12-16; see "Martini 2 retuned for mapped all-atom
-coordinates" below, and pass 1.75 / 0.70 back for coarse-grained trajectories.
+Martini 2 was moved to 2.25 / 0.60 on 2026-12-16 and back the same day; see "Martini 2
+retuned for mapped all-atom coordinates, and put back" below.
 
 ## How the two thresholds were chosen
 
@@ -47,7 +47,21 @@ On those frames (Top-1 / 3 / 5 / 10, fill):
 | Martini 3 | 0.63 / 0.77 / 0.80 / 0.82, 0.30 |
 | SIRAH | 0.51 / 0.67 / 0.72 / 0.74, 0.22 |
 
-## Martini 2 retuned for mapped all-atom coordinates (2026-12-16)
+## Martini 2 retuned for mapped all-atom coordinates, and put back (2026-12-16)
+
+**The retune below was undone the same day, and the reason is worth keeping.** It was
+measured against the grouping of the time -- the neighbour test and the merge step -- and
+both were removed hours later (see the site-finding section above). The cliff that made
+1.75 fail on mapped all-atom coordinates was a property of that grouping: a site could be
+several blobs bridged across empty space, and at a tight `outside` the bridges carried it.
+Under the grouping that replaced them a site is a solid lump of touching points, and with
+the two changes shipped together native Martini 2 lost 10 points of Top-10 with
+whole-amino-acid probes while the all-atom path kept its gain from the new grouping alone.
+So Martini 2 is back at the pair tuned on coarse-grained frames, and the real conclusion
+is that the thresholds should be retuned under the new grouping rather than inherit a fix
+aimed at the old one.
+
+What was measured at the time:
 
 `cavity traj` reads an all-atom run by mapping each frame onto the model's beads. Mapped
 beads sit on idealised all-atom geometry and pack more tightly than thermalised ones, and
