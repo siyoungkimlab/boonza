@@ -1436,7 +1436,7 @@ wandering through the box uniformly would explain, and a site is where it
 is large.  It is a check on the sites that does not come from clustering
 at all.
 
-### `class boonza.Dwell(run: 'int', copy: 'int', first: 'int', frames: 'int', bound: 'bool', censored: 'bool') -> None`
+### `class boonza.Dwell(run: 'int', copy: 'int', first: 'int', frames: 'int', bound: 'bool', censored: 'bool', ended: 'bool' = True) -> None`
 
 One stretch a copy spent in a state, and whether we saw it end.
 
@@ -1472,7 +1472,7 @@ One group of frames: its medoid, its share of the frames, its spread.
 
 The poses of a trajectory, most populated first.
 
-### `class boonza.Rates(site: 'int', k_off: 'float', k_on: 'float', KD: 'float', dG: 'float', residence_ns: 'float', events: 'int', arrivals: 'int', bound_ns: 'float', unbound_ns: 'float', concentration: 'float', occupancy: 'float', occupancy_from_rates: 'float', dG_interval: 'tuple[float, float]', censored: 'int', dwells: 'list[Dwell]' = <factory>) -> None`
+### `class boonza.Rates(site: 'int', k_off: 'float', k_on: 'float', KD: 'float', dG: 'float', residence_ns: 'float', events: 'int', arrivals: 'int', bound_ns: 'float', unbound_ns: 'float', concentration: 'float', occupancy: 'float', occupancy_from_rates: 'float', dG_interval: 'tuple[float, float]', censored: 'int', occupied_ns: 'float' = 0.0, empty_ns: 'float' = 0.0, dwells: 'list[Dwell]' = <factory>) -> None`
 
 The kinetics of one site, with what they rest on.
 
@@ -1644,7 +1644,10 @@ The stretches each copy spent in ``site`` and out of it.
 A copy enters when its centroid comes within ``r_in`` -- the distance
 holding ``quantile`` of the site's own frames -- and leaves only past
 ``hysteresis`` times that.  The first and last stretch of every copy are
-censored: they were cut by the trajectory, not by the ligand.
+censored: they were cut by the trajectory, not by the ligand.  The first
+still ended where it was seen to, and a dwell without memory makes that an
+event like any other -- with twenty copies, the first arrival of each is
+most of the arrivals there are; the last did not end at all.
 
 ### `boonza.feature_maps(system, runs=None, reference=None, ligand: 'str' = 'not (polymer or water or ions) and noh', align: 'str' = 'protein and name CA', families=('Donor', 'Acceptor', 'Aromatic', 'Hydrophobe', 'PosIonizable', 'NegIonizable'), spacing: 'float' = 1.0, periodic: 'bool' = True, backbone: 'bool' = False, glue: 'str | None' = None) -> 'dict[str, Density]'`
 
@@ -1777,20 +1780,24 @@ protein, be compared: pass the ``residues`` of an earlier result.
 
 ### `boonza.kinetics(system, found, site: 'int', interval_ns: 'float', temperature: 'float' = 298.0, hysteresis: 'float' = 2.0, quantile: 'float' = 0.9, bootstrap: 'int' = 400, seed: 'int' = 0, volume_A3: 'float | None' = None) -> 'Rates'`
 
-Rates, residence time and dG of one site, with an interval from resampling runs.
+Affinity, rates and residence time of one site, with an interval from resampling.
 
-``interval_ns`` is the time between frames.  The free-ligand
-concentration is counted per frame, from the copies not in the site and
-the box volume, so it falls as copies bind.  The volume is the mean of
-the boxes the frames actually had, which under a barostat is not the box
-the structure file carries; ``volume_A3`` overrides it.  The interval comes from
-resampling whole runs with replacement, which carries run-to-run
-disagreement that a Poisson count cannot see; with one run it is the
-dwells that are resampled instead.
+``interval_ns`` is the time between frames.  ``KD`` is the site's occupancy:
+the free-ligand concentration times the time the site is empty over the
+time it holds a copy, and ``dG`` is RT ln of it.  The concentration is
+counted per frame, from the copies not in the site and the box volume, so
+it falls as copies bind.  The volume is the mean of the boxes the frames
+actually had, which under a barostat is not the box the structure file
+carries; ``volume_A3`` overrides it.  The interval comes from resampling
+whole runs with replacement, which carries run-to-run disagreement that a
+count cannot see; with one run it is the stretches the site spent occupied
+and empty that are resampled instead.
 
-Rates rest on completed events.  A dwell the trajectory cut short counts
-its time and not its ending, so a run stopped early -- by the wall clock
-or by ``--early-stop`` -- biases nothing.
+Rates rest on completed events: ``k_off`` is departures over the time
+copies spent in the site, ``k_on`` arrivals over the time the site was
+empty, weighted by the concentration.  A dwell the trajectory cut short
+counts its time and not its ending, so a run stopped early -- by the wall
+clock or by ``--early-stop`` -- biases nothing.
 
 ### `boonza.known_ligand(holo, reference, ligand: 'str | None' = None, align: 'str | None' = None) -> 'tuple[np.ndarray, dict]'`
 

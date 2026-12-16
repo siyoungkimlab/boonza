@@ -1470,7 +1470,7 @@ export function setupUI(app) {
       const heads = [["site", "as numbered in the view"], ["occupied", "share of the frames in which a copy is here"],
         ["pocket Å³", "the room of the pocket it sits in"], ["burial", "how enclosed that pocket is: 1 shut in, 0 open water"],
         ["copies", "ligand copies that visited"], ["arrivals", "separate visits: leaving and coming back counts twice"],
-        ...(rates ? [["stay ns", "residence time, from completed departures"], ["ΔG", "kcal/mol, from the rates on and off"]] : [])];
+        ...(rates ? [["stay ns", "residence time, from completed departures"], ["ΔG", "kcal/mol, from the site's occupancy: RT ln of the free ligand concentration times the time the site is empty over the time it is occupied"]] : [])];
       // the order of the table: boonza sites' rankings and the other columns, chosen here
       // or by a click on a heading (again: the other way round)
       const order = result.sitesOrder || (result.sitesOrder = { by: "found", flip: false });
@@ -1496,7 +1496,7 @@ export function setupUI(app) {
       listed.forEach(([s, k]) => {
         const cells = [k, `${(100 * s.occupancy).toFixed(1)}%`, s.volume ? num(s.volume, 0) : "–", s.volume ? num(s.burial, 2) : "–",
           s.copies, s.arrivals, ...(rates ? [num(s.residence_ns, 1), s.dG == null ? "–" : `${s.dG > 0 ? "+" : ""}${num(s.dG, 2)}`] : [])];
-        const tr = el("tr", { title: (s.rates || (rates && s.dG == null ? "no rate: no departure or no arrival was completed in this trajectory. " : ""))
+        const tr = el("tr", { title: (s.rates || (rates && s.dG == null ? "no ΔG: the site is never empty, or never entered, in this trajectory. " : ""))
           + `click: frame ${s.frame + 1}, where a copy sits in it, with the pocket's atoms selected` }, ...cells.map(c => el("td", {}, String(c))));
         tr.onclick = async () => {
           await app.setFrame(s.frame);

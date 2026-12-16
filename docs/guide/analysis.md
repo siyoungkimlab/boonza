@@ -551,15 +551,28 @@ print(rate.summary())
 ```
 
 ```
-site 0: dG -1.65 kcal/mol [-1.75, -1.54] from 153 departures and 136 arrivals
-  residence 19.54 ns, KD 68.5 mM, [L] 25.9 mM, bound for 2989 of 10000 ns
-  occupancy 0.299 by frames, 0.275 by rates
+site 0: dG -2.48 kcal/mol [-2.93, -2.33] from the site occupied 40 of 45 ns
+  KD 15.1 mM at [L] 127 mM; residence 3.08 ns, from 20 departures and 24 arrivals
+  occupied 0.893 of the time, and 0.939 from the rates
 ```
 
-A site's frames are a two-state series per copy, and the dwells between
-transitions give the rates: `k_off` from completed departures over bound
-time, `k_on` from completed arrivals over unbound time weighted by the free
-ligand concentration, which is counted per frame and falls as copies bind. That concentration uses the mean box of the frames, because
+The affinity is the site's occupancy, not a ratio of rates:
+
+    KD = [L] × (time the site is empty) / (time the site is occupied)
+
+and `dG` is `RT ln(KD)`. `[L]` is the free ligand, every copy of it, counted
+per frame so it falls as copies bind. It is the site that is counted, not the
+copies: of twenty copies, the one that sits in a site all run makes a site
+occupied all run, not a ligand that is unbound 95% of the time. A site that
+is never empty has no `KD` to report.
+
+A site's frames are also a two-state series per copy, and the dwells between
+transitions give the rates: `k_off` from completed departures over the time
+copies spent in the site, `k_on` from completed arrivals over the time the
+site was empty, weighted by that concentration — an arrival needs an empty
+site. `k_off / k_on` says what the occupancy says, times departures over
+arrivals, which is noise; the two are printed side by side as a check on the
+boundaries. The concentration uses the mean box of the frames, because
 `K_D` goes as 1/V: a box 10% away from the one assumed shifts `dG` by
 `RT ln(1.1)`, about 0.06 kcal/mol — small, but a bias rather than noise.
 Pass `volume_A3` to override it.
@@ -573,8 +586,8 @@ that really departs 138 times, one boundary finds 2949 and reports a
 residence time of 0.97 ns instead of 20 ns; two boundaries find 132.
 
 Worth knowing which way this bites: `dG` moved by 0.06 kcal/mol across that
-whole range, because `k_on` and `k_off` inflate together and the ratio
-survives. **The boundary hardly matters for thermodynamics and decides
+whole range, because it is the occupancy, and a recrossing moves almost no
+time from one side to the other. **The boundary hardly matters for thermodynamics and decides
 everything for kinetics.**
 
 **Censoring.** A run ends because the wall clock ran out or because
