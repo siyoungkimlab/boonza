@@ -1871,6 +1871,20 @@ def test_guess_bond_orders(smiles):
     assert boonza.guess_bond_orders(u) == 0  # orders there already: left alone
 
 
+def test_bond_orders_of_one_molecule_beside_another_that_has_them():
+    # a ligand parametrized without orders, in a run whose protein carries its own:
+    # the ligand is guessed, what has orders is not touched, and water has none to guess
+    s = boonza.from_smiles("CC(=O)Nc1ccccc1")
+    kept = np.asarray(s.bonds["order"]).copy()
+    skatole = boonza.from_smiles("Cc1c[nH]c2ccccc12")
+    skatole.bonds["order"] = np.ones(skatole.nbonds, np.int64)
+    s.append(skatole)
+    s.append(boonza.from_smiles("O"))
+    assert boonza.guess_bond_orders(s) == 4  # the indole's double bonds
+    assert (np.asarray(s.bonds["order"])[: len(kept)] == kept).all()
+    assert boonza.guess_bond_orders(s) == 0
+
+
 def test_bond_orders_of_a_crystal_structure():
     s = boonza.load(DATA / "1HHO.pdb")
     session = viewer.Session(s)
