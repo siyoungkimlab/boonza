@@ -10,6 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import hardware
 from . import monitor as mon
 from .config import commit_settings, restore_settings, settings_of, write_settings
 from .performance import PerformanceReporter, PerformanceTracker, TimedReporter
@@ -52,6 +53,7 @@ class RunPaths:
             "distance_restraints_csv": "distance_restraints.csv",
             "position_restraints_csv": "position_restraints.csv",
             "performance_csv": "performance.csv",
+            "hardware_csv": "hardware.csv",
             "monitor_csv": "monitor.csv",
             "status_json": "status.json",
         }
@@ -433,6 +435,12 @@ def run_workflow(args, log=print) -> None:
     )
     log(describe_system(s, system))
     log(describe_platform(simulation.context))
+    # one row per execution, so a chained run says which machine and card wrote each part
+    hw = hardware.record(paths.hardware_csv, simulation.context)
+    log(f"Hardware: {hw['host']}"
+        + (f", {hw['device']}" if hw['device'] else "")
+        + (f" (device {hw['device_index']})" if hw['device_index'] else "")
+        + f", {hw['cpus']} cores -> {paths.hardware_csv.name}")  # fmt: skip
     for note in notes:
         log(f"Note: {note}")
     dt = integrator.getStepSize()
