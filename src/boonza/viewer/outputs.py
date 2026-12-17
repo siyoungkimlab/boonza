@@ -1412,6 +1412,17 @@ def _session(path, trajectory=None, coordinates=None, **kwargs) -> Session:
     return session
 
 
+def site_frames(path):
+    """(centres, MD frame of each) of boonza cavity's sites_<rank>.pdb, which holds every
+    frame's site of one pocket, one residue number per frame."""
+    xyz, frame = [], []
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        if line.startswith(("ATOM", "HETATM")):
+            xyz.append([float(line[30:38]), float(line[38:46]), float(line[46:54])])
+            frame.append(int(line[22:26]))
+    return np.array(xyz, float).reshape(-1, 3), np.array(frame, int)
+
+
 def points(path, residue: int | None = None):
     """Centres, radii and residue names of the atoms of a PQR or PDB file of spheres
     (fpocket's and boonza's sites), all of them or one residue number's."""
@@ -1429,13 +1440,21 @@ def points(path, residue: int | None = None):
     return np.array(xyz, float).reshape(-1, 3), np.array(radii, float), names
 
 
-def sphere_session(xyz, radii, names, color: str, title: str = "") -> Session:
-    """Spheres as a model: one atom each, no bonds, drawn at their own radii."""
+def sphere_session(xyz, radii, names, color: str, title: str = "",
+                   resids=None) -> Session:  # fmt: skip
+    """Spheres as a model: one atom each, no bonds, drawn at their own radii.
+
+    ``resids``: a residue number per sphere, where the file groups them -- boonza cavity's
+    sites_<rank>.pdb numbers a pocket's spheres by the MD frame they come from, so passing
+    them through keeps each frame selectable.  By default each sphere is its own residue.
+    """
     from ..system import System
 
     n = len(xyz)
     s = System.from_arrays(np.asarray(xyz, float), names=["X"] * n, anum=np.zeros(n, int),
-                           resnames=names or ["PNT"] * n, resids=np.arange(1, n + 1))  # fmt: skip
+                           resnames=names or ["PNT"] * n,
+                           resids=np.arange(1, n + 1) if resids is None
+                           else np.asarray(resids, int))  # fmt: skip
     reps = [{"sel": "all", "style": "spheres", "color": color}]
     return Session(s, title=title, reps=reps, radii=radii, cg=False)
 
@@ -1934,6 +1953,8 @@ def from_triage(d, merge: bool = False, fit: str = "", scaffold=None) -> Viewer:
     return Viewer(models, title=f"{d.name}: {len(models)} runs", columns=columns, align=ALIGN)
 
 
+#: radius of a site point drawn from sites_<rank>.pdb, which carries none
+SITE_DOT = 0.5
 #: pockets.csv columns shown in the table, those the file has, in this order: boonza
 #: cavity traj's (its pockets.csv order), then what cavity structure's adds
 POCKET_COLUMNS = ("rank", "Vmax", "Vmedian", "p_max", "md_frame", "DCA", "DCC", "LVC", "PVN",
@@ -2036,6 +2057,18 @@ def from_cavity(d, cg_frames: bool = False) -> Viewer:
 
             pharmacophores.append(Model(f"pharmacophore {k}", hotspots, group="pharmacophore",
                                         shown=False, row={"rank": k}))  # fmt: skip
+        # every frame's site of this pocket, numbered by MD frame, so one frame can be
+        # picked out: boonza cavity writes it, and only pocket K's medoid is in sites.pqr
+        every = d / f"sites_{k}.pdb"
+        if every.is_file():
+
+            def all_frames(f=every, k=k, colour=colour):
+                xyz, frame = site_frames(f)
+                return sphere_session(xyz, np.full(len(xyz), SITE_DOT), ["FRM"] * len(xyz),
+                                      colour, f"sites {k} (every frame)", resids=frame)  # fmt: skip
+
+            frames.append(Model(f"sites {k} (every frame)", all_frames,
+                                group=f"frame {k}", shown=False, row={"rank": k}))  # fmt: skip
         # the coarse-grained protein in the MD frame of the pocket's medoid site, and
         # the probe molecules near it then (boonza cavity's report writes them), one
         # group per pocket: "frame K" holds frame_K_mdF and probes_K_mdF
