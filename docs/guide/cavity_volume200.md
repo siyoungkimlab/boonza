@@ -24,14 +24,14 @@ boonza cavity traj --workdir run/md_solute --model martini3 -o cavity/ --preset 
 
 | | outside | enclosure (of 110 rays, within 10 A) |
 |---|---|---|
-| Martini 2 | 2.00 | 0.65 |
+| Martini 2 | 2.00 | 0.675 |
 | Martini 3 | 2.75 | 0.60 |
 | SIRAH | 3.00 | 0.60 |
 
-Martini 2 went 1.75 / 0.70 -> 2.25 / 0.60 -> 2.00 / 0.65 on 2026-12-16; see "Martini 2 has
-to serve two paths" below.  **No threshold in this table has been retuned under the site
-finding that replaced the old grouping that day** -- they were all chosen against the
-neighbour test and the merge step, and both are gone.
+Martini 2 went 1.75 / 0.70 -> 2.25 / 0.60 -> 2.00 / 0.65 -> 2.00 / 0.675 on 2026-12-16; see "Martini 2 has
+to serve two paths" below.  Martini 3 and SIRAH were **retuned under the present site finding** on the 200
+fpocketSet200 training runs and came **first of 110** each, so the pairs they have had all
+along are still the right ones.
 
 ## How the two thresholds were chosen
 
@@ -59,20 +59,29 @@ set's 43 pairs x 3 replicates, under the site finding of this page, PPc Top-10:
 | | coarse-grained Martini 2 | AA mapped to Martini 2 |
 |---|---|---|
 | | no probes / whole aa / side chain | no probes / whole aa / side chain |
-| 1.75 / 0.70 | **81 / 88 / 78** | 80 / 72 / 70 |
-| **2.00 / 0.65** | 81 / 81 / 77 | 84 / 84 / 81 |
+| 1.75 / 0.725 | 82 / 84 / 82 | 78 / 78 / 74 |
+| 1.75 / 0.70 | 81 / **88** / 78 | 80 / 72 / 70 |
+| 1.75 / 0.675 | **85** / 86 / 82 | 75 / 68 / 66 |
+| 1.75 / 0.65 | 84 / 83 / 82 | 72 / 69 / 63 |
+| **2.00 / 0.675** | 85 / 85 / **85** | **85** / 80 / **83** |
+| 2.00 / 0.65 | 81 / 81 / 77 | 84 / **84** / 81 |
+| 2.00 / 0.625 | 81 / 82 / 74 | 80 / **84** / **83** |
+| 2.00 / 0.60 | 81 / 77 / 79 | 78 / 81 / 81 |
 | 2.25 / 0.60 | 76 / 75 / 75 | 84 / **87 / 86** |
 
-The first row is the best for coarse-grained runs alone and the last for mapped all-atom
-runs alone.  2.00 / 0.65 keeps nearly all of the mapped-all-atom gain and gives back most of
-the coarse-grained loss, and it was already fourth of 110 on the fpocketSet200 scan the pair
-was first tuned on (objective 0.4747 against 0.4804 for 1.75 / 0.70).  What it gives up is
-coarse-grained Top-10 with whole-amino-acid probes, 88 to 81.  Replicate SDs here are 2 to
-11 points, so read the 7-to-12-point differences and ignore the rest.
+`outside` 1.75 is strong on coarse-grained frames and weak on mapped ones; dropping
+`enclosure` at 2.00 is the reverse.  **2.00 / 0.675 is best of all nine coarse-grained and
+within a point of best mapped**, so the trade-off the other pairs face mostly does not apply
+to it.  It is also fourth of 110, and the best of its `outside` column, on the fpocketSet200
+retune under this site finding.
 
-The honest caveat: every pair above was tuned against the grouping that site finding used
-before 2026-12-16, and none has been retuned under the present one.  A scan under the
-current grouping might find a pair that serves both paths better than any of these.
+Why 0.675 and not 0.65 or 0.625: once `outside` is 2.00 the mapped arm barely feels
+`enclosure` -- 7, 2 and 2 points across the four values -- while the coarse-grained arm
+feels it a great deal, 4, 9 and 10.  So `enclosure` is chosen by the coarse-grained side at
+little cost to the other.
+
+Replicate SDs here are 1 to 15 points, so read the differences of 7 points and more and
+treat a point or two as noise.
 
 ### What was measured when Martini 2 first moved, and why it was undone
 

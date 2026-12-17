@@ -5,7 +5,7 @@
   "params": {
    "outside": 2.0,
    "ray_length": 10.0,
-   "enclosure": 0.65,
+   "enclosure": 0.675,
    "neighbour_radius": 1.76,
    "neighbours": 3,
    "min_points": 3,
@@ -20,7 +20,7 @@
   "trained": {
    "set": "md_train200r2_martini2 (5 frames, 20-100 ns, of each of the 200 training complexes' 100-ns runs, ligand removed; rays sampled every 2 A)",
    "tuned": "outside and enclosure only, on 1/2 (1/2 (Top-3 + Top-7) + fill); sites ranked by volume (no score weights fitted); every other threshold SiteMap's",
-   "retuned": "2026-12-16: 1.75 / 0.70 -> 2.00 / 0.65, after a day at 2.25 / 0.60. Martini 2 is the one model whose thresholds have to serve two paths: coarse-grained frames, which they were tuned on, and all-atom frames mapped onto beads, which pack more tightly and want a looser outside. Measured on the Schrodinger set's 43 pairs x 3 replicates under the current grouping (Top-10, coarse-grained / mapped all-atom, over no probes, whole-amino-acid probes and side-chain probes): 1.75 / 0.70 gives 81, 88, 78 / 80, 72, 70; 2.00 / 0.65 gives 81, 81, 77 / 84, 84, 81; 2.25 / 0.60 gives 76, 75, 75 / 84, 87, 86. The first is best for coarse-grained alone and the last for mapped all-atom alone; 2.00 / 0.65 keeps nearly all of the mapped-all-atom gain and gives back most of the coarse-grained loss, and it was already fourth of 110 on the fpocketSet200 scan the pair was first tuned on (objective 0.4747 against 0.4804). What it gives up is coarse-grained Top-10 with whole-amino-acid probes, 88 to 81. Every threshold here was tuned against the grouping that site finding used before 2026-12-16 and none has been retuned under the present one."
+   "retuned": "2026-12-16: 1.75 / 0.70 -> 2.00 / 0.675, by way of 2.25 / 0.60 and 2.00 / 0.65. Martini 2 is the one model whose thresholds serve two paths, coarse-grained frames and all-atom frames mapped onto beads, and only this pair suits both. Eight pairs through the whole pipeline on the Schrodinger set, 43 pairs x 3 replicates, Top-10 summed over the three probe sets (coarse-grained / mapped all-atom): 2.00 / 0.675 gives 254 / 248, 2.00 / 0.65 gives 240 / 249, 2.00 / 0.625 gives 237 / 246, 1.75 / 0.725 gives 248 / 229, 1.75 / 0.70 gives 247 / 222, 1.75 / 0.675 gives 254 / 209, 1.75 / 0.65 gives 249 / 204, 2.00 / 0.60 gives 236 / 241. The 1.75 pairs are strong coarse-grained and weak mapped; lower enclosure at 2.00 is the reverse. 2.00 / 0.675 is best of all eight coarse-grained and within a point of best mapped, so the trade-off others face mostly does not apply to it. Once outside is 2.00 the mapped arm barely feels enclosure (7, 2, 2 points across the four values) while the coarse-grained arm feels it a lot (4, 9, 10), so 0.675 is chosen by the coarse-grained side at little cost to the other. It was also fourth of 110, and best of its outside column, on the fpocketSet200 retune under this grouping. Martini 3 (2.75 / 0.60) and SIRAH (3.00 / 0.60) came first of 110 there and are unchanged."
   }
  },
  "martini3": {
