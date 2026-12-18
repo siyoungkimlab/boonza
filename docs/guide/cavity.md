@@ -220,3 +220,14 @@ second for a few hundred beads and a few seconds for several thousand; `--every`
 says where a run's time went: loading and fitting, site finding (split into building
 each frame's grid and finding its sites), grouping, ranking, measuring against a holo
 ligand and writing the report.
+
+`cavity/settings.json` says what the pockets were made under, so a folder can be read
+without the command that made it: the boonza version and the command line, then the
+settings in the two halves they fall into. `sites` is what decides each frame's sites
+-- the run, the frames, and the preset's spacing, ray step, `outside`, `enclosure`
+(the two thresholds tuned per model, named rather than left among the rest), the other
+thresholds and the score -- and is the `sites.pkl` key itself, so a cache made under
+anything else is not reused. `pockets` is what turns those sites into pockets and
+orders them: the grouping and the knobs that grouping reads, the volume caps, `--rank`
+and `--representative`. It is written before the frames are searched, so a run that
+dies still says what it was trying to do.

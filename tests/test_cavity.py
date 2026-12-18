@@ -199,6 +199,70 @@ def test_traj_cli(tmp_path):
     ]
 
 
+def test_a_run_records_the_settings_it_was_made_under(tmp_path):
+    """cavity/settings.json: the preset's values (outside and enclosure named, not buried
+    among the untuned thresholds) and the pocket-level choices, both as the run used them."""
+    run = _run(tmp_path, "1MBN.pdb")
+    out = tmp_path / "cavity"
+    assert main(["traj", "--workdir", str(run), "--model", "martini3", "-o", str(out),
+                 "-j", "1"]) == 0  # fmt: skip
+    from boonza.cavity.traj import MAX_MEDIAN_VOLUME, MAX_VOLUME
+
+    doc = json.loads((out / "settings.json").read_text(encoding="utf-8"))
+    assert doc["preset_name"] == "volume200" and doc["boonza"] == boonza.__version__
+    sites, pockets = doc["sites"], doc["pockets"]
+    assert sites["model"] == "martini3" and sites["frames"] == [None, None, 1]
+    # the two tuned thresholds stand on their own, the rest stay together
+    p = sites["preset"]
+    assert (p["outside"], p["enclosure"]) == (2.75, 0.6) and p["spacing"] == 2.0
+    assert "outside" not in p["params"] and "ray_length" in p["params"]
+    # the pocket half is every choice that turns those sites into pockets, as it ran
+    assert pockets == {"grouping": "centroid", "cutoff": 8.0, "max_volume": MAX_VOLUME,
+                       "max_median_volume": MAX_MEDIAN_VOLUME, "rank": "p_max",
+                       "representative": "overlap"}  # fmt: skip
+    # another grouping names the knobs that grouping reads, and not the ones it does not
+    assert main(["traj", "--workdir", str(run), "--model", "martini3", "-o", str(out),
+                 "-j", "1", "--grouping", "consensus", "--rank", "p_q90_open",
+                 "--rep", "largest"]) == 0  # fmt: skip
+    pockets = json.loads((out / "settings.json").read_text(encoding="utf-8"))["pockets"]
+    assert pockets["grouping"] == "consensus" and "cutoff" not in pockets
+    assert {"similarity", "cooccur", "absorb"} <= set(pockets)
+    assert (pockets["rank"], pockets["representative"]) == ("p_q90_open", "largest")
+
+
+def test_a_cache_from_before_the_thresholds_were_named_is_still_reused(tmp_path):
+    """Naming outside and enclosure reshaped the sites.pkl key.  A cache written under the
+    old shape must still match, or every run would search its frames again: the stored key
+    is normalised through _finding before it is compared, so both sides agree."""
+    import pickle
+
+    from boonza.cavity.cli import _finding
+
+    run = _run(tmp_path, "1MBN.pdb")
+    out = tmp_path / "cavity"
+    assert main(["traj", "--workdir", str(run), "--model", "martini3", "-o", str(out),
+                 "-j", "1"]) == 0  # fmt: skip
+    cache = out / "sites.pkl"
+    saved = pickle.load(open(cache, "rb"))
+    p = saved["key"]["preset"]
+    assert "outside" in p  # today's shape
+    saved["key"]["preset"] = {
+        "spacing": p["spacing"],
+        "ray_step": p["ray_step"],
+        "params": {**p["params"], "outside": p["outside"], "enclosure": p["enclosure"]},
+        "score": p["score"],
+    }  # the shape written before #302
+    with open(cache, "wb") as fh:
+        pickle.dump(saved, fh)
+    assert _finding(saved["key"]["preset"]) == p  # the old shape normalises onto the new
+    assert _finding(p) == p  # and the new shape onto itself: a run must match its own cache
+    assert main(["traj", "--workdir", str(run), "--model", "martini3", "-o", str(out),
+                 "-j", "1"]) == 0  # fmt: skip
+    assert json.loads((out / "timing.json").read_text(encoding="utf-8"))["site_finding"][
+        "from_cache"
+    ]
+
+
 def _frame_site(frame, centre, score, residues=(1, 2, 3)):
     from boonza.cavity.traj import FrameSite
 
