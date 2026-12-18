@@ -69,8 +69,13 @@ def _build(path, blocks, structure_only, without_tables, ignore_unrecognized) ->
     if 1 in stages and 2 in stages:
         raise NotImplementedError("alchemical (FEP) MAE files are not supported yet")
     s = System(path)
+    # A CMS full_system ct is a summary of the component cts that follow, so its atoms are
+    # read from those instead.  Maestro also writes ffio_ct_type = full_system on an
+    # ordinary standalone structure, and skipping that one drops the only copy of its
+    # atoms: defer to the components only when there are some.
+    summarised = any(_is_component(b) for b in blocks)
     for ct in blocks:
-        if ct.get("ffio_ct_type") == "full_system":
+        if summarised and ct.get("ffio_ct_type") == "full_system":
             continue
         _append_ct(s, ct, ignore_unrecognized, without_tables or structure_only)
     if structure_only and s.natoms and (s._atoms.column("anum") <= 0).any():

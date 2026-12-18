@@ -145,6 +145,44 @@ def test_cms_components_stay_together():
     assert back.ncts == whole.ncts > 1 and back.natoms == whole.natoms
 
 
+def test_a_standalone_full_system_ct_keeps_its_atoms(tmp_path):
+    """Maestro marks an ordinary structure ffio_ct_type = full_system too.
+
+    In a CMS that ct is a summary of the component cts that follow and its atoms are read
+    from those, so it is skipped; with no components to defer to, skipping it dropped the
+    only copy of the structure and the reader returned it empty, without a warning.
+    Schrodinger's MxMD + SiteMap deliverable is written this way.
+    """
+    src = boonza.load(HERE / "data" / "1LYZ.pdb")
+    out = tmp_path / "standalone.mae"
+    boonza.save(src, out)
+    text = out.read_text(encoding="utf-8")
+    head, rest = text.split(":::", 1)  # the first ct's property names end at the first :::
+    out.write_text(head + ' s_ffio_ct_type\n :::' + rest.replace("\n", "\n full_system\n", 1),
+                   encoding="utf-8")  # fmt: skip
+    back = boonza.load(out)
+    assert back.natoms == src.natoms
+
+
+def test_a_full_system_ct_is_still_skipped_when_components_follow(tmp_path):
+    """The CMS rule itself: where component cts carry the atoms, the summary is skipped.
+
+    The companion to test_a_standalone_full_system_ct_keeps_its_atoms -- together they pin
+    both branches.  Built from parsed blocks rather than a .cms fixture so it always runs
+    (the CMS test above needs an msys data file and skips without it).
+    """
+    from boonza.io.mae import _build, parse_mae, read_text
+
+    src = boonza.load(HERE / "data" / "1LYZ.pdb")
+    path = tmp_path / "one.mae"
+    boonza.save(src, path)
+    (block,) = parse_mae(read_text(path))
+    summary = {**block, "ffio_ct_type": "full_system"}
+    component = {**block, "ffio_ct_type": "solute"}
+    whole = _build(str(path), [summary, component], False, False, False)
+    assert whole.natoms == src.natoms  # the summary's copy is not read twice
+
+
 @pytest.mark.parametrize("name", ["out.maegz", "out.mae.gz", "out.cmsgz"])
 def test_maegz_is_gzip(tmp_path, name):
     """.maegz was written as plain text under a compressed file's name."""
