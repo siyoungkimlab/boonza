@@ -424,6 +424,7 @@ def write(out, model: str, pockets, n_frames: int, every: int, system, ids, coor
           rank: str = "p_max", spots=None, view_system=None, holo=None,
           holo_ligand: str | None = None, ligand=None, apo_format: str = "pdb",
           holo_format: str = "pdb", max_median_volume: float | None = None,
+          representative: str | None = None,
           timing: dict | None = None) -> Path:  # fmt: skip
     """pockets.csv and view.pml for ``pockets`` (traj.consensus, any order) under ``out``.
 
@@ -443,17 +444,19 @@ def write(out, model: str, pockets, n_frames: int, every: int, system, ids, coor
     every ranking (traj.ranked; None: traj.MAX_MEDIAN_VOLUME, 0: by value alone).
     ``timing``: gets the seconds of ranking and of measuring against the ligand.
 
-    A pocket is shown and measured by its medoid (traj.Pocket.medoid) in the medoid's
-    frame, and located by its centre (traj.Pocket.centre)."""
+    ``representative``: which site stands for a pocket (traj.REPRESENTATIVES; None:
+    traj.REPRESENTATIVE).  A pocket is shown and measured by that site, in that site's
+    frame, and located by its centre (traj.Pocket.centre) whatever the choice."""
     from ..io import save
     from ..pockets import view as BV
     from .pharm import assign
     from .presets import preset
     from .structure import _against
-    from .traj import MAX_MEDIAN_VOLUME, ranked
+    from .traj import MAX_MEDIAN_VOLUME, REPRESENTATIVE, ranked
 
     if max_median_volume is None:
         max_median_volume = MAX_MEDIAN_VOLUME
+    representative = REPRESENTATIVE if representative is None else representative
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     for old in [*out.glob("frame_*.*"), *out.glob("frames_*.*"), *out.glob("sites_*.*"),
@@ -475,9 +478,11 @@ def write(out, model: str, pockets, n_frames: int, every: int, system, ids, coor
     spots = spots or []
     owned = assign(spots, pockets)
     rows, drawn, objects = [], [], []
+    shown_site = {}
     for k, p in enumerate(pockets, 1):
         s = summaries[id(p)]
-        site, centre = p.medoid, p.centre
+        site, centre = p.representative(representative, spacing), p.centre
+        shown_site[k] = site
         f = site.frame
         near = np.zeros(len(pids), bool)
         if len(pids):
@@ -540,7 +545,7 @@ def write(out, model: str, pockets, n_frames: int, every: int, system, ids, coor
         w.writerows(rows)
 
     shown = {k for k, *_ in drawn}
-    BV.write_pqr(out / "sites.pqr", [(k, pockets[k - 1].medoid.xyz, spacing / 2) for k in shown])
+    BV.write_pqr(out / "sites.pqr", [(k, shown_site[k].xyz, spacing / 2) for k in shown])
     beads = _drawable(view_system or system, ids, coords[0])
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")

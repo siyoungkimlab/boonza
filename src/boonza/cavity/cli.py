@@ -239,7 +239,8 @@ def cmd_traj(args) -> int:
                         holo, holo_ligand, ligand,
                         apo_format=structure_format(args.apo or ""),
                         holo_format=structure_format(args.holo or ""),
-                        max_median_volume=args.max_median_volume, timing=inside)  # fmt: skip
+                        max_median_volume=args.max_median_volume,
+                        representative=args.representative, timing=inside)  # fmt: skip
     lap("report")
     timing["report"] -= inside["ranking"] + inside["ligand"]
     timing.update(ranking=inside["ranking"], ligand_scoring=inside["ligand"])
@@ -283,6 +284,8 @@ def main(argv=None) -> int:
         MAX_VOLUME,
         RANK,
         RANKINGS,
+        REPRESENTATIVE,
+        REPRESENTATIVES,
         SIMILARITY,
     )
 
@@ -361,6 +364,13 @@ def main(argv=None) -> int:
         default=3,
         help="distinct probe molecules a pharmacophore hotspot needs",
     )
+    t.add_argument("--representative", "--rep", dest="representative",
+                   default=REPRESENTATIVE, choices=REPRESENTATIVES,
+                   help="which of a pocket's sites stands for it, measured by LVC/PVN/fill "
+                   "and written out: center the site nearest the pocket's centre, overlap "
+                   "(default) the one sharing most volume with the others, shape the one "
+                   "most alike them in form, largest its best-scoring site.  The rank "
+                   "(--rank) and the place DCA is measured from are unaffected")  # fmt: skip
     t.add_argument("--top", type=int, default=20, help="pockets drawn in the view")
     t.add_argument(
         "--rank",

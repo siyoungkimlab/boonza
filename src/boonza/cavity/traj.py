@@ -90,6 +90,24 @@ RANKINGS = ("p_q90_open", "p_max", "p_mean_open", "p_mean_all", "occ_x_pmax", "p
 RANK = "p_max"
 GROUPINGS = ("centroid", "consensus")
 GROUPING = "centroid"
+#: how a pocket's one representative site is chosen -- the site fill, LVC and PVN are
+#: measured on, written out as frame_<rank>_md<frame> and drawn as sites_<rank>:
+#:   center   the site nearest the pocket's mean centre: the pocket as it usually is
+#:   overlap  the site sharing the most volume with the pocket's other sites
+#:   shape    the same, size-normalised: the site most alike the others in form
+#:   largest  its best-scoring site (with volume200, its largest)
+#: This is deliberately separate from the two other representatives in play: the rank
+#: comes from a whole-pocket summary value (RANK, p_max) and the place from Pocket.centre,
+#: which DCA and DCC measure from.  Measured on the Schrodinger 43 set (2,284 pockets that
+#: hit, 2026-12-17), the best descriptor and the best locator are not the same site: mean
+#: fill is overlap 0.356 > shape 0.343 > center 0.333 > largest 0.331, while Top-10 from a
+#: site's own centre is 81.2 / 81.2 / 83.9 / 79.7 against 84.3 from Pocket.centre.  So the
+#: representative describes and Pocket.centre locates; swapping either in for the other
+#: loses.  overlap wins fill by taking a larger site (362 A^3 against center's 218, where
+#: fill peaks near 300): it raises LVC 0.218 -> 0.284 and lowers PVN 0.612 -> 0.518.  Use
+#: shape to keep LVC and PVN both rising, center to reproduce results from before 2026-12.
+REPRESENTATIVES = ("center", "overlap", "shape", "largest")
+REPRESENTATIVE = "overlap"
 CUTOFF = 8.0  # A: a site joins a pocket whose centre is this close (centroid grouping)
 SIMILARITY = 0.3  # Jaccard of lining residues to join a pocket
 CORE = 0.5  # share of a pocket's sites a residue lines to be in its core
@@ -145,6 +163,26 @@ class Pocket:
         return min(self.sites,
                    key=lambda s: (float(((s.xyz.mean(0) - c) ** 2).sum()), -s.score))  # fmt: skip
 
+    def representative(self, kind: str = REPRESENTATIVE,
+                       spacing: float | None = None) -> FrameSite:  # fmt: skip
+        """Its one site under ``kind`` (REPRESENTATIVES), the site it is measured on.
+
+        ``spacing``: the grid spacing, needed by ``overlap`` and ``shape`` and ignored by
+        the others.  A pocket of one site is that site under every kind."""
+        if kind not in REPRESENTATIVES:
+            raise ValueError(f"representative {kind!r}: one of {', '.join(REPRESENTATIVES)}")
+        if kind == "center":
+            return self.medoid
+        if kind == "largest":
+            return self.best
+        if len(self.sites) == 1:
+            return self.sites[0]
+        if not spacing:
+            raise ValueError(f"representative {kind!r} needs the grid spacing")
+        scores = overlaps(self.sites, float(spacing), normalise=kind == "shape")
+        return max(zip(scores, self.sites, strict=True),
+                   key=lambda t: (t[0], t[1].score))[1]  # fmt: skip
+
     def per_frame_best(self) -> dict:
         out = {}
         for s in self.sites:
@@ -172,6 +210,33 @@ class Pocket:
                 "p_q90_open": float(np.quantile(p, 0.9)),
                 "median_volume": float(np.median(vols)), "max_volume": float(vols.max()),
                 "best_frame": int(self.best.frame), "core_residues": len(self.core)}  # fmt: skip
+
+
+def overlaps(sites: list[FrameSite], spacing: float, normalise: bool = False) -> np.ndarray:
+    """Each site's mean overlap with the others, in voxels, or size-normalised.
+
+    Every frame's sites lie on one grid in the fitted frame, so a site is a set of voxels
+    and two sites from different frames compare directly, with no further fitting.  The
+    raw mean |A n B| grows with |A|, so it prefers a larger site; ``normalise`` divides by
+    sqrt(|A| |B|), the geometric mean of the two coverages |A n B| / |A| and |A n B| / |B|
+    -- the same form as fill = sqrt(LVC x PVN), and blind to size."""
+    keys: dict[tuple, int] = {}
+    rows = []
+    for s in sites:
+        v = [tuple(x) for x in np.rint(np.asarray(s.xyz, float) / spacing).astype(np.int64)]
+        for k in v:
+            keys.setdefault(k, len(keys))
+        rows.append(v)
+    m = np.zeros((len(rows), len(keys)), bool)
+    for i, v in enumerate(rows):
+        m[i, [keys[k] for k in v]] = True
+    shared = (m.astype(np.int32) @ m.astype(np.int32).T).astype(float)  # |A n B|
+    size = np.diag(shared).copy()
+    if normalise:
+        den = np.sqrt(np.outer(size, size))
+        shared = np.where(den > 0, shared / np.maximum(den, 1e-9), 0.0)
+    np.fill_diagonal(shared, 0.0)  # a site does not count towards its own score
+    return shared.sum(1) / max(len(rows) - 1, 1)
 
 
 def _jaccard(a: frozenset, b: frozenset) -> float:
