@@ -195,8 +195,9 @@ def _entries(lib: System) -> list[tuple[str, System]]:
     """(title, molecule) of each library entry: its cts, else its molecules
     (waters and single atoms left out)."""
     if lib.ncts > 1:
+        # A ct left empty (an editor deletes a molecule's atoms, not its ct) is no entry.
         return [(lib.ct(c).name or f"ligand {c + 1}", lib.clone(lib.ct_atoms(c)))
-                for c in range(lib.ncts)]  # fmt: skip
+                for c in range(lib.ncts) if len(lib.ct_atoms(c))]  # fmt: skip
     water = np.zeros(lib.natoms, bool)
     water[lib.select("water").ids] = True
     out = []

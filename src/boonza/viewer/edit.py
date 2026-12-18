@@ -1997,7 +1997,7 @@ def attach(s, anchor: int, leaving: int, smiles: str, length: float | None = Non
     rot = _rotation_onto(v, -u)
     frag.positions = (pos - pos[f0]) @ rot.T + spos[anchor] + u * length
     res = int(s.atoms["residue"][anchor]) if residue is None else residue
-    new = s.append(frag)
+    new = s.append(frag, ct=_ct_of(s, res))
     old_res = set(np.asarray(s.atoms["residue"])[new].tolist())
     _move_to(s, new, res)
     empty = sorted(r for r in old_res if r != res)
@@ -2096,7 +2096,7 @@ def fuse(s, shared, smiles: str) -> np.ndarray:
     frag.positions = fpos @ rot.T + shift
     res = int(s.atoms["residue"][shared[0]])
     n0 = s.natoms
-    new = s.append(frag)
+    new = s.append(frag, ct=_ct_of(s, res))
     old_res = set(np.asarray(s.atoms["residue"])[new].tolist())
     _move_to(s, new, res)
     for r in sorted((r for r in old_res if r != res), reverse=True):
@@ -2234,6 +2234,12 @@ def _kekulize_rings(s, shared) -> None:
             bond.order = int(round(b.GetBondTypeAsDouble()))
 
 
+def _ct_of(s, residue: int) -> int:
+    """The ct of a residue, for appending a fragment into the structure that is already
+    here rather than into a component of its own."""
+    return int(s.chains["ct"][int(s.residues["chain"][int(residue)])])
+
+
 def _shift(a: int, gone) -> int:
     """How far atom ``a`` moves down once the atoms ``gone`` are deleted."""
     return sum(1 for g in gone if g < a)
@@ -2248,7 +2254,9 @@ def add_molecule(s, smiles: str, centre, resname: str = "LIG") -> np.ndarray:
     frag.residues["name"] = names.astype(str)
     if s.nresidues:  # a residue number of its own, so it is told apart from the others
         frag.residues["resid"] = np.arange(1, frag.nresidues + 1) + int(np.max(s.residues["resid"]))
-    new = s.append(frag)
+    # into the structure that is here, as a ligand built beside a protein belongs to
+    # its entry; a molecule built in an empty view starts a ct of its own
+    new = s.append(frag, ct=_ct_of(s, s.nresidues - 1) if s.nresidues else None)
     _trans_amides(s, new.tolist())  # the embedder's amides are trans already; make sure
     return new
 
@@ -2387,7 +2395,7 @@ def mutate(s, residue: int, new: str) -> int:
     n, ca, c = int(index[n]), int(index[ca]), int(index[c])
     piece = t.clone(side)
     piece.positions = tpos[side]
-    added = s.append(piece)
+    added = s.append(piece, ct=_ct_of(s, residue))
     empty = sorted(set(np.asarray(s.atoms["residue"])[added].tolist()))
     _move_to(s, added, residue)
     local = {a: int(added[k]) for k, a in enumerate(side)}
@@ -3220,7 +3228,7 @@ def extend(s, chain: int, end: str | None, new: str, residue: int | None = None)
     new_res = _new_residue(s, chain, new, resid)
     piece = t.clone(piece_atoms)
     piece.positions = tpos[piece_atoms]
-    added = s.append(piece)
+    added = s.append(piece, ct=_ct_of(s, new_res))
     empty = sorted(set(np.asarray(s.atoms["residue"])[added].tolist()))
     _move_to(s, added, new_res)
     for e in reversed(empty):
