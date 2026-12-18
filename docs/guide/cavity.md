@@ -118,10 +118,29 @@ mean centre is within `--cutoff` (8 A) of its own, or starts one, and sites are
 reassigned to the nearest centre until none moves.
 
 A pocket is located by its **centre**, the mean centre of all its sites (a
-frame can give it two, and both count), and drawn and measured by its
-**medoid**, the site nearest that centre, of any frame. Its median volume is of
-all its sites too. Its single best-scoring site is not used for either: in a
-run it can lie beside where the pocket usually is. On the three CRUMB benchmark
+frame can give it two, and both count), and drawn and measured by one
+**representative site**, chosen with `--representative`. Its median volume is of
+all its sites too.
+
+| `--representative` | the site it picks |
+| --- | --- |
+| `overlap` (default) | the one sharing the most volume with the pocket's other sites |
+| `shape` | the same, size-normalised: the one most alike the others in form |
+| `center` | the one nearest the pocket's centre (the default before 2026-12) |
+| `largest` | its best-scoring site |
+
+Sites of different frames are compared directly, because every frame's sites lie
+on one grid in the fitted frame. On the Schrodinger 43 set (2,284 pockets that
+hit, every frame, 2026-12-17) mean fill is `overlap` 0.356, `shape` 0.343,
+`center` 0.333, `largest` 0.331. `overlap` wins by taking a larger site (362 A^3
+against `center`'s 218, and fill peaks near 300): LVC rises 0.218 to 0.284 while
+PVN falls 0.612 to 0.518, so `shape` is the one that lifts all three, by less.
+
+**The representative does not locate the pocket**, and should not: Top-10 measured
+from a site's own centre is 81.2 (`overlap`), 81.2 (`shape`), 83.9 (`center`) and
+79.7 (`largest`), against 84.3 from the pocket's centre, which averages up to a
+hundred site centroids. Describing and locating are different jobs. The rank is
+a third thing again (`--rank`, `p_max`), and `--representative` leaves both alone. On the three CRUMB benchmark
 sets (1180 runs), taking all sites rather than each frame's best left
 Top-1/3/5/10 unchanged in every run and model, and fill within 0.01.
 
