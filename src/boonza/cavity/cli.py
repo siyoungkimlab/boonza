@@ -10,8 +10,9 @@ probes onto the beads a coarse-grained swim of the model gives them (beads.probe
 grouped into
 pockets by place (traj.group)
 (traj.consensus), written as OUT/pockets.csv and OUT/view.pml (report.py), with
-every frame's sites in OUT/sites.pkl so the grouping can be redone without them, and
-where the time went in OUT/timing.json and OUT/timing.txt.
+every frame's sites in OUT/sites.pkl so the grouping can be redone without them,
+where the time went in OUT/timing.json and OUT/timing.txt, and the settings they were
+all made under in OUT/settings.json.
 """
 
 from __future__ import annotations
@@ -30,12 +31,71 @@ MODELS = ("martini2", "martini3", "sirah")
 def _finding(p: dict) -> dict:
     """What of a preset decides its sites, so that a sites.pkl from before the contact
     energies were dropped (its volume200 still named a probe and a contact test switched
-    off, and score weights of 0) is reused."""
+    off, and score weights of 0) is reused.
+
+    ``outside`` and ``enclosure`` are named here instead of being left among the other
+    params, because they are the two thresholds tuned per model and this dict is both the
+    sites.pkl key and what OUT/settings.json reports: a reader of the folder should not
+    have to know which of a preset's thresholds were tuned and which are SiteMap's.  A key
+    stored before they were named still matches, because the stored preset is normalised
+    through this same function before it is compared -- which is also why this has to be
+    idempotent, and why the two are read from either place: given a key already in this
+    shape they are no longer among ``params``, and dropping them there would stop a run
+    matching the cache it wrote itself.
+    """
     gone = {"probe", "contact", "contact_form"}
     params = {k: v for k, v in p.get("params", {}).items() if k not in gone}
+    tuned = {k: params.pop(k, p.get(k)) for k in ("outside", "enclosure")}
+    tuned = {k: v for k, v in tuned.items() if v is not None}
     score = {k: v for k, v in p.get("score", {}).items() if k in ("intercept", "sqrt_n")}
-    return {"spacing": p.get("spacing"), "ray_step": p.get("ray_step", 1.0), "params": params,
-            "score": score}  # fmt: skip
+    return {"spacing": p.get("spacing"), "ray_step": p.get("ray_step", 1.0), **tuned,
+            "params": params, "score": score}  # fmt: skip
+
+
+def _settings(args, p: dict, mapped_from, every: int) -> dict:
+    """Everything that decides a run's pockets, in the two halves it falls into.
+
+    ``sites`` is what decides each frame's sites and is the sites.pkl key itself, so a
+    cache made under anything else is not reused.  ``pockets`` is what turns those sites
+    into pockets and orders them; that costs seconds to redo, so it is deliberately not
+    part of the key.  One dict serves both the cache and OUT/settings.json, so the record
+    cannot drift from what the run used and a new threshold has one place to be added.
+    """
+    # only the knobs the chosen grouping reads: the others were never consulted
+    knobs = ({"cutoff": args.cutoff} if args.grouping == "centroid" else
+             {"similarity": args.similarity, "cooccur": args.cooccur,
+              "absorb": args.absorb})  # fmt: skip
+    return {
+        "sites": {
+            "workdir": str(Path(args.workdir).resolve()),
+            "model": args.model,
+            "frames": (args.first, args.last, every),
+            "preset": _finding(p),
+            **({"mapped_from": "all-atom"} if mapped_from is not None else {}),
+            **({"receptor": args.receptor} if args.receptor else {}),
+        },
+        "pockets": {
+            "grouping": args.grouping,
+            **knobs,
+            "max_volume": args.max_volume,
+            "max_median_volume": args.max_median_volume,
+            "rank": args.rank,
+            "representative": args.representative,
+        },
+    }
+
+
+def _write_settings(out: Path, settings: dict, preset_name: str) -> None:
+    """OUT/settings.json: the settings these pockets were made under, so that the folder can
+    be read a year later without the command that made it.  Written before the frames are
+    searched, so that a run which dies still says what it was trying to do."""
+    import json
+
+    from .. import __version__
+
+    doc = {"boonza": __version__, "command": " ".join(sys.argv), "preset_name": preset_name,
+           **settings}  # fmt: skip
+    (out / "settings.json").write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
 
 
 def _write_timing(out: Path, timing: dict, frames: dict, n_frames: int, n_beads: int) -> None:
@@ -147,14 +207,9 @@ def cmd_traj(args) -> int:
     cache = out / "sites.pkl"
     from .presets import preset
 
-    key = {
-        "workdir": str(Path(args.workdir).resolve()),
-        "model": args.model,
-        "frames": (args.first, args.last, every),
-        "preset": _finding(preset(args.model, args.preset)),
-        **({"mapped_from": "all-atom"} if mapped_from is not None else {}),
-        **({"receptor": args.receptor} if args.receptor else {}),
-    }  # sites made under other presets are not reused
+    settings = _settings(args, preset(args.model, args.preset), mapped_from, every)
+    _write_settings(out, settings, args.preset)
+    key = settings["sites"]  # sites made under other settings are not reused
     sites = None
     if cache.exists() and not args.recompute:
         saved = pickle.load(open(cache, "rb"))
