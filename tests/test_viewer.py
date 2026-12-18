@@ -2162,6 +2162,40 @@ def test_an_empty_view_builds_molecules(served):
     assert topo["reps"] == [{"sel": "all", "style": "ballstick", "color": "element"}]
 
 
+def test_building_edits_make_no_component_of_their_own(tmp_path):
+    """Every edit that builds appends a fragment and folds its atoms into the structure.
+    The fragment goes into the ct that is already there, so nothing is created to be
+    left behind: a file saved with such shells reads as several molecules, and
+    `boonza swim` counted them as ligands."""
+    from boonza.viewer import edit
+
+    s = boonza.from_smiles("CCO")
+    assert s.ncts == 1
+    h = [b for b, _ in edit.neighbors(s, 0) if s.atoms["anum"][b] == 1][0]
+    edit.attach(s, 0, h, "C")  # grow a methyl: no ct made, so none to prune
+    assert s.ncts == 1
+    edit.add_molecule(s, "c1ccccc1", np.array([9.0, 0.0, 0.0]))
+    assert s.ncts == 1  # a molecule built beside it joins the same entry
+    added = edit.add_molecule(s, "CCN", np.array([0.0, 9.0, 0.0]))
+    s.delete_atoms(added)  # added, then deleted again
+    assert (s.ncts, [len(c.atoms) for c in s.cts]) == (1, [s.natoms])
+
+    protein = boonza.load(DATA / "1LYZ.cif")
+    for op, args in ((edit.mutate, (5, "ALA")), (edit.extend, (0, "C", "GLY"))):
+        one = protein.clone()
+        op(one, *args)
+        assert one.ncts == 1, op.__name__
+
+    session = viewer.Session(boonza.from_smiles("CCO"))
+    before = session.system.natoms
+    session.edit("molecule", value={"smiles": "CC(=O)O", "centre": [9, 0, 0]})
+    session.edit("delete", list(range(before, session.system.natoms)))
+    assert session.system.ncts == 1
+    path = tmp_path / "edited.dms"
+    boonza.save(session.system, path)
+    assert boonza.load(path).ncts == 1  # and the file says so too
+
+
 def test_delete_from_a_trajectory_and_from_points(tmp_path):
     s = boonza.load(DATA / "1LYZ.cif")
     path = tmp_path / "moved.dcd"

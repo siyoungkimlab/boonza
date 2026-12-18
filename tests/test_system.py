@@ -94,6 +94,29 @@ def test_delete_matches_clone_of_rest():
     assert_same(canon(s), canon(clone))
 
 
+def test_deletion_drops_a_ct_left_without_chains():
+    """An editor appends a molecule as a ct of its own and then folds its atoms into
+    another residue, or deletes them: the ct is left with no chains, and would
+    otherwise be written to the file as an empty component."""
+    s = water_box()
+    other = s.add_ct("LIG")
+    r = s.add_chain(ct=other, name="L").add_residue("LIG", 1)
+    a = r.add_atom(name="C1", anum=6, mass=12.011, pos=(5.0, 5.0, 5.0))
+    assert (s.ncts, [c.name for c in s.cts]) == (2, ["", "LIG"])
+    s.delete_atoms([a])
+    assert (s.ncts, [c.name for c in s.cts]) == (1, [""])
+    assert_same(canon(s), canon(water_box()))  # as if the ct had never been there
+    # the cts that keep atoms are renumbered, and their chains follow
+    s = water_box()
+    for name in ("one", "two"):
+        s.add_chain(ct=s.add_ct(name), name=name[0]).add_residue(name.upper(), 1).add_atom(
+            name="C1", anum=6, mass=12.011, pos=(5.0, 5.0, 5.0)
+        )
+    s.delete_atoms(s.ct_atoms(1))
+    assert [c.name for c in s.cts] == ["", "two"]
+    assert [(c.name, c.ct.id) for c in s.chains] == [("W", 0), ("t", 1)]
+
+
 def test_clone_compacts_and_shares_params():
     s = water_box()
     shared = s.add_table("pair", 2, "bond", params=s.table("stretch_harm").params)
@@ -117,6 +140,20 @@ def test_append_offsets_and_merges_params():
     assert len(st) == 10 and len(st.params) == 2
     assert st.atoms[4].tolist() == [6, 7]
     assert a.table("nonbonded").param_ids.tolist() == [0, 1, 1] * 2 + [2, 3, 3] * 3
+
+
+def test_append_into_a_ct_that_is_already_there():
+    """``ct=`` is for an editor folding a fragment into the structure: its chains join
+    that component instead of starting ones that go empty when the fragment's chain does."""
+    a, b = water_box(2), water_box(3)
+    new = a.append(b, ct=a.ct(0))
+    assert new.tolist() == list(range(6, 15))
+    assert (a.natoms, a.nchains, a.ncts) == (15, 2, 1)
+    assert a.chains["ct"].tolist() == [0, 0]
+    assert len(a.ct(0).atoms) == 15 and a.nfragments == 5  # the molecules stay apart
+    assert a.table("stretch_harm").atoms[4].tolist() == [6, 7]  # the force field came too
+    with pytest.raises(IndexError, match="ct 1 out of range"):
+        a.append(water_box(1), ct=1)
 
 
 def test_term_edit_copies_shared_param():

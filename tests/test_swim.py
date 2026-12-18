@@ -359,6 +359,21 @@ def test_a_built_library_loads_as_ligands():
     assert all(lig.source is None for lig in ligands)  # none brings a force field of its own
 
 
+def test_a_library_ignores_components_left_empty(tmp_path):
+    """A file written by an editor can carry cts whose atoms are gone (boonza no longer
+    writes one, but files saved before do).  They are not ligands: counting them gave a
+    simulation each and a molecule with no atoms to place."""
+    lib = boonza.from_smiles("Cc1c[nH]c2ccccc12", name="skatole")
+    for _ in range(3):
+        lib.add_ct("LIG")  # as a molecule added in the viewer and deleted again leaves
+    path = tmp_path / "library.dms"
+    boonza.save(lib, path)
+    assert boonza.load(path).ncts == 4
+    ligands = swim.load_library(path, [])
+    assert [lig.name for lig in ligands] == ["skatole"]
+    assert [lig.system.natoms for lig in ligands] == [lib.natoms]
+
+
 def test_swim_charges_ligands_at_the_geometry_asked_for(tmp_path, protein, monkeypatch):
     """--charge-geometry reaches each ligand's GAFF2 job; a patch kept from a swim
     charged at the other geometry is made again, one at the same is kept."""

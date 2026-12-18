@@ -609,7 +609,7 @@ class System:
 
     # ---- deletion -------------------------------------------------------
     def delete_atoms(self, atoms) -> np.ndarray:
-        """Delete atoms, with their bonds and terms, and any residues/chains left empty.
+        """Delete atoms, with their bonds and terms, and any residues, chains or cts left empty.
 
         Returns the old-to-new atom index map (-1 for deleted atoms).  Handles
         created before the call become stale.
@@ -679,7 +679,8 @@ class System:
         return amap
 
     def _prune_hierarchy(self) -> list[str]:
-        """Drop residues without atoms and chains without residues."""
+        """Drop residues without atoms, chains without residues and cts without chains,
+        as :meth:`clone` keeps only the levels the kept atoms reach."""
         changed = []
         used = np.zeros(self.nresidues, bool)
         used[self._atoms.column("residue")] = True
@@ -695,6 +696,14 @@ class System:
             self._chains.keep(used)
             self._residues._data["chain"][: self.nresidues] = cmap[self._residues.column("chain")]
             changed.append("chain")
+        used = np.zeros(self.ncts, bool)
+        used[self._chains.column("ct")] = True
+        if not used.all():
+            ctmap = np.cumsum(used) - 1
+            self._chains._data["ct"][: self.nchains] = ctmap[self._chains.column("ct")]
+            self._ct_names = [n for n, u in zip(self._ct_names, used, strict=True) if u]
+            self._ct_props = [p for p, u in zip(self._ct_props, used, strict=True) if u]
+            changed.append("ct")
         return changed
 
     # ---- term tables ------------------------------------------------------
@@ -992,11 +1001,14 @@ class System:
     def copy(self) -> System:
         return self.clone()
 
-    def append(self, other: System) -> np.ndarray:
+    def append(self, other: System, ct=None) -> np.ndarray:
         """Append a copy of ``other``, force field included; return its new atom indices.
 
-        Cts of ``other`` become new cts.  The cell is taken from ``other`` only
-        when this system's cell is all zeros.
+        Cts of ``other`` become new cts, unless ``ct`` names one of this system's: its
+        chains go there instead, and no component is created.  That is what an editor
+        wants when it appends a fragment only to fold its atoms into a residue already
+        here -- a new ct would be left empty the moment the fragment's chain goes.
+        The cell is taken from ``other`` only when this system's cell is all zeros.
         """
         if other is self:
             other = self.clone()
@@ -1013,10 +1025,13 @@ class System:
             self._cell = other._cell.copy()
 
         ct_off, chn_off, res_off, atom_off = self.ncts, self.nchains, self.nresidues, self.natoms
-        self._ct_names += other._ct_names
-        self._ct_props += copy.deepcopy(other._ct_props)
+        into = None if ct is None else self._index("ct", ct)
+        if into is None:
+            self._ct_names += other._ct_names
+            self._ct_props += copy.deepcopy(other._ct_props)
         oc, orr, oa, ob = other._chains, other._residues, other._atoms, other._bonds
-        self._chains.extend(oc, overrides={"ct": oc.column("ct") + ct_off})
+        new_ct = oc.column("ct") + ct_off if into is None else np.full_like(oc.column("ct"), into)
+        self._chains.extend(oc, overrides={"ct": new_ct})
         self._residues.extend(orr, overrides={"chain": orr.column("chain") + chn_off})
         self._atoms.extend(oa, overrides={"residue": oa.column("residue") + res_off})
         self._bonds.extend(
