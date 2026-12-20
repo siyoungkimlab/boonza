@@ -46,10 +46,6 @@ ALIGN = "(protein and name CA) or name BB GC"
 #: ligand carbons of each mode in turn, as boonza modes' sessions colour them
 MODE_COLOURS = ("yellow", "magenta", "green", "orange", "cyan", "salmon", "purple", "lime",
                 "slate", "wheat", "pink", "teal")  # fmt: skip
-#: the first ten pockets each a colour of their own, the rest gray: not red or
-#: yellow (a cartoon's helices and strands), white (its coil) or pink (the selection)
-POCKET_COLOURS = ("cyan", "green", "blue", "orange", "purple", "magenta", "lime", "teal",
-                  "slate", "wheat")  # fmt: skip
 #: boonza cavity's pharmacophore codes: donor sky blue, acceptor salmon, cation blue,
 #: anion red, aromatic orange, hydrophobe green
 PHARM_COLOURS = {"DON": "#87ceeb", "ACC": "#fa8072", "CAT": "#3f6fff", "ANI": "#ff3030",
@@ -1992,6 +1988,8 @@ def from_cavity(d, cg_frames: bool = False) -> Viewer:
     off."""
     import json
 
+    from ..cavity.report import rank_rgb
+
     d = Path(d)
     rows = _rows(d / "pockets.csv", "rank")
     models = []
@@ -2029,7 +2027,9 @@ def from_cavity(d, cg_frames: bool = False) -> Viewer:
     ranks = sorted({int(line[22:26]) for line in pqr.splitlines()
                     if line.startswith(("ATOM", "HETATM"))})  # fmt: skip
     for k in ranks:
-        colour = POCKET_COLOURS[k - 1] if k <= len(POCKET_COLOURS) else "gray"
+        # the same source as the view.cxc, view.pml and view.vmd written beside it,
+        # so a pocket is one colour in every viewer
+        colour = rank_rgb(k)
 
         def load(k=k, colour=colour):
             xyz, r, names = points(d / "sites.pqr", k)
