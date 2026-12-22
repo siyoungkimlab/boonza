@@ -612,6 +612,23 @@ class Session:
         pos, box = self.frame(frame)
         return self.system.select(text, pos=pos.astype(np.float64), cell=self._box(box)).ids
 
+    def family(self, name: str = "kinase", frame: int = 0) -> dict:
+        """A protein family's well-known segments in this model (View | Protein Family):
+        ``regions`` the family's (key, name) in chain order, ``domains`` what was found,
+        each with its chain (name, and index ``c``), the reference it reads most like and
+        its residues by key."""
+        from ..kinase_regions import REGIONS, kinase_regions
+
+        if name != "kinase":
+            raise ValueError(f"no protein family {name!r} (there is: kinase)")
+        ss = self.ss(frame)
+        with self._lock:
+            found = kinase_regions(self.system, ss=ss if any(ss) else None)
+            names = self.system.chains["name"]
+            domains = [{"chain": str(names[d["chain"]]), "c": d["chain"], "like": d["like"],
+                        "regions": d["regions"]} for d in found]  # fmt: skip
+        return {"family": name, "regions": [list(r) for r in REGIONS], "domains": domains}
+
     def ss(self, frame: int = 0) -> list[str]:
         """Simplified DSSP per residue ("H", "E", "C", "" for non-protein)."""
         from ..secondary import dssp

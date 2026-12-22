@@ -683,6 +683,47 @@ boonza kinase 2GQG.pdb 2HYY.pdb          # one row per kinase domain
 boonza kinase prepared/*.mae --json      # every measured value
 ```
 
+### The segments of a kinase
+
+`boonza.kinase_regions` finds the segments people name when they talk about a
+kinase, and `boonza view` colors them: View | Protein Family | Kinase.
+
+| key | segment | color in the viewer |
+|---|---|---|
+| `gly` | the glycine-rich loop (P-loop), GxGxxG | green |
+| `lys` | the β3 lysine (VAIK) | blue |
+| `alphac` | helix C | orange |
+| `gatekeeper` | the gatekeeper, at the back of the ATP pocket | magenta |
+| `hinge` | the three residues after it, which bind the adenine | cyan |
+| `catalytic` | the catalytic loop, HRDxxxxN | yellow |
+| `dfg` | the DFG motif | purple |
+| `aloop` | the activation loop, from after DFG to APE | red |
+
+```python
+from boonza.kinase_regions import find_kinases, kinase_regions
+
+find_kinases(sequence)        # per domain: like, score, regions {key: (start, stop)}
+kinase_regions(s)             # the same for a System: chain, regions {key: residue indices}
+```
+
+In the viewer each segment's ribbon and carbons take its color over whatever the
+model was colored by, and the rest of the protein keeps its colors. A panel lists the
+segments with their residues: a segment's colored square turns its color off and on,
+its name selects its residues. The menu item again takes all the colors off.
+
+The catalytic loop and DFG are the motifs above, and the activation loop ends at the
+first A/P/S/G-P/L/W/I-E 15 to 40 residues after DFG (none, as in WEE1: no loop is
+marked). The N-lobe cannot be read that way: the gatekeeper stands 43 to 70 residues
+before the catalytic Asp, depending on the kinase insert. So the 280 residues before
+the catalytic loop are aligned (locally, BLOSUM-62) to the N-lobes of 49 human kinases
+whose Lys, Glu and gatekeeper are known, and the best match's are carried over. Found
+from the other 48, 48 of the 49 have their gatekeeper right (MAPKAPK2 is one residue
+off). Helix C is the helix
+around its Glu when there is a structure, else six residues either side of it. This
+is a second way to the Lys and Glu, from the sequence alone; `kinase_state` chooses
+its own from the structure, and for an unusual kinase the two can differ. Atypical
+kinases (PI3K-like, alpha kinases) have none of the motifs and are not found.
+
 ## Rings
 
 ```python
