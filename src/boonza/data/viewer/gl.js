@@ -20,9 +20,9 @@ vec3 shade(vec3 color, vec3 n, vec3 p) {
   vec3 v = normalize(-p);
   if (dot(n, v) < 0.0) n = -n;
   vec3 key = normalize(vec3(-0.4, 0.5, 1.0));
-  float diff = max(dot(n, key), 0.0) * 0.7 + max(dot(n, v), 0.0) * 0.25;
+  float diff = max(dot(n, key), 0.0) * 0.6 + max(dot(n, v), 0.0) * 0.3;
   float spec = pow(max(dot(n, normalize(key + v)), 0.0), 40.0 + 40.0 * max(uShine - 1.0, 0.0)) * 0.3 * uShine;
-  vec3 c = color * (0.22 + diff) + vec3(spec);
+  vec3 c = color * (0.4 + diff) + vec3(spec);
   float fog = clamp((-p.z - uFog.x) / (uFog.y - uFog.x), 0.0, 1.0);
   return mix(c, uBg, fog * uFogStrength);
 }`;
