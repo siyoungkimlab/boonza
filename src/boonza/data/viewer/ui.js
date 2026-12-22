@@ -396,6 +396,78 @@ export function setupUI(app) {
     localStorage.setItem("boonza.ligprops", state.ligProps ? "1" : "0");
     refreshLigProps();
   }
+  // View | Protein Family: the family's well-known segments (a kinase's activation loop,
+  // hinge, ...), each in a color of its own over whatever the model is colored by, on
+  // every model shown that has such a domain.  The panel names them; a row selects its
+  // residues.  Chosen again, the colors go.
+  const FAMILIES = {
+    kinase: { title: "Kinase",
+              colors: { gly: "green", lys: "blue", alphac: "orange", gatekeeper: "magenta", hinge: "cyan",
+                        catalytic: "yellow", dfg: "purple", aloop: "red" } },
+  };
+  const FAMILY_REST = [0.72, 0.72, 0.72];
+  const familyOn = name => app.shownModels().some(m => m.topo.family?.name === name);
+  function recolor(m) {
+    for (const rep of m.reps) app.colorRep(m, rep);
+  }
+  async function toggleFamily(name) {
+    const models = app.shownModels(), F = FAMILIES[name];
+    if (familyOn(name)) {
+      for (const m of models) if (m.topo.family) { delete m.topo.family; recolor(m); }
+      if (panels.family) { panels.family.remove(); delete panels.family; }
+      app.rebuild();
+      return;
+    }
+    let found = 0;
+    for (const m of models) {
+      let out;
+      try { out = await app.getJSON(`api/family?m=${m.index}&family=${name}&i=${Math.min(state.frame, m.topo.nframes - 1)}`); }
+      catch (e) { app.message(e.message, true); return; }
+      if (!out.domains.length) continue;
+      const R = m.topo.residues, n = R.name.length, key = new Array(n).fill(null), color = new Array(n).fill(null);
+      const chains = new Set(out.domains.map(d => d.c));
+      for (let r = 0; r < n; r++) if (R.trace[r] >= 0 && chains.has(R.chain[r])) color[r] = FAMILY_REST;
+      for (const d of out.domains) for (const [k] of out.regions) for (const r of d.regions[k] || []) {
+        key[r] = k; color[r] = named(F.colors[k]);
+      }
+      m.topo.family = { name, key, color, regions: out.regions, domains: out.domains };
+      recolor(m);
+      found += out.domains.length;
+    }
+    if (!found) { app.message(`no ${name} domain found in what is shown`, true); return; }
+    app.rebuild();
+    familyPanel(name);
+  }
+  function familyPanel(name) {
+    const F = FAMILIES[name];
+    panel("family", F.title, body => {
+      const models = app.shownModels().filter(m => m.topo.family?.name === name);
+      for (const m of models) for (const d of m.topo.family.domains) {
+        const R = m.topo.residues;
+        body.append(el("p", { className: "help", style: "margin: 0 0 4px" },
+                       `${models.length > 1 ? `${m.name}, ` : ""}chain ${d.chain || "-"}${d.like ? ` · reads most like ${d.like}` : ""}`));
+        for (const [k, label] of m.topo.family.regions) {
+          const rs = d.regions[k];
+          if (!rs?.length) continue;
+          const sw = el("span", { className: "swatch" });
+          sw.style.background = swatchColor(F.colors[k]);
+          const at = r => `${R.name[r]}${R.resid[r]}`;
+          const line = row(sw, el("span", { style: "flex: 1" }, label),
+                           el("span", { className: "what", style: "width: auto" }, rs.length > 1 ? `${at(rs[0])}–${at(rs[rs.length - 1])}` : at(rs[0])));
+          line.style.cursor = "pointer";
+          line.title = "click: select these residues (Shift: add them)";
+          line.onclick = e => {
+            app.select(m, rs.flatMap(r => m.topo.residueAtoms[r]), e.shiftKey ? "add" : "set");
+            app.rebuild(); app.onSelection();
+          };
+          body.append(line);
+        }
+      }
+      body.append(el("p", { className: "help" }, "Found from the sequence: the catalytic loop, DFG and the end of the activation loop "
+        + "as motifs, the rest by alignment to known kinases. Check a residue that matters. View | Protein Family | Kinase again takes the colors off."));
+    });
+  }
+
   const viewItems = () => [
     { label: "Representations", run: () => toggleSide(), checked: () => !$("window").classList.contains("nomodels") },
     "-",
@@ -408,6 +480,9 @@ export function setupUI(app) {
     { label: "Hide Selection", run: () => hideAtoms(app.targets()) },
     { label: "Add Surface", sub: surfaceItems },
     { label: "Labels", sub: labelItems },
+    { label: "Protein Family", sub: [
+      { label: "Kinase", run: () => toggleFamily("kinase"), checked: () => familyOn("kinase") },
+    ] },
     { label: "Hydrogens", sub: [
       { label: "All", run: () => setHydrogens("all"), checked: () => state.hydrogens === "all" },
       { label: "Polar", run: () => setHydrogens("polar"), checked: () => state.hydrogens === "polar" },

@@ -11,6 +11,9 @@ The page (``data/viewer``, plain WebGL2, no libraries) only draws.  It asks:
                               (natoms * 3), after Glue; the cell in X-Box
     GET  /api/ligands       {"ms": "0,1"} -> every ligand of those models, to step through
     GET  /api/ss?m=M&i=N      DSSP (simplified: H, E, C) of frame N
+    GET  /api/family?m=M&family=kinase&i=N   the family's well-known segments in model M:
+                              {"regions": [[key, name], ...], "domains": [{"chain", "like",
+                              "regions": {key: [residue, ...]}}]} (helices from frame N)
     GET  /api/contacts?m=M&i=N   the ligand's polar contacts in frame N
     GET  /api/smiles?m=M&sel=a,b  SMILES of the molecules of those atoms (default: ligands)
     POST /api/select          {"m": M, "sel": text, "frame": N} -> {"ids": [...]}
@@ -266,6 +269,9 @@ class _Handler(BaseHTTPRequestHandler):
             self._json({"model": model, "lipids": self.viewer.lipids(model)})
         elif url.path == "/api/ss":
             self._json({"ss": self.viewer.session(arg("m")).ss(arg("i"))})
+        elif url.path == "/api/family":
+            family = query.get("family", ["kinase"])[0]
+            self._json(self.viewer.session(arg("m")).family(family, arg("i")))
         elif url.path == "/api/ligands":
             # every ligand of every model asked for, in one answer: the 2D panel steps
             # through all of them, and a series is a model per design

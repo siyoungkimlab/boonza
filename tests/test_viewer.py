@@ -6096,3 +6096,29 @@ def test_the_membrane_builder_says_what_it_leaves_out(tmp_path):
     assert "left_out" not in v.plan_membrane(shape="bilayer", model="martini3", upper={"POPC": 1})
     ui = (Path(boonza.__file__).parent / "data/viewer/ui.js").read_text(encoding="utf-8")
     assert "leftOut(p.left_out)" in ui and "leftOut(r.left_out)" in ui
+
+
+def test_the_viewer_serves_a_models_kinase_segments(served):
+    s = boonza.load(DATA / "2HYY_A.pdb.gz")
+    get, _post = served(viewer.Session(s))
+    status, _headers, body = get("api/family?m=0&family=kinase&i=0")
+    out = json.loads(body)
+    assert status == 200 and [key for key, _ in out["regions"]][-1] == "aloop"
+    (dom,) = out["domains"]
+    resid = s.residues["resid"]
+    assert dom["chain"] == "A" and dom["like"] == "ABL1"
+    assert [int(resid[r]) for r in dom["regions"]["dfg"]] == [381, 382, 383]
+    assert int(resid[dom["regions"]["gatekeeper"][0]]) == 315
+    # helix C from the structure: a helix around Glu286, not the thirteen residues assumed
+    helix = [int(resid[r]) for r in dom["regions"]["alphac"]]
+    assert 286 in helix and helix == list(range(helix[0], helix[-1] + 1))
+    status, _headers, body = get("api/family?m=0&family=gpcr&i=0")
+    assert status == 400 and "no protein family" in json.loads(body)["error"]
+
+
+@pytest.mark.parametrize("name", ["1LYZ.pdb", "2TRX.pdb"])
+def test_the_viewer_finds_no_kinase_in_another_protein(served, name):
+    get, _post = served(viewer.Session(boonza.load(DATA / name)))
+    status, _headers, body = get("api/family?m=0&family=kinase&i=0")
+    out = json.loads(body)
+    assert status == 200 and out["domains"] == []

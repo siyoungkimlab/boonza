@@ -297,6 +297,9 @@ function ribbonColors(model, spec, residues, out) {
   residues.forEach((r, k) => { for (let d = 0; d < 3; d++) out[3 * r + d] = tmp[3 * trace[k] + d]; });
 }
 
+// a protein family's segments (View | Protein Family; topo.family: per residue its
+// segment's key and color) go over all of it: a segment's ribbon and carbons in its
+// color, the rest of a chain that has a domain a gray ribbon, so the segments stand out
 // a representation's colors, from its scheme, then the model's own color over them
 // (its receptor's carbons and its ribbon -- beads, whose protein a class does not tell
 // from a ligand, too -- or, chosen in the list, every carbon), so models of a group are
@@ -314,6 +317,7 @@ function colorRep(model, rep) {
         : residues.filter(r => topo.residueAtoms[r].some(a => topo.atoms.class[a] === 0));
       colorResidues(tint, own, topo, model.ss, rep.rgb);
     }
+    if (topo.family) for (const r of residues) if (topo.family.color[r]) rep.rgb.set(topo.family.color[r], 3 * r);
     rep.custom = false;
     return;
   }
@@ -332,6 +336,10 @@ function colorRep(model, rep) {
       const lig = ids.filter(a => topo.atoms.class[a] === 1);
       if (lig.length) colorAtoms(`element/${tint.split("+")[0]}`, lig, topo, model.ss, rep.rgb);
     }
+  }
+  if (topo.family) {
+    const F = topo.family, A = topo.atoms;
+    for (const a of ids) if (F.key[A.residue[a]] && (topo.cg || A.element[a] === "C")) rep.rgb.set(F.color[A.residue[a]], 3 * a);
   }
   rep.custom = false;
 }
