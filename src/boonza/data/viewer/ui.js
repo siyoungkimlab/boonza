@@ -5359,7 +5359,7 @@ export function setupUI(app) {
     if (spec === "chain") return "linear-gradient(135deg,#5c5 33%,#3bd 33% 66%,#e5c 66%)";
     if (spec.endsWith("+chain")) {
       const c = named(spec.slice(0, -6)) || [0.5, 0.5, 0.5], css = f => `rgb(${c.map(x => Math.round((f >= 0 ? x + (1 - x) * f : x * (1 + f)) * 255)).join(",")})`;
-      return `linear-gradient(135deg,${css(0.3)} 33%,${css(0)} 33% 66%,${css(-0.28)} 66%)`;
+      return `linear-gradient(135deg,${css(0)} 33%,${css(-0.28)} 33% 66%,${css(0.3)} 66%)`;
     }
     const c = named(spec) || [0.5, 0.5, 0.5];
     return `rgb(${c.map(x => Math.round(x * 255)).join(",")})`;

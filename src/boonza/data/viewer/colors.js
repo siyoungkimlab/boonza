@@ -40,9 +40,11 @@ function chainColor(topo, c) {
   return CHAINS[chainKey(topo, c) % CHAINS.length];
 }
 
-// <color>+chain: one color, a shade of it per chain (lighter, darker, ...), so models
-// told apart by color still tell their chains apart, without leaving the model's color
-const SHADES = [0.3, 0, -0.28, 0.15, -0.14, 0.45, -0.4];  // A lighter, B the color itself, C darker, ...
+// <color>+chain: one color, a shade of it per chain (darker, lighter, ...), so models
+// told apart by color still tell their chains apart, without leaving the model's color.
+// Chain A is the color itself: lightened (as it once was) every model's first chain,
+// most often its only one, was washed toward white, and two models toward each other
+const SHADES = [0, -0.28, 0.3, -0.14, 0.15, -0.4, 0.45];  // A the color itself, B darker, C lighter, ...
 function shaded(spec) {
   const m = /^(.+)\+chain$/.exec(spec);
   return m && named(m[1]) ? named(m[1]) : null;
