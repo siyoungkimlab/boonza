@@ -407,7 +407,9 @@ function hydrogenFlags(topo) {
 //   model       every carbon and ribbon in the model's color
 //   chain       every carbon and ribbon by chain
 // a model given a color of its own (its color picker) keeps it, until a mode is chosen again
-const MODEL_HUES = ["green", "cyan", "magenta", "yellow", "salmon", "slate", "orange", "teal", "purple", "wheat"];
+// ChimeraX's colors for a newly opened model, in its order (atomic_color_names): pale,
+// and far apart (green then cyan, once first and second, were not)
+const MODEL_HUES = ["tan", "skyblue", "plum", "lightgreen", "salmon", "lightgray", "deeppink", "gold", "dodgerblue", "purple"];
 // how a model left to the viewer is colored: [the color, whether every rep takes it]
 function autoColor(model) {
   const hue = MODEL_HUES[model.index % MODEL_HUES.length];
