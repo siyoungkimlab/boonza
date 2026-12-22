@@ -19,6 +19,10 @@ export const NAMED = {
   purple: [0.65, 0.4, 0.9], magenta: [0.95, 0.3, 0.8], pink: [1, 0.6, 0.75],
   salmon: [1, 0.55, 0.45], wheat: [0.96, 0.87, 0.7], slate: [0.5, 0.5, 1],
   lime: [0.6, 1, 0.2], teal: [0.2, 0.6, 0.6],
+  // the rest of ChimeraX's model colors (main.js MODEL_HUES), as CSS has them
+  tan: [0.824, 0.706, 0.549], skyblue: [0.529, 0.808, 0.922], plum: [0.867, 0.627, 0.867],
+  lightgreen: [0.565, 0.933, 0.565], lightgray: [0.827, 0.827, 0.827],
+  deeppink: [1, 0.078, 0.576], gold: [1, 0.843, 0], dodgerblue: [0.118, 0.565, 1],
 };
 
 // a chain's color follows its name, not its place in the file: deleting chain A
