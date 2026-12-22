@@ -367,7 +367,7 @@ def test_cavity_folder(tmp_path, old):
     s = v.session(1)
     topo = s.topology()
     assert topo["natoms"] == 4 and topo["atoms"]["radius"] == [0.5] * 4
-    assert topo["reps"] == [{"sel": "all", "style": "spheres", "color": "cyan"}]
+    assert topo["reps"] == [{"sel": "all", "style": "spheres", "color": "#00ffff"}]
     hot = v.session(3).topology()
     assert hot["atoms"]["radius"] == [1.75] and hot["reps"][0]["sel"] == "resname ACC"
     assert not v.models[3].shown

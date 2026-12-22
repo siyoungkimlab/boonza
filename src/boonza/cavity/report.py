@@ -87,11 +87,16 @@ MAX_SERIAL = 99999  # PDB atom serials: a pocket's frames beyond it are drawn wi
 #: a pocket is the same colour in PyMOL, ChimeraX, VMD and boonza view whatever each
 #: program's own palette holds.  The first ten are pockets.view.RANK_COLORS as PyMOL
 #: renders them, so folders written before this look unchanged; the rest avoid red and
-#: yellow (a cartoon's helices and strands), blue (the holo ligand) and white (the probes).
+#: yellow (a cartoon's helices and strands), blue (the holo ligand) and white (the
+#: probes).  It runs to 30 because --top may draw more than the twenty it held, and a
+#: pocket past the end is GREY -- indistinguishable from its neighbours, so the palette
+#: should grow rather than the ranks fall off it.
 RANK_RGB = ("#00ffff", "#00ff00", "#ff8000", "#bf00bf", "#ff00ff",
             "#bfff40", "#00bfbf", "#8080ff", "#ffa6d9", "#fcd1a5",
             "#c4b300", "#ff80ff", "#a6512b", "#a6e6a6", "#ff0080",
-            "#b88c4d", "#8e391c", "#999919", "#b38080", "#85bf00")  # fmt: skip
+            "#b88c4d", "#8e391c", "#999919", "#b38080", "#85bf00",
+            "#00e6a0", "#c080ff", "#5c8a3c", "#e6a68c", "#00a6d9",
+            "#a60080", "#6b8e8e", "#d9b3ff", "#4d7fa6", "#8ca600")  # fmt: skip
 GREY = "#808080"  #: every rank past RANK_RGB
 #: VMD has no named colour per rank, so the script redefines these ColorIDs; 0-12 are left
 #: alone, so the protein (tan, silver) and the ligand (blue) keep VMD's own colours
@@ -373,7 +378,6 @@ def _write_chimerax(
 def _write_view_script(out: Path, head: str, protein: str, cores) -> Path:
     """view.py: a boonza view script for this folder.  ``cores``: [(rank, boonza
     selection of its core residues)] of the best pockets."""
-    from ..viewer.outputs import POCKET_COLOURS
 
     lines = [f"# {head}",
              "# A boonza view script.  From anywhere:",
@@ -384,7 +388,7 @@ def _write_view_script(out: Path, head: str, protein: str, cores) -> Path:
              f"protein = {protein!r}",
              "cores = {"]  # fmt: skip
     lines += [f"    {k}: {sel!r}," for k, sel in cores]
-    colours = {k: POCKET_COLOURS[(k - 1) % len(POCKET_COLOURS)] for k, _ in cores}
+    colours = {k: rank_rgb(k) for k, _ in cores}
     lines += ["}",
               f"colours = {colours!r}",
               "for rank, sel in cores.items():",
