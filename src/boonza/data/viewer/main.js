@@ -298,8 +298,8 @@ function ribbonColors(model, spec, residues, out) {
 }
 
 // a protein family's segments (View | Protein Family; topo.family: per residue its
-// segment's key and color) go over all of it: a segment's ribbon and carbons in its
-// color, the rest of a chain that has a domain a gray ribbon, so the segments stand out
+// segment's key and color, null where there is none or its color is turned off) go over
+// all of it: a segment's ribbon and carbons in its color, the rest as it was
 // a representation's colors, from its scheme, then the model's own color over them
 // (its receptor's carbons and its ribbon -- beads, whose protein a class does not tell
 // from a ligand, too -- or, chosen in the list, every carbon), so models of a group are

@@ -706,10 +706,10 @@ find_kinases(sequence)        # per domain: like, score, regions {key: (start, s
 kinase_regions(s)             # the same for a System: chain, regions {key: residue indices}
 ```
 
-In the viewer the rest of a chain that has a kinase domain turns gray, each segment's
-ribbon and carbons take its color over whatever the model was colored by, and a panel
-lists the segments with their residues (click one to select it). The menu item again
-takes the colors off.
+In the viewer each segment's ribbon and carbons take its color over whatever the
+model was colored by, and the rest of the protein keeps its colors. A panel lists the
+segments with their residues: a segment's colored square turns its color off and on,
+its name selects its residues. The menu item again takes all the colors off.
 
 The catalytic loop and DFG are the motifs above, and the activation loop ends at the
 first A/P/S/G-P/L/W/I-E 15 to 40 residues after DFG (none, as in WEE1: no loop is

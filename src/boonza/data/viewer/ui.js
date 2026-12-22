@@ -398,20 +398,28 @@ export function setupUI(app) {
   }
   // View | Protein Family: the family's well-known segments (a kinase's activation loop,
   // hinge, ...), each in a color of its own over whatever the model is colored by, on
-  // every model shown that has such a domain.  The panel names them; a row selects its
-  // residues.  Chosen again, the colors go.
+  // every model shown that has such a domain; the rest of the protein keeps its colors.
+  // The panel names them: a segment's square turns its color off and on, its name
+  // selects its residues.  Chosen again, the colors go.
   const FAMILIES = {
     kinase: { title: "Kinase",
               colors: { gly: "green", lys: "blue", alphac: "orange", gatekeeper: "magenta", hinge: "cyan",
                         catalytic: "yellow", dfg: "purple", aloop: "red" } },
   };
-  const FAMILY_REST = [0.72, 0.72, 0.72];
+  const familyOff = new Set();  // the segments (by key) whose color is turned off
+  // a model's color per residue: its segment's, unless that one is turned off
+  function paintFamily(m) {
+    const F = m.topo.family, colors = FAMILIES[F.name].colors;
+    F.color = F.segment.map(k => (k && !familyOff.has(k) ? named(colors[k]) : null));
+    F.key = F.segment.map(k => (k && !familyOff.has(k) ? k : null));
+    recolor(m);
+  }
   const familyOn = name => app.shownModels().some(m => m.topo.family?.name === name);
   function recolor(m) {
     for (const rep of m.reps) app.colorRep(m, rep);
   }
   async function toggleFamily(name) {
-    const models = app.shownModels(), F = FAMILIES[name];
+    const models = app.shownModels();
     if (familyOn(name)) {
       for (const m of models) if (m.topo.family) { delete m.topo.family; recolor(m); }
       if (panels.family) { panels.family.remove(); delete panels.family; }
@@ -424,14 +432,10 @@ export function setupUI(app) {
       try { out = await app.getJSON(`api/family?m=${m.index}&family=${name}&i=${Math.min(state.frame, m.topo.nframes - 1)}`); }
       catch (e) { app.message(e.message, true); return; }
       if (!out.domains.length) continue;
-      const R = m.topo.residues, n = R.name.length, key = new Array(n).fill(null), color = new Array(n).fill(null);
-      const chains = new Set(out.domains.map(d => d.c));
-      for (let r = 0; r < n; r++) if (R.trace[r] >= 0 && chains.has(R.chain[r])) color[r] = FAMILY_REST;
-      for (const d of out.domains) for (const [k] of out.regions) for (const r of d.regions[k] || []) {
-        key[r] = k; color[r] = named(F.colors[k]);
-      }
-      m.topo.family = { name, key, color, regions: out.regions, domains: out.domains };
-      recolor(m);
+      const segment = new Array(m.topo.residues.name.length).fill(null);
+      for (const d of out.domains) for (const [k] of out.regions) for (const r of d.regions[k] || []) segment[r] = k;
+      m.topo.family = { name, segment, regions: out.regions, domains: out.domains };
+      paintFamily(m);
       found += out.domains.length;
     }
     if (!found) { app.message(`no ${name} domain found in what is shown`, true); return; }
@@ -449,22 +453,30 @@ export function setupUI(app) {
         for (const [k, label] of m.topo.family.regions) {
           const rs = d.regions[k];
           if (!rs?.length) continue;
-          const sw = el("span", { className: "swatch" });
-          sw.style.background = swatchColor(F.colors[k]);
+          // the square: this segment's color off or on, in every model (hollow: off)
+          const sw = el("span", { className: "swatch", title: "click: this segment's color off or on" });
+          sw.style.cssText = `cursor: pointer; flex: none; box-sizing: border-box; background: ${familyOff.has(k) ? "transparent" : swatchColor(F.colors[k])}`
+            + (familyOff.has(k) ? `; border: 2px solid ${swatchColor(F.colors[k])} !important` : "");
+          sw.onclick = () => {
+            if (!familyOff.delete(k)) familyOff.add(k);
+            for (const x of models) paintFamily(x);
+            app.rebuild();
+            familyPanel(name);
+          };
           const at = r => `${R.name[r]}${R.resid[r]}`;
-          const line = row(sw, el("span", { style: "flex: 1" }, label),
-                           el("span", { className: "what", style: "width: auto" }, rs.length > 1 ? `${at(rs[0])}–${at(rs[rs.length - 1])}` : at(rs[0])));
-          line.style.cursor = "pointer";
-          line.title = "click: select these residues (Shift: add them)";
-          line.onclick = e => {
+          const text = el("span", { style: "flex: 1; cursor: pointer", title: "click: select these residues (Shift: add them)" }, label);
+          const where = el("span", { className: "what", style: "width: auto; cursor: pointer", title: text.title },
+                           rs.length > 1 ? `${at(rs[0])}–${at(rs[rs.length - 1])}` : at(rs[0]));
+          text.onclick = where.onclick = e => {
             app.select(m, rs.flatMap(r => m.topo.residueAtoms[r]), e.shiftKey ? "add" : "set");
             app.rebuild(); app.onSelection();
           };
-          body.append(line);
+          if (familyOff.has(k)) text.style.opacity = where.style.opacity = 0.55;
+          body.append(row(sw, text, where));
         }
       }
       body.append(el("p", { className: "help" }, "Found from the sequence: the catalytic loop, DFG and the end of the activation loop "
-        + "as motifs, the rest by alignment to known kinases. Check a residue that matters. View | Protein Family | Kinase again takes the colors off."));
+        + "as motifs, the rest by alignment to known kinases. Check a residue that matters. A square turns its segment's color off or on; View | Protein Family | Kinase again takes them all off."));
     });
   }
 
