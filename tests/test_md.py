@@ -944,6 +944,16 @@ def test_barostat_choices(tmp_path, dipeptide):
                                   "--barostat", "membrane"]), log=quiet)  # fmt: skip
     xml = RunPaths(work).system_xml.read_text(encoding="utf-8")
     assert "MonteCarloMembraneBarostat" in xml
+    along = tmp_path / "ax"  # z alone: x and y do not move
+    run_workflow(parse_arguments([str(dipeptide), "--workdir", str(along), *SHORT,
+                                  "--barostat", "axial"]), log=quiet)  # fmt: skip
+    import openmm
+
+    system = openmm.XmlSerializer.deserialize(RunPaths(along).system_xml.read_text("utf-8"))
+    (b,) = [f for f in system.getForces() if isinstance(f, openmm.MonteCarloAnisotropicBarostat)]
+    assert (b.getScaleX(), b.getScaleY(), b.getScaleZ()) == (False, False, True)
+    with pytest.raises(SystemExit):  # a tension is the membrane barostat's
+        parse_arguments(["x", "--barostat", "axial", "--surface-tension", "20"])
     dry = tmp_path / "nvt"
     run_workflow(parse_arguments([str(dipeptide), "--workdir", str(dry), *SHORT,
                                   "--barostat", "none"]), log=quiet)  # fmt: skip

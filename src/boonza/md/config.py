@@ -32,8 +32,8 @@ STRUCTURE_BIAS = ("elastic", "go")
 #: already built -- a swim's, a restart's -- has nothing left to do with them.
 GO_SETTINGS = ("structure_bias", "go_map", "go_eps", "go_low", "go_up", "go_res_dist")
 #: Pressure coupling: one scale factor for the box, x and y together with z
-#: free (a planar membrane), or constant volume.
-BAROSTATS = ("isotropic", "membrane", "none")
+#: free (a planar membrane), z alone (a tube along z), or constant volume.
+BAROSTATS = ("isotropic", "membrane", "axial", "none")
 #: What a position restraint's anchors do when the box changes: follow it, each
 #: molecule's centre scaled with the box (GROMACS's refcoord_scaling = com), or
 #: stay at fixed coordinates (its refcoord_scaling = no).
@@ -819,7 +819,8 @@ def build_parser(prog: str = "boonza md") -> argparse.ArgumentParser:
         "--barostat",
         choices=BAROSTATS,
         help="pressure coupling: isotropic (default), membrane (x and y together, z "
-        "free: planar bilayers), or none (constant volume)",
+        "free: planar bilayers), axial (z alone, x and y fixed: a tube along z finds "
+        "its length), or none (constant volume)",
     )
     numbers(run, [("--surface-tension", "surface_tension", "membrane barostat only (bar nm)")])
     numbers(run, [
@@ -1594,8 +1595,9 @@ saltM = 0.15
 temperature = 298.0
 pressure = 1.0
 # Pressure coupling: isotropic, membrane (x and y together and z free, for a
-# planar bilayer), or none (constant volume). surface_tension (bar nm, 0 for
-# a tensionless membrane) needs the membrane barostat.
+# planar bilayer), axial (z alone, for a tube along z), or none (constant
+# volume). surface_tension (bar nm, 0 for a tensionless membrane) needs the
+# membrane barostat.
 barostat = "isotropic"
 surface_tension = 0.0
 equilibration_ns = 0.1
