@@ -102,7 +102,9 @@ ff.A, ff.mass, ff.bond  # a of a pair that is not named; bead mass; bond strengt
 
 ff.add_lipid("LPL", ["H", "I", "T"], angle=1.0)  # bead types, head first
 ff.add_lipid(
-    "XL", ["H", "X", "T", "T"], names=["H", "X", "T1", "T2"],
+    "XL",
+    ["H", "X", "T", "T"],
+    names=["H", "X", "T1", "T2"],
     mass=[190, 150, 190, 190],  # one for each bead, or one number
     bonds=[(5.0, 30.0), (7.5, 25.0), (7.5, 25.0)],  # (r0 Å, kT/Å²) of each bond down the chain
     angle=[(120.0, 2.0), (180.0, 1.0)],  # (degrees, kT/rad²) of each three beads in a row
@@ -156,13 +158,13 @@ average is a membrane's tension, or twice a liquid slab's.
 largest first, and what is in none of them:
 
 ```python
-found = gm.clusters(s)                 # or gm.clusters(s, positions=xyz, cell=cell)
-found[0].size, found[0].share          # the largest: molecules, and out of all TG
-found[1].size                          # the second largest
-found.sizes                            # every cluster's size, largest first
-found.size(2)                          # the third's, 0 in a frame with fewer
-len(found.unclustered), found.unclustered_share   # the TG in no cluster
-found[0].anisotropy, found[0].radii    # its shape
+found = gm.clusters(s)  # or gm.clusters(s, positions=xyz, cell=cell)
+found[0].size, found[0].share  # the largest: molecules, and out of all TG
+found[1].size  # the second largest
+found.sizes  # every cluster's size, largest first
+found.size(2)  # the third's, 0 in a frame with fewer
+len(found.unclustered), found.unclustered_share  # the TG in no cluster
+found[0].anisotropy, found[0].radii  # its shape
 ```
 
 Two molecules are together when their first beads (a triglyceride's glycerol) are
@@ -191,7 +193,7 @@ place of the lipids it overlaps:
 
 ```python
 p = gm.seipin()
-s = gm.bilayer({"PLS": 94, "TG": 6}, size=600.0, protein=p)   # at the middle
+s = gm.bilayer({"PLS": 94, "TG": 6}, size=600.0, protein=p)  # at the middle
 v = gm.vesicle({"PLS": 94, "TG": 6}, radius=300.0, protein=p)  # at the top
 sim = gm.simulation(s)
 ```
@@ -240,12 +242,22 @@ a fluctuation-matching table for one chain and lays it over as many copies as th
 protein has, and `gm.links` ties what that leaves apart:
 
 ```python
-net = gm.henm("result.txt", copies=11)                 # atom i, atom j, r0, K
+net = gm.henm("result.txt", copies=11)  # atom i, atom j, r0, K
 net += gm.links(xyz, names, [("CBE", "CBE")], cutoff=11.0, k=0.1, skip=net)
-p = gm.Protein("ABC", names, resids, chains, kinds, xyz, tuple(net),
-               {("PT", "T"): (25.0, gm.B, 7.5, 15.0),     # a, b, r0, rc: a pull
-                ("P0", "T"): gm.soft(25.0, 4.0)},          # LAMMPS's soft
-               radius=60.0)
+p = gm.Protein(
+    "ABC",
+    names,
+    resids,
+    chains,
+    kinds,
+    xyz,
+    tuple(net),
+    {
+        ("PT", "T"): (25.0, gm.B, 7.5, 15.0),  # a, b, r0, rc: a pull
+        ("P0", "T"): gm.soft(25.0, 4.0),
+    },  # LAMMPS's soft
+    radius=60.0,
+)
 s = gm.bilayer({"PLS": 1}, size=400.0, protein=p)
 ```
 
