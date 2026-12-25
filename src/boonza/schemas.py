@@ -61,6 +61,11 @@ _TERM = [
     _s("pair_12_6_es", "bond", 2, ["aij", "bij", "qij"]),
     _s("pair_softcore_es", "bond", 2, ["aij", "bij", "qij", "lambda"]),
     _s("pair_exp_6_es", "bond", 2, ["aij", "bij", "cij", "qij"]),
+    # boonza's own: LAMMPS's pair_style soft for one pair, a (1 + cos(pi r / rc)) up to
+    # rc and nothing past it (a in kcal/mol, rc in Å).  Two beads of a coarse-grained
+    # protein that were built closer than the beads' size push only inside the distance
+    # they were built at, so the pair is excluded from the table and given this.
+    _s("pair_soft", "bond", 2, ["a", "rc"]),
     # MMFF94's terms beyond the harmonic ones (boonza's own tables, not msys's).  A
     # bond is stretch_harm plus fc3 (r - r0)^3 + fc4 (r - r0)^4, an angle angle_harm
     # plus fc3 (theta - theta0)^3; an angle that is linear at rest is fc (1 + cos theta)
@@ -174,6 +179,13 @@ _NONBONDED = [
     _s("vdw_exp_6", "nonbonded", 1, ["alpha", "epsilon", "rmin"]),
     _s("vdw_exp_6s", "nonbonded", 1, ["sigma", "epsilon", "lne"]),
     _s("polynomial_cij", "nonbonded", 1, _fc("c", 1, 16)),
+    # boonza's own, not msys's: the soft pair of the GrimeMadsen lipid model (Grime & Madsen
+    # 2019), a force and not an energy scale.  It pushes with a cos(pi r / 2 r0) up to
+    # r0 and pulls with b sin(pi (r - r0) / (rc - r0)) from there to rc, where force and
+    # energy are both zero: a, b in kcal/mol/Å, r0, rc in Å.  The model sets every pair
+    # of types by itself, so a type's row is its pair with its own kind and the others
+    # are overrides, with no combining rule ("none").
+    _s("soft_cosine", "nonbonded", 1, ["a", "b", "r0", "rc"]),
 ]
 
 TERM_SCHEMAS: dict[str, Schema] = {s.name: s for s in _TERM}

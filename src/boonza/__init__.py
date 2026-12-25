@@ -12,6 +12,7 @@ from . import (  # noqa: E402
     analysis,
     ctmd,  # noqa: E402  (light: openmm is loaded only when it runs)
     gaff,
+    grimemadsen,
     pbc,
     viparr,  # noqa: E402
 )
@@ -150,6 +151,7 @@ __all__ = [
     "parameterize",
     "write_forcefield",
     "gaff",
+    "grimemadsen",
     "find_unmatched",
     "gaff2_patch",
     "mmff_patch",

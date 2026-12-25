@@ -4,9 +4,14 @@ Generated from the code by `docs/gen_reference.py`; see the [guide](index.md) fo
 
 ## Files
 
-### `boonza.load(path, format: 'str | None' = None, **kwargs)`
+### `boonza.load(path, *trajectories, format: 'str | None' = None, **kwargs)`
 
 Read a system from ``path``; the format comes from the extension unless given.
+
+Trajectory files after ``path`` are read as one, in the order given, and kept as
+``system.trajectory``: ``boonza.load("system.dms", "run1.xtc", "run2.xtc")``.
+Their atoms must be the system's.  The system's own positions stay those of
+``path``; frame 0 is ``system.trajectory[0]``.
 
 ### `boonza.save(system, path, format: 'str | None' = None, **kwargs) -> 'None'`
 
@@ -16,7 +21,8 @@ Write ``system`` to ``path``; the format comes from the extension unless given.
 
 Open a trajectory: DCD, XTC, TRR, Amber NetCDF, or Desmond DTR/STK.
 
-With ``system`` the atom counts must agree.
+``path`` may be a list of files, read as one in that order
+(:class:`ChainedTrajectory`).  With ``system`` the atom counts must agree.
 
 ### `boonza.open_writer(path, natoms: 'int', format: 'str | None' = None, **kwargs)`
 
@@ -93,11 +99,11 @@ Pairwise replacement parameters, keyed by a pair of param ids (NBFIX-style).
 
 ### `boonza.TERM_SCHEMAS`
 
-82 entries: `alchemical_angle_harm`, `alchemical_angle_harm_soft`, `alchemical_dihedral_trig`, `alchemical_dihedral_trig_soft`, `alchemical_improper_harm`, `alchemical_improper_harm_soft`, `alchemical_pair_12_6_es`, `alchemical_pair_exp_6_es`, `alchemical_softstretch_harm`, `alchemical_stretch_harm`, `alchemical_stretch_morse`, `alchemical_torsiontorsion_cmap`, `angle_anharm`, `angle_cosine_harm`, `angle_fbhw`, `angle_harm`, `angle_linear`, `angle_quartic`, `angle_restricted`, `constraint_ah1`, `constraint_ah1R`, `constraint_ah2`, `constraint_ah2R`, `constraint_ah3`, `constraint_ah3R`, `constraint_ah4`, `constraint_ah4R`, `constraint_ah5`, `constraint_ah6`, `constraint_ah7`, `constraint_ah8`, `constraint_hoh`, `dihedral6_trig`, `dihedral_fourier`, `dihedral_periodic`, `dihedral_trig`, `exclusion`, `improper_anharm`, `improper_fbhw`, `improper_harm`, `inplanewag_harm`, `pair_12_6_es`, `pair_buf14_7_es`, `pair_exp_6_es`, `pair_softcore_es`, `posre_fbhw`, `posre_harm`, `pseudopol_fermi`, `rigid_explicit2`, `rigid_explicit3`, `rigid_explicit4`, `rigid_explicit5`, `rigid_explicit6`, `rigid_explicit7`, `rigid_explicit8`, `rigid_explicit9`, `softened_stretch_harm`, `softstretch_harm`, `stretch_anharm`, `stretch_harm`, `stretch_morse`, `stretchbend_harm`, `torsiontorsion_cmap`, `virtual_fdat3`, `virtual_lc1`, `virtual_lc2`, `virtual_lc2n`, `virtual_lc3`, `virtual_lc3n`, `virtual_lc4`, `virtual_lc4n`, `virtual_lc5`, `virtual_lc5n`, `virtual_lc6`, `virtual_lc6n`, `virtual_lc7`, `virtual_lc7n`, `virtual_midpoint`, `virtual_out3`, `virtual_out3n`, `virtual_sp3`, `wilson_harm`
+83 entries: `alchemical_angle_harm`, `alchemical_angle_harm_soft`, `alchemical_dihedral_trig`, `alchemical_dihedral_trig_soft`, `alchemical_improper_harm`, `alchemical_improper_harm_soft`, `alchemical_pair_12_6_es`, `alchemical_pair_exp_6_es`, `alchemical_softstretch_harm`, `alchemical_stretch_harm`, `alchemical_stretch_morse`, `alchemical_torsiontorsion_cmap`, `angle_anharm`, `angle_cosine_harm`, `angle_fbhw`, `angle_harm`, `angle_linear`, `angle_quartic`, `angle_restricted`, `constraint_ah1`, `constraint_ah1R`, `constraint_ah2`, `constraint_ah2R`, `constraint_ah3`, `constraint_ah3R`, `constraint_ah4`, `constraint_ah4R`, `constraint_ah5`, `constraint_ah6`, `constraint_ah7`, `constraint_ah8`, `constraint_hoh`, `dihedral6_trig`, `dihedral_fourier`, `dihedral_periodic`, `dihedral_trig`, `exclusion`, `improper_anharm`, `improper_fbhw`, `improper_harm`, `inplanewag_harm`, `pair_12_6_es`, `pair_buf14_7_es`, `pair_exp_6_es`, `pair_soft`, `pair_softcore_es`, `posre_fbhw`, `posre_harm`, `pseudopol_fermi`, `rigid_explicit2`, `rigid_explicit3`, `rigid_explicit4`, `rigid_explicit5`, `rigid_explicit6`, `rigid_explicit7`, `rigid_explicit8`, `rigid_explicit9`, `softened_stretch_harm`, `softstretch_harm`, `stretch_anharm`, `stretch_harm`, `stretch_morse`, `stretchbend_harm`, `torsiontorsion_cmap`, `virtual_fdat3`, `virtual_lc1`, `virtual_lc2`, `virtual_lc2n`, `virtual_lc3`, `virtual_lc3n`, `virtual_lc4`, `virtual_lc4n`, `virtual_lc5`, `virtual_lc5n`, `virtual_lc6`, `virtual_lc6n`, `virtual_lc7`, `virtual_lc7n`, `virtual_midpoint`, `virtual_out3`, `virtual_out3n`, `virtual_sp3`, `wilson_harm`
 
 ### `boonza.NONBONDED_SCHEMAS`
 
-4 entries: `polynomial_cij`, `vdw_12_6`, `vdw_exp_6`, `vdw_exp_6s`
+5 entries: `polynomial_cij`, `soft_cosine`, `vdw_12_6`, `vdw_exp_6`, `vdw_exp_6s`
 
 ### `boonza.update_exclusions(system, separation: 'int' = 3, pair_scales=None) -> 'None'`
 
@@ -193,10 +199,11 @@ Superpose ``mobile`` onto ``reference`` (Systems) by sequence alignment, Chimera
 ``mobile_chain``/``reference_chain``: chain index or chain name; by
 default every pair of chains with sequence is tried and the best
 alignment score wins.  ``ss``: use secondary structure from
-``chimerax_ss`` (True), none (False), or a dict {system id: per-residue
-H/S/O array}.  ``cutoff=None`` fits all pairs without pruning.  Extra
-keywords go to ``needleman_wunsch`` (``gap_open``, ``ss_fraction``, ...).
-``apply`` moves ``mobile`` (positions and cell).
+``chimerax_ss`` (True; unknown for coarse-grained residues), none (False), or a
+dict {system id: per-residue H/S/O array}.  ``cutoff=None`` fits all pairs without pruning.
+Extra keywords go to ``needleman_wunsch`` (``gap_open``, ``ss_fraction``, ...).
+``apply`` moves ``mobile`` (positions and cell).  A coarse-grained protein
+(Martini, SIRAH) pairs by its backbone beads, onto another or an all-atom one.
 
 ### `class boonza.MatchResult(rotation: 'np.ndarray', translation: 'np.ndarray', rmsd: 'float', full_rmsd: 'float', score: 'float', mobile_atoms: 'np.ndarray', reference_atoms: 'np.ndarray', kept: 'np.ndarray', mobile_chain: 'int', reference_chain: 'int', aligned_mobile: 'str' = '', aligned_reference: 'str' = '', extra: 'dict' = <factory>) -> None`
 
@@ -229,7 +236,11 @@ Superpose ``mobile`` onto ``reference`` (Systems) by CE structural alignment.
 
 Like PyMOL's cealign, no sequence similarity is needed.  ``sel`` and
 ``ref_sel`` restrict the atoms considered (e.g. "chain A"); guide atoms
-are CA (and C4' for nucleotides).  ``apply`` moves ``mobile``.
+are CA (and C4' for nucleotides), or for a backbone without residues (a peptide
+mimic drawn as one ligand) the atoms of it that stand where alpha carbons would.
+A chain shorter than two windows is compared with a shorter window, down to 4
+(CE's statistics are for 8: such an alignment has no z-score to speak of).
+``apply`` moves ``mobile``.
 
 ### `class boonza.CEResult(rotation: 'np.ndarray', translation: 'np.ndarray', rmsd: 'float', z_score: 'float', mobile_atoms: 'np.ndarray', reference_atoms: 'np.ndarray') -> None`
 
@@ -801,7 +812,7 @@ is already at, between virtual sites of their backbone beads
 contact can break and come back where a rubber band cannot; it is what the
 network would otherwise be and not something to add to it.
 
-### `class boonza.Martinized(molecules: 'list', positions: 'np.ndarray', cell: 'np.ndarray | None', names: 'list' = <factory>, ss: 'str' = '', solvent: 'list' = <factory>, copies: 'list' = <factory>, lipids: 'list' = <factory>, includes: 'list' = <factory>, martini: 'int' = 3, go: 'object | None' = None, membrane: 'dict' = <factory>) -> None`
+### `class boonza.Martinized(molecules: 'list', positions: 'np.ndarray', cell: 'np.ndarray | None', names: 'list' = <factory>, ss: 'str' = '', solvent: 'list' = <factory>, copies: 'list' = <factory>, lipids: 'list' = <factory>, lipid_layers: 'list' = <factory>, includes: 'list' = <factory>, martini: 'int' = 3, go: 'object | None' = None, membrane: 'dict' = <factory>) -> None`
 
 The Martini beads of a system and their GROMACS topology.
 
@@ -980,6 +991,235 @@ only the frames of the runs that carried that probe.
 
 Contacts as a fraction of frames, residues down and probes across.
 
+## GrimeMadsen lipids
+
+### `boonza.grimemadsen.bilayer(upper: 'dict', lower: 'dict | None' = None, size=100.0, area_per_lipid: 'float' = 64.0, height: 'float | None' = None, model: 'str | Model | None' = None, temperature: 'float' = 310.0, angle: 'float | dict | None' = None, seed: 'int' = 0, protein: 'Protein | None' = None, clearance: 'float' = 6.0) -> 'System'`
+
+A flat bilayer in the xy plane of a box with nothing else in it.
+
+``upper``/``lower``: molecule name -> share in each leaflet (``lower`` is
+``upper`` by default); ``TG`` may be one of them, and starts among the lipids as
+one of them.  The membrane is ``size`` Å square (or (x, y)), with the lipids of a
+leaflet on the lattice nearest ``area_per_lipid`` Å² each, and the box is
+``height`` Å tall (the membrane's thickness and 100 Å by default: the model has
+no water, so the height only has to keep the membrane from its own image).
+
+``protein`` (:func:`seipin`, or a :class:`Protein` of one's own) is put at the
+middle of the membrane, its -z side below, in place of every lipid that has a bead
+within ``clearance`` Å of one of its beads.
+
+### `boonza.grimemadsen.vesicle(outer: 'dict', inner: 'dict | None' = None, radius: 'float' = 200.0, area_per_lipid: 'float' = 64.0, separation: 'float' = 30.0, padding: 'float' = 100.0, model: 'str | Model | None' = None, temperature: 'float' = 310.0, angle: 'float | dict | None' = None, seed: 'int' = 0, protein: 'Protein | None' = None, clearance: 'float' = 6.0) -> 'System'`
+
+A vesicle, a bilayer closed on itself, at the centre of a cubic box.
+
+``radius`` (Å) is the midsurface's, where the leaflets meet.  Each leaflet has as
+many lipids as ``area_per_lipid`` allows on the sphere through its middle, so the
+outer one holds more; the two middles are ``separation`` Å apart.  ``padding`` Å of
+nothing are left around the vesicle.
+
+``protein`` is put at the top of the vesicle, its axis through the centre and its
+-z side inside, where the ring it crosses the membrane at (``protein.radius``)
+is on the midsurface, in place of every lipid with a bead within ``clearance`` Å.
+
+### `boonza.grimemadsen.tube(outer: 'dict', inner: 'dict | None' = None, radius: 'float' = 150.0, length: 'float' = 200.0, area_per_lipid: 'float' = 64.0, separation: 'float' = 30.0, padding: 'float' = 100.0, model: 'str | Model | None' = None, temperature: 'float' = 310.0, angle: 'float | dict | None' = None, seed: 'int' = 0) -> 'System'`
+
+A membrane tube, a bilayer rolled about z and joined to itself across the box.
+
+``radius`` (Å) is that of the bilayer's midsurface and ``length`` that of the box
+along z.  As in :func:`vesicle`, each leaflet is given the lipids that cover it at
+``area_per_lipid`` where its own middle is, half of ``separation`` Å from the
+midsurface, so the outer one holds more.  ``padding`` Å of nothing are left
+around the tube.  Run
+it with ``coupling="axial"``, which lets the length find where the tube is free of
+stress along its axis.
+
+### `boonza.grimemadsen.bulk(numbers: 'dict', model: 'str | Model | None' = None, temperature: 'float' = 310.0, angle: 'float | dict | None' = None, seed: 'int' = 0) -> 'System'`
+
+A periodic box of molecules and nothing else: ``numbers`` of each, name -> count.
+
+They start on a lattice, a bead apart sideways and end to end, in a box as near a
+cube as the count allows, each pointing up or down at random; a constant-pressure
+run then finds the liquid's own density.
+
+### `boonza.grimemadsen.build(molecules, cell=None, model: 'str | Model | None' = None, temperature: 'float' = 310.0, angle: 'float | dict | None' = None, proteins=()) -> 'System'`
+
+A system of the model's molecules with its force field: ``molecules`` are
+(name, coordinates) pairs, a molecule's beads from the head down, in Å.
+
+``temperature`` (K) is what the parameters, which are in kT, are turned into
+kcal/mol at, and so the temperature to run at.  ``angle`` replaces the strength
+of a phospholipid's angles (kT/rad²) -- the model's one knob, which sets how stiff
+the membrane is -- for all of them or, as a dict, by name.  ``proteins`` are
+(:class:`Protein`, coordinates) pairs, each after the lipids and in chains of its
+own; the set is given their beads' types.
+
+### `boonza.grimemadsen.simulation(system: 'System', temperature: 'float' = 310.0, timestep: 'float' = 0.05, friction: 'float' = 0.01, coupling: 'str | None' = None, pressure: 'float' = 0.0, tension: 'float' = 0.0, barostat_every: 'int' = 25, platform: 'str | None' = None, seed: 'int' = 0)`
+
+An OpenMM Simulation of a GrimeMadsen lipid system: Langevin dynamics at ``temperature`` (K)
+with a ``timestep`` of 50 fs and a thermostat time of 100 ps, as the model is run.
+
+``coupling``: None keeps the box (the way to run a vesicle, or a flat membrane at
+a chosen area); ``"membrane"`` lets x and y change together against ``tension``
+(bar nm; 0 is a membrane free of tension) with z fixed, since there is nothing
+above the membrane to press on it; ``"isotropic"`` scales the whole box against
+``pressure`` (bar), for a bulk liquid; ``"axial"`` lets z alone change against
+``pressure``, for a tube along z (0: free of stress along its axis).
+
+### `boonza.grimemadsen.start(sim, temperature: 'float' = 310.0, seed: 'int' = 0, tolerance: 'float' = 10.0, iterations: 'int' = 5000, warm_up: 'int' = 1000) -> 'None'`
+
+Minimize, give velocities, and step up to the simulation's own step by way of a
+tenth and a third of it, ``warm_up`` steps each: a lattice is not a membrane yet.
+
+### `boonza.grimemadsen.state(sim, system: 'System | None' = None)`
+
+(positions Å, cell Å) of a simulation now; with ``system``, put into it too.
+
+### `boonza.grimemadsen.area_derivative(sim, epsilon: 'float' = 0.0001) -> 'float'`
+
+dU/dA (kcal/mol/Å²) at constant volume, for the simulation's state now: the
+energy's change as x and y stretch by a factor and z shrinks by its square, every
+bead moved with the box.
+
+Its average over a run is the tension of whatever lies across z -- a membrane's,
+or twice a liquid slab's, which has two faces -- since at constant volume the
+beads' motion adds nothing to it.
+
+### `boonza.grimemadsen.clusters(system: 'System', positions=None, cell=None, name: 'str' = 'TG', cutoff: 'float' = 20.0, minimum: 'int' = 2) -> 'Clusters'`
+
+Every cluster of the ``name`` molecules, largest first, and the molecules in none.
+
+Two molecules are together when their first beads (a triglyceride's glycerol) are
+within ``cutoff`` Å, across the box's edges too, and a cluster is everything joined
+that way that has ``minimum`` molecules at least; what is left is ``unclustered``.
+``positions`` and ``cell`` (Å) are a frame of a run, the system's own by default.
+
+    found = gm.clusters(s)
+    found[0].size, found[0].share     # the largest: molecules, and out of all TG
+    found[0].anisotropy               # its shape: 0 a ball, 1/4 a disc, 1 a line
+    found.sizes                       # every cluster's size, largest first
+    len(found.unclustered)            # the triglyceride that is in none
+
+### `class boonza.grimemadsen.Clusters(found, unclustered, total: 'int')`
+
+What :func:`clusters` finds: the clusters, largest first, and what is in none.
+
+It is a sequence -- ``found[0]`` is the largest cluster, ``found[1]`` the second,
+``len(found)`` how many there are -- of :class:`Cluster`.  ``sizes`` and ``shares``
+are theirs in that order, ``unclustered`` the molecules (residue indices) that are
+in no cluster, and ``total`` all the molecules of the kind.
+
+### `class boonza.grimemadsen.Cluster(residues: 'np.ndarray', atoms: 'np.ndarray', xyz: 'np.ndarray', total: 'int') -> None`
+
+Molecules that are together: which, where, and what shape they make.
+
+``residues`` are the molecules (residue indices of the system) and ``atoms`` their
+beads, with ``xyz`` (Å) the beads' positions made whole, so that a cluster lying
+across the edge of the box is in one piece.  ``total`` is how many molecules of
+its kind the system has.
+
+### `boonza.grimemadsen.model_for(names, model: 'str | None' = None) -> 'str'`
+
+The set the molecules ``names`` are built from: the one given, or the one their
+phospholipids belong to (``wen2025`` for triglyceride alone).
+
+### `boonza.grimemadsen.templates(model: 'str | Model' = 'wen2025') -> 'dict[str, Lipid]'`
+
+Each molecule of a set as a straight chain along z, its head up and its last
+bead at z = 0: what :func:`boonza.membrane.lay` places.
+
+### `boonza.grimemadsen.forcefield(name: 'str' = 'wen2025') -> 'Model'`
+
+A copy of one of boonza's sets, to change and hand to the builders:
+
+    ff = gm.forcefield("wen2025")
+    ff.pair("TGL", "TGT", r0=7.5, rc=16.5)  # only what is named changes
+    ff.add_lipid("LPL", ["H", "I", "T"], angle=1.0)
+    s = gm.bilayer({"PL": 9, "LPL": 1}, model=ff)
+
+The sets in ``MODELS`` stay as they are.
+
+### `boonza.grimemadsen.Model.pair(self, t1: 'str', t2: 'str', a: 'float | None' = None, b: 'float | None' = None, r0: 'float | None' = None, rc: 'float | None' = None) -> 'tuple'`
+
+a, b, r0, rc of two types, in kT/Å and Å: the named pair, or a push alone.
+Any of the four given is set first, the others staying as they were.
+
+### `boonza.grimemadsen.Model.add_lipid(self, name: 'str', types, names=None, angle=None, exclude: 'int' = 3, mass=None, bonds=None) -> 'Molecule'`
+
+Add (or replace) a molecule: a chain of beads of ``types``, head first.
+
+``names``: its beads' names (default: the types, numbered where one repeats).
+``angle``: kT/rad², one strength for every three beads in a row (straight at
+180°), or one for each, a strength or (theta0 in degrees, strength); None for
+no angles.  ``exclude``: two of its beads this many bonds apart or fewer do not
+meet (3: none of a four-bead lipid's do; 1: only bonded ones do not).  ``mass``:
+g/mol, one or one for each bead (default: the set's).  ``bonds``: (r0 Å, fc
+kT/Å²) of each bond down the chain, None for the set's 7.5 Å and its strength.
+A type the set has no pair for only pushes every other, at the set's ``A``.
+
+### `boonza.grimemadsen.seipin() -> 'Protein'`
+
+Human seipin's ring of eleven, four residues to a bead, as it was simulated with
+this model's ``kim2022`` lipids (Kim et al., eLife 2022, doi:10.7554/eLife.75808).
+
+660 beads (``CBE``; residues 25 to 261 of each chain, A to K) and the 24
+phospholipids the ring holds in its middle (chain R; ``CHE``, ``CIE``, ``CT1``,
+``CT2``, head to tail).  Each chain keeps its shape by a heterogeneous elastic
+network matched to its all-atom fluctuations; chains, and chains and held lipids,
+are tied by springs of 0.1 kcal/mol/Å² between beads within 11 Å.
+
+Its beads are of six kinds.  ``P0``, most of it, only keeps lipids from passing
+through (a push of 25 kT inside 4 Å).  ``PI``, the two ends of each transmembrane
+helix, holds the phospholipids' heads and interfaces, and ``PT``, the helices
+between, their tails and, harder, triglyceride.  ``PG``, residues 161 and 165 of
+the hydrophobic helix, holds triglyceride and nothing else.  The held lipids' tails
+(``BT``) are tails to the others, and their heads (``BH``) only push.
+
+### `class boonza.grimemadsen.Protein(name: 'str', names: 'tuple', resids: 'tuple', chains: 'tuple', kinds: 'tuple', xyz: 'np.ndarray', bonds: 'tuple', meets: 'dict', radius: 'float' = 0.0, mass: 'float' = 200.0, push: 'float' = 25.0, reach: 'float' = 7.5) -> None`
+
+A coarse-grained protein held in shape by an elastic network.
+
+Its coordinates are in its own frame: z = 0 where the middle of the membrane
+goes, z along the membrane's normal, and -z the side that ends up inside a
+vesicle.  ``radius`` is how far from its axis it crosses the membrane, which is
+what places it on a curved one.  Its beads are of ``kinds``, types beside the
+lipids', and ``meets`` says how a kind and a lipid's type meet, (kind, type) ->
+(a, b, r0, rc) in kT/Å and Å; a pair that is not named only pushes, at the
+set's ``A``.  Two protein beads push each other as :func:`soft` (``push`` kT up to
+``reach`` Å), but two built closer than ``reach`` only inside the distance they
+were built at, and two joined by the network not at all.
+
+### `boonza.grimemadsen.henm(table, copies: 'int' = 1, temperature: 'float' = 310.0) -> 'list'`
+
+The network of a heterogeneous elastic network model, for ``copies`` of one
+chain laid end to end: (i, j, r0 Å, fc kT/Å²).
+
+``table`` is the fluctuation-matching result for one chain, a file or its rows of
+``atom i, atom j, r0 (Å), K (kcal/mol/Å²)``, the atoms counted from 1 and a line
+that does not begin with a number passed over.  K is of K (r - r0)², and is
+turned into kT at ``temperature`` (K), the one it was matched at.
+
+### `boonza.grimemadsen.links(xyz, names, between, cutoff: 'float' = 11.0, k: 'float' = 0.1, skip=(), temperature: 'float' = 310.0) -> 'list'`
+
+Weak springs between beads the network of one chain leaves apart -- two chains
+of a ring, or a chain and the lipids it holds: (i, j, r0 Å, fc kT/Å²) for every
+two beads closer than ``cutoff`` Å whose names, the earlier bead's first, are one
+of ``between``, each at the distance it is at and of ``k`` kcal/mol/Å².  A pair
+already in ``skip`` is left as it is.
+
+### `boonza.grimemadsen.soft(a: 'float', rc: 'float') -> 'tuple'`
+
+LAMMPS's ``pair_style soft``, a (1 + cos(pi r / rc)) in kT up to ``rc`` Å, as the
+(a, b, r0, rc) of a pair of this model: no push of the model's own, and a pull
+turned around, -a pi / rc, that starts at once.  It is how the beads of a
+coarse-grained protein meet each other and the lipids they have nothing to do
+with: gently, and only when they overlap.
+
+### `boonza.grimemadsen.Model.add_protein(self, protein: 'Protein') -> 'None'`
+
+Make room for a protein: its beads' types, how each meets a lipid's
+(``protein.meets``; a pair it does not name only pushes, at the set's ``A``), and
+the push between two protein beads, its own or another protein's.
+
 ## SIRAH
 
 ### `boonza.sirah.sirahize(system, atoms: 'str' = 'protein', *, termini: 'str' = 'Charged', disulfides: 'bool' = True, strict: 'bool' = False, log=None, cofactors: 'bool' = False, cofactor_fc: 'float' = 700.0, cofactor_reach: 'float' = 12.0, cofactor_anchors: 'bool' = True, cofactor_side_chains: 'bool' = False) -> 'Sirahized'`
@@ -1152,14 +1392,17 @@ taken as polar.
 
 Whether a SIRAH bead is polar: the backbone by name, a side chain by its charge.
 
-### `boonza.pockets.coarse_grain(system, model: 'str', atoms: 'str' = 'protein and not chain "LIG"', drop_unknown: 'bool' = True)`
+### `boonza.pockets.coarse_grain(system, model: 'str', atoms: 'str' = 'protein and not chain "LIG"', drop_unknown: 'bool' = True, cofactors: 'bool' = False)`
 
 ``atoms`` of an all-atom ``system`` mapped onto ``model``'s beads, as a System.
 
 ``aa`` returns the heavy atoms themselves.  The beads keep the chain names
 and residue numbers of the atoms they were mapped from.  ``drop_unknown``
 leaves out, with a warning, residues the model has no mapping for (a D-amino
-acid, a modified residue) rather than refusing the structure.
+acid, a modified residue) rather than refusing the structure.  ``cofactors``
+maps what is no amino acid -- a heme, a metal -- as Martini and SIRAH hold a
+cofactor: an inert bead on each heavy atom (an ion's own bead for a lone ion
+Martini has one for), rather than leaving it out.
 
 ### `boonza.pockets.protein_ids(system, selection: 'str | None' = None) -> 'np.ndarray'`
 
@@ -1422,6 +1665,13 @@ Distances between all pairs i < j of one set, in condensed (scipy pdist) order.
 ### `class boonza.BlockAverage(mean: 'float', block_sizes: 'np.ndarray', sem: 'np.ndarray', sem_error: 'np.ndarray') -> None`
 
 Standard error of the mean from blocks of increasing size (see ``block_average``).
+
+### `class boonza.ChainedTrajectory(paths, system=None, format: 'str | None' = None)`
+
+Several trajectory files of one system read as one, in the order given: the
+frames of the first, then those of the second, and so on.  Every file must have
+the same atoms; each frame keeps the time and step its own file gave it, so the
+times start again where a file does.  ``parts`` are the files, opened.
 
 ### `class boonza.DRMSD(drmsd: 'float | np.ndarray', plain_drmsd: 'float | np.ndarray | None', pocket: 'np.ndarray', reference_pocket: 'np.ndarray', mapping: 'np.ndarray', mobile_ligand: 'np.ndarray', reference_ligand: 'np.ndarray', reference_distances: 'np.ndarray') -> None`
 
@@ -1749,6 +1999,8 @@ patch's ``units`` attribute lists what was found, and ``pdf`` (a file) or
 ``draw`` (a directory, ``pseudopeptide_<residue>.pdf``) gets a 2D drawing
 of the molecule on a transparent page, the atoms with protein parameters
 on yellow.
+
+### `boonza.grimemadsen`
 
 ### `boonza.guess_bond_orders(system, atoms=None, force: 'bool' = False) -> 'int'`
 
@@ -2317,9 +2569,17 @@ Write the hotspots as pseudo-atoms: one per peak, named for what it wants.
 in the B-factor column and the tolerance radius as the occupancy, so a
 viewer can size and colour them without being told anything else.
 
-### `boonza.write_viewer_scripts(directory, sites, level: 'float' = 50.0) -> 'list[Path]'`
+### `boonza.write_viewer_scripts(directory, sites, level: 'float' = 50.0, structure=None) -> 'list[Path]'`
 
-Write ``sites.pml`` and ``sites.tcl`` beside the maps; return what was written.
+Write ``sites.pml``, ``sites.tcl``, ``sites.cxc`` (ChimeraX) and ``sites.pdb`` beside
+the maps, and with ``structure`` (the System the sites are measured in, as it should be
+drawn) that structure and ``sites.py`` (a boonza view script); return what was written.
+
+``sites.pdb`` is one atom per site at its pocket's centre (the centre sites.csv gives
+and DCA is measured from), residue number its rank and B-factor the share of frames
+it is occupied, for the viewers that draw a site as an atom: ChimeraX and boonza view.
+The structure is written as ``structure.mae`` (``.pdb`` without bonds), in the frame
+the maps are in, so the folder can be looked at without the run.
 
 They load each pocket as a solid surface, the enrichment maps as isosurfaces
 at ``level`` times bulk, each feature map beside them (switched off, to turn

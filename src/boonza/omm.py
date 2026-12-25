@@ -16,6 +16,9 @@ radians.  Functional forms follow the DMS specification:
   (for excluded pairs this becomes an OpenMM exception)
 * ``nonbonded`` ``vdw_12_6`` with ``arithmetic/geometric`` or ``geometric``
   combining and pair overrides (NBFIX), ``exclusion``
+* ``nonbonded`` ``soft_cosine``, the GrimeMadsen lipid model's pair: a force
+  a cos(pi r / 2 r0) up to r0, then -b sin(pi (r - r0) / (rc - r0)) to rc
+* ``pair_soft``     a (1 + cos(pi r / rc)) up to rc, LAMMPS's soft, for one pair
 * constraints (``constraint_ahN``, ``constraint_hoh``), virtual sites
   (``virtual_lc1`` for a site sitting on its one parent, as a Go model's do,
   ``virtual_lc2``, ``virtual_lc3``, ``virtual_out3``, and ``virtual_fdat3``
@@ -39,7 +42,7 @@ _KNOWN = {
     "stretch_harm", "angle_harm", "dihedral_trig", "dihedral_periodic", "improper_harm",
     "pair_12_6_es",
     "stretch_anharm", "angle_anharm", "angle_linear", "stretchbend_harm", "wilson_harm",
-    "pair_buf14_7_es",
+    "pair_buf14_7_es", "pair_soft",
     "angle_cosine_harm", "angle_restricted", "angle_quartic",
     *[f"virtual_lc{n}" for n in range(4, 8)],
     "nonbonded", "exclusion", "constraint_hoh", "virtual_lc1", "virtual_lc2", "virtual_lc3",
@@ -144,6 +147,16 @@ def to_openmm(system, nonbonded_method: str = "NoCutoff", cutoff: float = 9.0,
                                   t.values("fc")[keep].tolist(), strict=True):  # fmt: skip
             f.addBond(i, j, r0 * NM, 2 * fc * KCAL / NM**2)
         add(f, "stretch_harm")
+    if "pair_soft" in tables and len(tables["pair_soft"]):
+        t = tables["pair_soft"]
+        f = mm.CustomBondForce(f"step(rc - r)*a*(1 + cos({math.pi!r}*r/rc))")
+        f.addPerBondParameter("a")
+        f.addPerBondParameter("rc")
+        for (i, j), a, rc in zip(t.atoms.tolist(), t.values("a").tolist(),
+                                 t.values("rc").tolist(), strict=True):  # fmt: skip
+            f.addBond(i, j, [a * KCAL, rc * NM])
+        f.setUsesPeriodicBoundaryConditions(bool(s.cell.any()))
+        add(f, "pair_soft")
     if "angle_harm" in tables:
         t = tables["angle_harm"]
         f = mm.HarmonicAngleForce()
@@ -561,6 +574,8 @@ def _add_nonbonded(s, omm, mm, add, method, cutoff, dispersion, tolerance, epsil
                    switch_distance=None):  # fmt: skip
     n = s.natoms
     nb = s.tables.get("nonbonded")
+    if nb is not None and s.nonbonded_info.vdw_funct.lower() == "soft_cosine":
+        return _add_soft_cosine(s, mm, add, method)
     sigma, eps, ptype = np.zeros(n), np.zeros(n), np.zeros(n, np.int64)
     rule = s.nonbonded_info.vdw_rule.lower() or "arithmetic/geometric"
     if nb is not None:
@@ -654,6 +669,90 @@ def _add_nonbonded(s, omm, mm, add, method, cutoff, dispersion, tolerance, epsil
         for i, j, a, b, q in extra:
             pf.addBond(i, j, [a * KCAL * NM**12, b * KCAL * NM**6, q])
         add(pf, "pair_12_6_es")
+
+
+#: ``soft_cosine`` as an energy, zero at rc and past it.  The two pieces meet at r0,
+#: at the bottom of the well, -2 b (rc - r0) / pi.
+_SOFT_COSINE = ("select(step(r0 - r), a/ka*(1 - sin(ka*r)) - 2*b/kb, "
+                "select(step(rc - r), b/kb*(cos(kb*(rc - r)) - 1), 0)); "
+                f"ka = {math.pi / 2!r}/r0; kb = {math.pi!r}/(rc - r0); "
+                "a = at(t1, t2); b = bt(t1, t2); r0 = r0t(t1, t2); rc = rct(t1, t2)")  # fmt: skip
+
+
+def soft_cosine_pairs(s) -> dict:
+    """A ``soft_cosine`` table's pairs of types: (ntypes, ntypes) arrays of a, b, r0, rc.
+
+    A type's own row is its pair with its own kind; every other pair is an override,
+    and one that is missing is an error, since the model has no rule to make it up.
+    Only the types some atom has are asked for.
+    """
+    nb = s.table("nonbonded")
+    rule = s.nonbonded_info.vdw_rule.lower()
+    if rule not in ("", "none"):
+        raise NotImplementedError(f"soft_cosine takes no combining rule, not {rule!r}")
+    names = ("a", "b", "r0", "rc")
+    k = len(nb.params)
+    out = {p: np.zeros((k, k)) for p in names}
+    for p in names:
+        out[p][np.arange(k), np.arange(k)] = nb.params[p]
+    have = {(i, i) for i in range(k)}
+    for (i, j), vals in nb.overrides.items():
+        for p in names:
+            out[p][i, j] = out[p][j, i] = vals[p]
+        have |= {(i, j), (j, i)}
+    used = sorted(set(nb.param_ids.tolist()))
+    missing = [(i, j) for i in used for j in used if i < j and (i, j) not in have]
+    if missing:
+        label = nb.params["type"] if "type" in nb.params.props else list(range(k))
+        said = ", ".join(f"{label[i]}-{label[j]}" for i, j in missing[:6])
+        raise ValueError(f"soft_cosine has no parameters for the pairs {said}"
+                         f"{' ...' if len(missing) > 6 else ''}: the model sets each pair, "
+                         "and these are of types that were not made to meet")  # fmt: skip
+    rows = np.ix_(used, used)
+    if (out["rc"][rows] <= out["r0"][rows]).any() or (out["r0"][rows] <= 0).any():
+        raise ValueError("soft_cosine needs 0 < r0 < rc for every pair")
+    return out
+
+
+def _add_soft_cosine(s, mm, add, method) -> None:
+    """The ``soft_cosine`` pairs as one CustomNonbondedForce, cut at the longest rc.
+
+    Each pair's energy is zero from its own rc on, so the cutoff takes nothing away
+    and the one given to :func:`to_openmm` is not used.  The model has no charges.
+    """
+    if np.any(s.atoms["charge"] != 0):
+        raise NotImplementedError("soft_cosine comes with no electrostatics, and some "
+                                  "atoms are charged")  # fmt: skip
+    if "pair_12_6_es" in s.tables and len(s.tables["pair_12_6_es"]):
+        raise NotImplementedError("pair_12_6_es terms beside a soft_cosine nonbonded table")
+    nb = s.table("nonbonded")
+    if len(nb) != s.natoms:
+        raise ValueError("every atom needs a soft_cosine type")
+    pairs = soft_cosine_pairs(s)
+    k = len(nb.params)
+    ptype = np.zeros(s.natoms, np.int64)
+    ptype[nb.atoms[:, 0]] = nb.param_ids
+    used = sorted(set(ptype.tolist()))
+    rows = np.ix_(used, used)
+    longest = float(pairs["rc"][rows].max())
+    safe = {p: v.copy() for p, v in pairs.items()}
+    unset = safe["rc"] <= safe["r0"]  # pairs no atom has: any numbers that divide
+    safe["r0"][unset], safe["rc"][unset], safe["a"][unset], safe["b"][unset] = 1.0, 2.0, 0.0, 0.0
+    f = mm.CustomNonbondedForce(_SOFT_COSINE)
+    scale = {"a": KCAL / NM, "b": KCAL / NM, "r0": NM, "rc": NM}
+    for p, name in (("a", "at"), ("b", "bt"), ("r0", "r0t"), ("rc", "rct")):
+        flat = (safe[p] * scale[p]).ravel(order="F").tolist()
+        f.addTabulatedFunction(name, mm.Discrete2DFunction(k, k, flat))
+    f.addPerParticleParameter("t")
+    for t in ptype.tolist():
+        f.addParticle([float(t)])
+    excl, _ = _pair_terms(s)
+    for i, j in sorted(excl):
+        f.addExclusion(i, j)
+    periodic = bool(s.cell.any()) and method not in ("NoCutoff", "CutoffNonPeriodic")
+    f.setNonbondedMethod(f.CutoffPeriodic if periodic else f.CutoffNonPeriodic)
+    f.setCutoffDistance(longest * NM)
+    add(f, "nonbonded")
 
 
 def _add_rf_corrections(s, mm, add, excl, charge, k_rf, c_rf, rc):

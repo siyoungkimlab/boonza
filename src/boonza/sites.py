@@ -304,6 +304,10 @@ def particle_radii(system, ids, rule: str = "sigma") -> np.ndarray:
     if "nonbonded" not in system.table_names:
         return np.maximum(element_radii(anum), 0.3)
     nb = system.table("nonbonded")
+    if system.nonbonded_info.vdw_funct.lower() == "soft_cosine":
+        # a GrimeMadsen bead: r0 of its pair with its own kind is where the push ends
+        # and the well lies, so half of it is the bead's radius by either rule
+        return 0.5 * np.asarray(nb.params["r0"], float)[np.asarray(nb.param_ids)[ids]]
     alone = {int(a): float(p["sigma"]) for (a, b), p in nb.overrides.items() if a == b}
     pid = np.asarray(nb.param_ids)
     own = np.asarray([float(x) for x in nb.values("sigma")], float)
