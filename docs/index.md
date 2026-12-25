@@ -138,15 +138,16 @@ trajectory, periodic boxes, RDKit, validation and the command line.
 10. [Pockets of coarse-grained proteins (`boonza pockets`)](guide/pockets.md)
 11. [Cavities of coarse-grained proteins, SiteMap-style (`boonza cavity`)](guide/cavity.md)
 12. [Martini 3 coarse-grained proteins](guide/martini.md)
-13. [Checking systems: validate, knots, diff](guide/checking.md)
-14. [Geometry and periodic boundaries](guide/geometry.md)
-15. [Alignment: superposition and sequences](guide/alignment.md)
-16. [Analysis](guide/analysis.md)
-17. [Triaging many runs of one system (`boonza triage`, `boonza modes`)](guide/triage.md)
-18. [MM/GBSA binding energies (`boonza gbsa`)](guide/gbsa.md)
-19. [Ranking docked poses by reversible work (`boonza ctmd`)](guide/ctmd.md)
-20. [RDKit and OpenMM](guide/bridges.md)
-21. [Command line](guide/cli.md)
+13. [GrimeMadsen lipids: solvent-free membranes and triglyceride](guide/grimemadsen.md)
+14. [Checking systems: validate, knots, diff](guide/checking.md)
+15. [Geometry and periodic boundaries](guide/geometry.md)
+16. [Alignment: superposition and sequences](guide/alignment.md)
+17. [Analysis](guide/analysis.md)
+18. [Triaging many runs of one system (`boonza triage`, `boonza modes`)](guide/triage.md)
+19. [MM/GBSA binding energies (`boonza gbsa`)](guide/gbsa.md)
+20. [Ranking docked poses by reversible work (`boonza ctmd`)](guide/ctmd.md)
+21. [RDKit and OpenMM](guide/bridges.md)
+22. [Command line](guide/cli.md)
 
 [API reference](reference.md) · [Verification and benchmarks](verification.md)
 
@@ -169,6 +170,7 @@ guide/cavity
 guide/cavity_volume200
 guide/cavity_grouping
 guide/martini
+guide/grimemadsen
 guide/building
 guide/checking
 guide/geometry

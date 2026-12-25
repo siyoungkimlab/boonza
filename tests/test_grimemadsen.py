@@ -1,0 +1,446 @@
+"""The GrimeMadsen lipid model: its pair, its two parameter sets, and what is built."""
+
+import math
+
+import numpy as np
+import pytest
+
+import boonza
+from boonza import grimemadsen as gm
+
+pytest.importorskip("openmm")
+
+KT = gm.KB * gm.TEMPERATURE
+
+
+def _two(model, lipid1, bead1, lipid2, bead2, r):
+    """Two molecules far apart but for one bead of each, ``r`` Å from the other."""
+    far = np.array([[1000.0 * k, 500.0, 0.0] for k in range(4)])
+    x1, x2 = far.copy(), far + [0.0, 3000.0, 0.0]
+    x1[bead1], x2[bead2] = [0.0, 0.0, 0.0], [r, 0.0, 0.0]
+    s = gm.build([(lipid1, x1), (lipid2, x2)], model=model)
+    for name in ("stretch_harm", "angle_harm"):
+        if name in s.tables:
+            s.del_table(name)
+    return boonza.openmm_energies(s)["nonbonded"]
+
+
+def _energy(a, b, r0, rc, r):
+    """The pair in closed form, kT: the integral of its force from r to rc."""
+    ka, kb = math.pi / 2 / r0, math.pi / (rc - r0)
+    if r <= r0:
+        return a / ka * (1 - math.sin(ka * r)) - 2 * b / kb
+    return b / kb * (math.cos(kb * (rc - r)) - 1) if r <= rc else 0.0
+
+
+@pytest.mark.parametrize(("model", "lipid", "bead", "kind"), [
+    ("wen2025", "PL", 0, "H"), ("wen2025", "PL", 1, "I"), ("wen2025", "PL", 3, "T"),
+    ("wen2025", "TG", 0, "TGL"), ("kim2022", "PLS", 0, "H"), ("kim2022", "PLT", 1, "I"),
+    ("kim2022", "TG", 0, "TGL"),
+])  # fmt: skip
+def test_pair_is_the_closed_form(model, lipid, bead, kind):
+    a, b, r0, rc = gm.MODELS[model].pair(kind, kind)
+    for r in (0.5, 0.5 * r0, r0, 0.5 * (r0 + rc), rc - 0.01, rc + 0.5):
+        got = _two(model, lipid, bead, lipid, bead, r)
+        assert got == pytest.approx(_energy(a, b, r0, rc, r) * KT, abs=1e-6)
+
+
+def test_what_the_optimized_set_changed():
+    """Wen et al.: a head as large as a tail, a smaller interface bead that pulls 10%
+    further, and twice the push; the pull itself is the same."""
+    wen, kim = gm.MODELS["wen2025"], gm.MODELS["kim2022"]
+    assert wen.pair("H", "H") == (30.0, 0.0, 7.5, 15.0)
+    assert kim.pair("H", "H") == (25.0, 0.0, 4.5, 15.0)
+    assert wen.pair("I", "I") == pytest.approx((50.0, 7 / 3 / 7.5, 6.3, 16.5))
+    assert kim.pair("I", "I") == pytest.approx((25.0, 7 / 3 / 7.5, 7.5, 15.0))
+    assert wen.pair("T", "T")[1:] == kim.pair("T", "T")[1:]
+    assert kim.pair("TGL", "TGL")[1] == pytest.approx(1.1 * kim.pair("T", "T")[1])
+    assert wen.pair("TGL", "TGL")[1] == wen.pair("T", "T")[1]  # one pull for all
+    for m in (wen, kim):
+        assert m.pair("TGL", "T")[1] == m.pair("T", "T")[1]
+        for pair in (("H", "I"), ("H", "T"), ("I", "T"), ("I", "TGL"), ("H", "TGL")):
+            assert m.pair(*pair)[1] == 0.0  # these only push
+    # the triglyceride is kim2022's with itself in both (wen2025 names its tail TGT),
+    # but for the pull between glycerols
+    for a, b in (("TGL", "T"), ("T", "T")):
+        mine = wen.pair(*("TGT" if x == "T" else x for x in (a, b)))
+        assert mine == pytest.approx(kim.pair(a, b))
+    assert wen.pair("TGL", "TGL") == pytest.approx(kim.pair("T", "T"))
+    # and where it meets the optimized phospholipid the push is 35 kT/Å, between
+    # the two, with kim2022's pulls and reach
+    for tg in ("TGL", "TGT"):
+        for pl in ("T", "I", "H"):
+            theirs = kim.pair("T" if tg == "TGT" else tg, pl)
+            assert wen.pair(tg, pl) == pytest.approx((35.0, *theirs[1:]))
+    # the well is where the two pieces meet, -2 b (rc - r0) / pi deep
+    assert _two("wen2025", "PL", 1, "PL", 1, 6.3) / KT == pytest.approx(
+        -2 * (7 / 3 / 7.5) * (16.5 - 6.3) / math.pi, abs=1e-6)  # fmt: skip
+
+
+def test_diacylglycerol():
+    """DG: a glycerol and two phospholipid tails, bending freely.  Its glycerol is a tail
+    to itself and to tails (an oil), and the phospholipid's interface bead pulls it."""
+    wen = gm.MODELS["wen2025"]
+    dg = wen.molecules["DG"]
+    assert dg.beads == ("DGI", "T", "T") and dg.names == ("G", "T1", "T2")
+    assert dg.angle is None and dg.separation == 1 and dg.mass is None
+    assert wen.pair("DGI", "DGI") == wen.pair("DGI", "T") == wen.pair("T", "T")
+    assert wen.pair("DGI", "I") == wen.pair("I", "I")
+    assert wen.pair("DGI", "H") == (50.0, 0.0, 7.5, 15.0)  # a head only pushes it
+    assert wen.pair("DGI", "TGT") == wen.pair("T", "TGT") == wen.pair("DGI", "TGL")
+    assert "DG" not in gm.MODELS["kim2022"].molecules
+    assert gm.model_for(["DG"]) == "wen2025" and gm.model_for(["DG", "PL", "TG"]) == "wen2025"
+    with pytest.raises(ValueError, match="one set"):
+        gm.model_for(["DG", "PLS"])
+    s = gm.bilayer({"PL": 4, "DG": 1}, size=40.0)
+    names = np.asarray(s.residues["name"])
+    n_pl, n_dg = (names == "PL").sum(), (names == "DG").sum()
+    assert n_pl and n_dg and s.natoms == 4 * n_pl + 3 * n_dg
+    assert len(s.table("angle_harm").values("fc")) == 2 * n_pl  # none of them DG's
+    assert gm.clusters(s, name="DG").total == n_dg
+
+
+def test_a_cross_pair_only_pushes():
+    assert _two("wen2025", "PL", 1, "PL", 3, 9.0) == 0.0  # interface and tail, past r0
+    assert _two("wen2025", "PL", 1, "PL", 3, 5.0) > 0.0
+    assert _two("wen2025", "TG", 0, "PL", 3, 9.0) < 0.0  # glycerol and tail attract
+
+
+def test_three_phospholipids_and_their_angles():
+    for name, fc in (("PL", 1.0), ("PLS", 0.5), ("PLT", 2.0)):
+        s = gm.bilayer({name: 1}, size=24.0)
+        t = s.table("angle_harm")
+        assert len(t) == 2 * s.nresidues
+        assert np.allclose(t.values("fc"), fc * KT) and np.allclose(t.values("theta0"), 180.0)
+        assert np.allclose(s.table("stretch_harm").values("fc"), 25 * KT)
+    s = gm.bilayer({"PL": 1}, size=24.0, angle=1.5)
+    assert np.allclose(s.table("angle_harm").values("fc"), 1.5 * KT)
+    s = gm.bulk({"TG": 8})
+    assert "angle_harm" not in s.tables  # a triglyceride has none
+
+
+def test_beads_of_a_molecule_that_do_not_meet():
+    """Wen's lipid meets none of its own beads; Kim's only skips the bonded ones."""
+    wen = gm.bilayer({"PL": 1}, size=24.0)
+    kim = gm.bilayer({"PLS": 1}, size=24.0)
+    assert len(wen.table("exclusion")) == 6 * wen.nresidues
+    assert len(kim.table("exclusion")) == 3 * kim.nresidues
+    assert np.allclose(wen.atoms["mass"], 190.0) and np.allclose(kim.atoms["mass"], 200.0)
+    for model in ("wen2025", "kim2022"):  # a triglyceride's are its bonded ones, in both
+        tg = gm.bulk({"TG": 8}, model=model)
+        assert len(tg.table("exclusion")) == 3 * 8
+        assert np.allclose(tg.atoms["mass"], 200.0)  # and its beads weigh what Kim's do
+
+
+def test_the_sets_do_not_mix():
+    with pytest.raises(ValueError, match="one set's lipids"):
+        gm.bilayer({"PL": 1, "PLS": 1}, size=24.0)
+    with pytest.raises(ValueError, match="has no POPC"):
+        gm.bilayer({"POPC": 1}, size=24.0)
+    assert gm.model_for(["TG"]) == "wen2025"
+    assert gm.model_for(["TG", "PLT", "PLS"]) == "kim2022"
+
+
+def test_a_pair_the_model_does_not_set_is_refused():
+    s = gm.bilayer({"PL": 1}, size=24.0)
+    nb = s.table("nonbonded")
+    kinds = list(nb.params["type"])
+    nb.overrides.remove(kinds.index("H"), kinds.index("I"))
+    with pytest.raises(ValueError, match="no parameters for the pairs H-I"):
+        boonza.to_openmm(s)
+
+
+def test_parameters_follow_the_temperature():
+    cold, warm = (gm.bilayer({"PL": 1}, size=24.0, temperature=t) for t in (300.0, 330.0))
+    for table, prop in (("stretch_harm", "fc"), ("angle_harm", "fc")):
+        assert warm.table(table).values(prop)[0] == pytest.approx(
+            1.1 * cold.table(table).values(prop)[0])  # fmt: skip
+    assert warm.table("nonbonded").params["a"][0] == pytest.approx(
+        1.1 * cold.table("nonbonded").params["a"][0])  # fmt: skip
+
+
+def test_dms_keeps_the_force_field(tmp_path):
+    s = gm.bilayer({"PL": 9, "TG": 1}, size=40.0)
+    before = boonza.openmm_energies(s, nonbonded_method="CutoffPeriodic")
+    boonza.save(s, tmp_path / "m.dms")
+    back = boonza.load(tmp_path / "m.dms")
+    assert back.nonbonded_info.vdw_funct == "soft_cosine"
+    after = boonza.openmm_energies(back, nonbonded_method="CutoffPeriodic")
+    assert after["total"] == pytest.approx(before["total"], abs=1e-6)
+    assert before["nonbonded"] < 0  # a lattice of lipids already holds together
+
+
+def test_what_is_built():
+    s = gm.bilayer({"PL": 1}, size=64.0, area_per_lipid=64.0)
+    assert s.nresidues == 128 and s.natoms == 512
+    z = s.positions[:, 2].reshape(-1, 4)
+    mid = s.cell[2, 2] / 2
+    assert (np.abs(z[:, 3] - mid) < np.abs(z[:, 0] - mid)).all()  # tails in, heads out
+    assert (z[:, 0] > mid).sum() == 64
+    v = gm.vesicle({"PLS": 49, "TG": 1}, radius=60.0)
+    names = np.asarray(v.residues["name"])
+    assert set(names) == {"PLS", "TG"} and 0.01 < (names == "TG").mean() < 0.03
+    r = np.linalg.norm(v.positions - np.diag(v.cell) / 2, axis=1).reshape(-1, 4)
+    outer = r[:, 0] > r[:, 3]
+    assert outer.sum() > (~outer).sum() > 0  # the outer leaflet holds more
+    b = gm.bulk({"TG": 30})
+    assert b.nresidues == 30 and np.linalg.det(b.cell) / 30 == pytest.approx(7.5**2 * 30)
+
+
+def test_a_bilayer_holds_and_has_a_tension_to_measure():
+    s = gm.bilayer({"PL": 1}, size=48.0)
+    sim = gm.simulation(s, platform="CPU", seed=3)
+    gm.start(sim, warm_up=100)
+    sim.step(400)
+    xyz, cell = gm.state(sim, s)
+    z = xyz[:, 2].reshape(-1, 4)
+    assert np.ptp(z) < 80.0  # still one membrane: no lipid has left it
+    assert np.isfinite(gm.area_derivative(sim))
+    none = gm.clusters(s)  # no triglyceride here
+    assert len(none) == 0 and none.total == 0 and none.share() == 0.0
+    t = gm.clusters(gm.bulk({"TG": 27}))  # and nothing but, there
+    assert t.sizes.tolist() == [27] and t.share() == 1.0 and len(t.unclustered) == 0
+
+
+def test_a_bead_has_a_size_to_draw():
+    """The viewer asks every particle its radius: half of r0 with its own kind."""
+    from boonza.sites import particle_radii
+    from boonza.viewer.session import Session
+
+    s = gm.bilayer({"PL": 9, "TG": 1}, size=40.0)
+    r = particle_radii(s, np.arange(4))
+    assert r.tolist() == pytest.approx([3.75, 3.15, 3.75, 3.75])  # H, I, T, T
+    topo = Session(s).topology()
+    assert len(topo["names"]) == s.natoms if "names" in topo else topo
+
+
+def test_a_force_field_of_your_own():
+    """gm.forcefield: a copy of a set whose pairs and lipids can be changed, handed to
+    the builders; the sets boonza comes with stay as they are."""
+    ff = gm.forcefield("wen2025")
+    before = gm.MODELS["wen2025"].pair("TGL", "TGT")
+    assert ff.pair("TGT", "TGL", r0=7.0, rc=16.5) == (before[0], before[1], 7.0, 16.5)
+    assert ff.pair("TGL", "TGT")[2:] == (7.0, 16.5)  # either order, one entry
+    assert gm.MODELS["wen2025"].pair("TGL", "TGT") == before
+    assert ff.pair("NEW", "T", b=0.1) == (50.0, 0.1, 7.5, 15.0)  # from the push alone
+    with pytest.raises(ValueError, match="under rc"):
+        ff.pair("T", "T", r0=20.0)
+    # a lipid with a mass for each bead, a bond and an angle of its own
+    ff.add_lipid("XL", ["H", "NEW", "T", "T"], angle=[(120.0, 2.0), 1.0], exclude=1,
+                 mass=[100.0, 150.0, 190.0, 190.0], bonds=[(5.0, 30.0), None, None])  # fmt: skip
+    assert ff.molecules["XL"].names == ("H", "NEW", "T1", "T2")
+    assert "XL" not in gm.MODELS["wen2025"].molecules
+    with pytest.raises(ValueError, match="one value or 4"):
+        ff.add_lipid("BAD", ["H", "I", "T", "T"], mass=[1.0, 2.0])
+    s = gm.bilayer({"PL": 3, "XL": 1}, size=40.0, model=ff)
+    names = np.asarray(s.residues["name"])[np.asarray(s.atoms["residue"])]
+    xl = np.flatnonzero(names == "XL")[:4]
+    assert np.asarray(s.atoms["mass"])[xl].tolist() == [100.0, 150.0, 190.0, 190.0]
+    kt = gm.KB * gm.TEMPERATURE
+
+    def kinds(table, first):  # the (first, strength in kT) pairs a table holds
+        t = s.table(table)
+        pairs = zip(t.values(first).round(3), (t.values("fc") / kt).round(3), strict=True)
+        return sorted({(float(a), float(b)) for a, b in pairs})
+
+    assert kinds("stretch_harm", "r0") == [(5.0, 30.0), (7.5, 25.0)]
+    assert kinds("angle_harm", "theta0") == [(120.0, 2.0), (180.0, 1.0)]
+    # exclude=1: its 1-3 pairs meet; the phospholipid's do not
+    excluded = {tuple(sorted(p)) for p in s.table("exclusion").atoms.tolist()}
+    assert (xl[0], xl[2]) not in excluded and (xl[0], xl[1]) in excluded
+    assert gm.clusters(s, name="XL").total == (np.asarray(s.residues["name"]) == "XL").sum()
+    assert math.isfinite(boonza.openmm_energies(s)["nonbonded"])
+    with pytest.raises(ValueError, match="has no PLS"):
+        gm.bilayer({"PLS": 1}, model=ff)
+    # kim2022 the same way: its own lipids and pairs, changed in a copy
+    kim = gm.forcefield("kim2022")
+    assert kim.pair("H", "H", a=30.0) == (30.0, 0.0, 4.5, 15.0)
+    kim.add_lipid("PLM", ["H", "I", "T", "T"], angle=1.0, exclude=1)
+    mixed = gm.bilayer({"PLS": 2, "PLM": 1, "TG": 1}, size=40.0, model=kim)
+    assert set(np.asarray(mixed.residues["name"])) == {"PLS", "PLM", "TG"}
+    assert gm.MODELS["kim2022"].pair("H", "H")[0] == 25.0
+    plain = gm.bilayer({"PLS": 1}, size=40.0)
+    same = gm.bilayer({"PLS": 1}, size=40.0, model=gm.forcefield("kim2022"))
+    assert boonza.openmm_energies(same) == pytest.approx(boonza.openmm_energies(plain))
+    # the builder's angle still replaces every strength, keeping each angle's rest value
+    s = gm.bulk({"XL": 4}, model=ff, angle=3.0)
+    assert kinds("angle_harm", "theta0") == [(120.0, 3.0), (180.0, 3.0)]
+
+
+def test_a_tube_and_its_axial_barostat():
+    """gm.tube: a bilayer rolled about z, the outer leaflet holding more; coupling="axial"
+    changes the box along z alone."""
+    s = gm.tube({"PL": 1}, radius=60.0, length=80.0)
+    lx, ly, lz = np.diag(s.cell)
+    assert lz == 80.0 and lx == ly > 2 * 60.0
+    names = np.asarray(s.atoms["name"])
+    xy = s.positions[:, :2] - [lx / 2, ly / 2]
+    head, end = np.linalg.norm(xy[names == "H"], axis=1), np.linalg.norm(xy[names == "T2"], axis=1)
+    outer = head > end
+    assert 0.55 < outer.mean() < 0.75  # 75:45, the two radii half a lipid off the middle
+    assert abs(np.median(head[outer]) - 90.0) < 5 and abs(np.median(head[~outer]) - 30.0) < 5
+    with pytest.raises(ValueError, match="radius"):
+        gm.tube({"PL": 1}, radius=20.0)
+    sim = gm.simulation(s, coupling="axial", platform="CPU")
+    gm.start(sim, iterations=200, warm_up=20)
+    sim.step(600)
+    _, cell = gm.state(sim)
+    assert cell[0, 0] == lx and cell[1, 1] == ly and cell[2, 2] != lz
+    with pytest.raises(ValueError, match="axial"):
+        gm.simulation(s, coupling="z")
+
+
+def _lone(model, name, at):
+    """A system of ``name`` molecules, straight along z, their first beads at ``at``."""
+    down = gm.templates(model)[name].xyz
+    return gm.build([(name, down - down[0] + np.asarray(p, float)) for p in at],
+                    cell=[400.0, 400.0, 400.0], model=model)  # fmt: skip
+
+
+def test_clusters_are_all_of_them_largest_first_and_what_is_in_none():
+    """gm.clusters: every cluster with its size, share and shape, and the rest."""
+    line = [[20.0 + 10.0 * k, 50.0, 50.0] for k in range(6)]  # six in a row, 10 Å apart
+    disc = [[200.0 + 12.0 * i, 200.0 + 12.0 * j, 300.0] for i in range(3) for j in range(3)][:5]
+    pair = [[395.0, 300.0, 100.0], [5.0, 300.0, 100.0]]  # together across the box's edge
+    alone = [[100.0, 300.0, 300.0], [300.0, 100.0, 200.0], [300.0, 300.0, 50.0]]
+    s = _lone("wen2025", "TG", [*alone[:1], *pair, *line, *disc, *alone[1:]])
+    found = gm.clusters(s, cutoff=15.0)
+    assert found.total == 16 and found.sizes.tolist() == [6, 5, 2] and len(found) == 3
+    assert found[0].size == 6 and found[1].size == 5 and found.clustered == 13
+    assert found.shares == pytest.approx([6 / 16, 5 / 16, 2 / 16]) and found.share() == 6 / 16
+    assert found.size(2) == 2 and found.size(7) == 0 and found.share(7) == 0.0
+    assert found.unclustered.tolist() == [0, 14, 15] and found.unclustered_share == 3 / 16
+    assert found[0].residues.tolist() == [3, 4, 5, 6, 7, 8] and len(found[0].atoms) == 24
+    # the pair is 10 Å apart through the edge, and is made whole: not 390 Å long
+    assert np.ptp(found[2].xyz[:, 0]) == pytest.approx(10.0)
+    assert found[2].radii[0] < 25.0
+    # only heads on a line are a line; with their tails the six are a slab on its edge
+    heads = gm.Cluster(found[0].residues, found[0].atoms[::4], found[0].xyz[::4], 16)
+    assert heads.anisotropy == pytest.approx(1.0) and heads.radii[1:] == pytest.approx([0, 0])
+    assert heads.radius_of_gyration == pytest.approx(np.std(10.0 * np.arange(6)))
+    assert found[0].radii[0] > found[0].radii[1] > found[0].radii[2] == pytest.approx(0.0)
+    # a bigger cutoff joins more, a bigger minimum counts fewer as clusters
+    assert gm.clusters(s, cutoff=5.0).sizes.tolist() == []
+    assert gm.clusters(s, cutoff=15.0, minimum=5).sizes.tolist() == [6, 5]
+    assert len(gm.clusters(s, cutoff=15.0, minimum=5).unclustered) == 5
+    assert gm.clusters(s, cutoff=15.0, minimum=1).sizes.tolist() == [6, 5, 2, 1, 1, 1]
+    # a frame of a run in place of the system's own positions
+    moved = s.positions.copy()
+    moved[:4] += np.array(pair[1]) + [0.0, 8.0, 0.0] - alone[0]  # a lone one, to beside the pair
+    assert gm.clusters(s, positions=moved, cutoff=15.0).sizes.tolist() == [6, 5, 3]
+
+
+def test_anisotropy_tells_a_ball_a_disc_and_a_line():
+    rng = np.random.default_rng(0)
+    ball = rng.normal(size=(20000, 3))
+    for scale, kappa2 in (([1, 1, 1], 0.0), ([1, 1, 0], 0.25), ([1, 0, 0], 1.0)):
+        c = gm.Cluster(np.arange(1), np.arange(len(ball)), ball * scale, 1)
+        assert c.anisotropy == pytest.approx(kappa2, abs=0.01)
+
+
+def test_a_pair_of_protein_beads_built_close_pushes_only_inside_that_distance():
+    """pair_soft is LAMMPS's soft, a (1 + cos(pi r / rc)), and gm.soft the same pair in
+    the model's own table."""
+    kt = KT
+    for a, rc, r in ((25.0, 6.0, 2.0), (25.0, 6.0, 5.9), (25.0, 6.0, 6.5), (10.0, 4.0, 0.5)):
+        s = boonza.System()
+        s.add_atoms(2, name=["A", "B"], anum=0, pos=[[0.0, 0.0, 0.0], [r, 0.0, 0.0]], mass=200.0)
+        t = s.add_table_from_schema("pair_soft")
+        t.add_terms(np.array([[0, 1]]), np.array([t.params.add_param(a=a * kt, rc=rc)]))
+        want = a * kt * (1 + math.cos(math.pi * r / rc)) if r < rc else 0.0
+        assert boonza.openmm_energies(s)["pair_soft"] == pytest.approx(want, abs=1e-6)
+        ff = gm.forcefield("kim2022")
+        ff.pair("H", "H", *gm.soft(a, rc))
+        assert _two(ff, "PLS", 0, "PLS", 0, r) == pytest.approx(want, abs=1e-4)
+
+
+def test_a_protein_is_a_network_and_beads_that_meet_the_lipids_their_own_way():
+    """gm.Protein, gm.henm, gm.links and what gm.build makes of them."""
+    xyz = np.array([[0.0, 0, 0], [5.0, 0, 0], [10.0, 0, 0], [0.0, 9, 0], [5.0, 9, 0], [10.0, 9, 0]])
+    one = [(1, 2, 5.0, 2.0), (2, 3, 5.0, 4.0), ("Atom", "I", "R0", "K")][:2]
+    net = gm.henm(one, copies=2)
+    assert [(i, j) for i, j, _, _ in net] == [(0, 1), (1, 2), (3, 4), (4, 5)]
+    assert net[1][3] == pytest.approx(4.0 / KT)  # kcal/mol/Å² at 310 K, in kT
+    names = ["X", "X", "Y"] * 2
+    tie = gm.links(xyz, names, [("X", "X")], cutoff=9.5, k=0.1, skip=net)
+    assert [(i, j) for i, j, _, _ in tie] == [(0, 3), (1, 4)]  # not 0-1, which is joined
+    assert tie[0][2] == pytest.approx(9.0) and tie[0][3] == pytest.approx(0.1 / KT)
+    p = gm.Protein("TOY", tuple(names), (1, 2, 3, 1, 2, 3), tuple("AAABBB"),
+                   ("PX", "PX", "PY") * 2, xyz, tuple(net + tie),
+                   {("PX", "T"): (25.0, gm.B, 7.5, 15.0)})  # fmt: skip
+    assert p.close() == [(2, 5, 9.0)] or [(i, j) for i, j, _ in p.close()] == []
+    lipid = gm.templates("kim2022")["PLS"].xyz + [50.0, 50.0, 50.0]
+    s = gm.build([("PLS", lipid)], cell=[100.0] * 3, model="kim2022", proteins=[(p, xyz)])
+    assert [c.name for c in s.chains] == ["L", "A", "B"] and s.natoms == 10
+    assert np.asarray(s.residues["name"]).tolist() == ["PLS"] + ["TOY"] * 6
+    kinds = np.asarray(s.table("nonbonded").params["type"]).tolist()
+    assert {"H", "I", "T", "PX", "PY"} <= set(kinds)
+    assert len(s.table("stretch_harm")) == 3 + 6
+    assert s.nbonds == 3 + 4  # the chains are drawn, the ties between them are not
+    # the set itself was not given the protein's types
+    assert gm.MODELS["kim2022"].kinds == () and ("PX", "T") not in gm.MODELS["kim2022"].pairs
+    with pytest.raises(ValueError, match="one row"):
+        gm.build([], model="kim2022", proteins=[(p, xyz[:3])])
+    with pytest.raises(ValueError, match="each bead"):
+        gm.Protein("BAD", ("X",), (1, 2), ("A",), ("P",), xyz[:1], (), {})
+
+
+def test_seipin_is_what_was_simulated():
+    """gm.seipin against the LAMMPS input it was taken from: the beads, the network's
+    2,048 springs, and the kinds the lipids meet."""
+    p = gm.seipin()
+    assert len(p.names) == 756 and p.names.count("CBE") == 660 and len(p.bonds) == 2048
+    assert sorted(set(p.chains)) == [*"ABCDEFGHIJK", "R"] and p.chains.count("R") == 96
+    assert {k: p.kinds.count(k) for k in dict.fromkeys(p.kinds)} == {
+        "PI": 44, "PT": 88, "P0": 506, "PG": 22, "BH": 48, "BT": 48}  # fmt: skip
+    strengths = sorted(round(fc * KT, 3) for _, _, _, fc in p.bonds)
+    assert strengths.count(0.1) == 480 and strengths.count(15.401) == 72  # ties, held lipids
+    assert len(p.close()) == 75
+    hold, pull = (25.0, 1.5 * gm.B, 7.5, 15.0), (25.0, gm.B, 7.5, 15.0)
+    assert p.meets[("PI", "H")] == hold and p.meets[("PT", "T")] == pull
+    assert p.meets[("PT", "TGT")] == hold and p.meets[("PG", "TGL")] == hold
+    assert p.meets[("P0", "T")] == gm.soft(25.0, 4.0) and ("BH", "H") not in p.meets
+    # its frame: the axis is z, the transmembrane beads about the membrane's middle
+    tm = np.array([k in ("PI", "PT") for k in p.kinds])
+    assert abs(p.xyz[tm, 2].mean()) < 5.0 and abs(p.xyz[tm, :2].mean(0)).max() < 1.0
+    assert np.hypot(*p.xyz[tm, :2].T).mean() == pytest.approx(p.radius, abs=2.0)
+    # built as it is, it is at rest but for the network's own strain
+    s = gm.build([], model="kim2022", proteins=[(p, p.xyz)])
+    e = boonza.openmm_energies(s)
+    assert e["pair_soft"] == pytest.approx(0.0, abs=1e-6) and e["nonbonded"] == 0.0
+    assert e["stretch_harm"] == pytest.approx(513.08, abs=0.05)
+    assert len(s.table("pair_soft")) == 75 and len(s.table("exclusion")) == 2048 + 75
+
+
+def test_seipin_sits_in_a_membrane_and_in_a_vesicle():
+    p = gm.seipin()
+    bare = gm.bilayer({"PLS": 49, "TG": 1}, size=240.0)
+    s = gm.bilayer({"PLS": 49, "TG": 1}, size=240.0, protein=p)
+    names = np.asarray(s.residues["name"])
+    removed = len(bare.residues) - (names != "SEI").sum()
+    assert 0 < removed < 500 and (names == "SEI").sum() == 660 + 24
+    held = np.asarray(s.atoms["residue"])
+    protein = np.isin(held, np.flatnonzero(names == "SEI"))
+    from scipy.spatial import cKDTree
+
+    gap = cKDTree(s.positions[protein]).query(s.positions[~protein])[0].min()
+    assert gap > 6.0  # every lipid that was in its way is gone
+    mid = s.cell[2, 2] / 2
+    tm = np.isin(np.asarray(s.table("nonbonded").params["type"])[s.table("nonbonded").param_ids],
+                 ["PI", "PT"])  # fmt: skip
+    assert abs(s.positions[tm, 2].mean() - mid) < 5.0
+    sim = gm.simulation(s, platform="CPU", seed=1)
+    gm.start(sim, iterations=300, warm_up=50)
+    sim.step(300)
+    xyz, _ = gm.state(sim)
+    ring = np.array([k == "CBE" for k in p.names])
+    start, now = s.positions[protein][ring], xyz[protein][ring]
+    moved = now - now.mean(0) - (start - start.mean(0))
+    assert np.isfinite(xyz).all() and np.sqrt((moved**2).sum(1).mean()) < 8.0  # still a ring
+    v = gm.vesicle({"PLS": 1}, radius=150.0, protein=p)
+    vn = np.asarray(v.residues["name"])[np.asarray(v.atoms["residue"])]
+    r = np.linalg.norm(v.positions - np.diag(v.cell) / 2, axis=1)
+    tmv = np.zeros(v.natoms, bool)
+    tmv[np.flatnonzero(vn == "SEI")[tm[protein]]] = True
+    assert r[tmv].mean() == pytest.approx(150.0, abs=5.0)  # across the midsurface
+    assert r[(vn == "SEI") & ~tmv].mean() < 150.0  # and the rest of it inside

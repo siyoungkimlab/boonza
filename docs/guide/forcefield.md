@@ -13,6 +13,8 @@ GROMACS systems can be brought in through the [OpenMM bridge](bridges.md).
   Many terms usually share a row.
 - `nonbonded_info` names the van der Waals form (`vdw_12_6`) and combining
   rule (`arithmetic/geometric` or `geometric`).
+  `soft_cosine`, the pair of the [GrimeMadsen lipid model](grimemadsen.md), is
+  boonza's own form: every pair of types is set by itself, with no rule.
 - The nonbonded table's **override table** holds pair-specific parameters
   (NBFIX).
 - **Auxiliary tables** hold extra data, such as CMAP grids.

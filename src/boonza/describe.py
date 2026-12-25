@@ -50,6 +50,7 @@ FORMS = {
     "posre_harm": "0.5 (fcx (x - x0)^2 + fcy (y - y0)^2 + fcz (z - z0)^2)",
     "torsiontorsion_cmap": "cmap(phi, psi)",
     "vdw_12_6": "4 epsilon ((sigma/r)^12 - (sigma/r)^6)",
+    "soft_cosine": "force a cos(pi r / 2 r0) to r0, then -b sin(pi (r - r0)/(rc - r0)) to rc",
 }
 _MAX_AUTO_PAIRS = 30  # atoms; above this pairs are only listed when asked for
 COULOMB = 138.935456 * 10.0 / 4.184  # kcal Å / (mol e^2), OpenMM's value
