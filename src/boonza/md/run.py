@@ -123,8 +123,9 @@ def _state_reporter(path, steps, append=False):
 
 def _barostat(args, mm, unit, every: int = 25):
     """The pressure coupling ``args.barostat`` asks for: one scale factor for
-    the whole box, or x and y together with z free (a planar membrane, held at
-    ``surface_tension`` in bar nm; 0 is tensionless).
+    the whole box, x and y together with z free (a planar membrane, held at
+    ``surface_tension`` in bar nm; 0 is tensionless), or z alone with x and y
+    fixed (``axial``: a tube along z finds its length).
 
     It carries ``seed`` like the integrator does: its volume moves are drawn
     from their own generator, so without this a seeded run is still not the
@@ -142,6 +143,10 @@ def _barostat(args, mm, unit, every: int = 25):
             mm.MonteCarloMembraneBarostat.ZFree,
             every,
         )
+    elif getattr(args, "barostat", "isotropic") == "axial":
+        out = mm.MonteCarloAnisotropicBarostat(
+            mm.Vec3(args.pressure, args.pressure, args.pressure) * unit.bar,
+            args.temperature * unit.kelvin, False, False, True, every)  # fmt: skip
     else:
         out = mm.MonteCarloBarostat(args.pressure * unit.bar, args.temperature * unit.kelvin,
                                     every)  # fmt: skip
@@ -152,7 +157,9 @@ def _barostat(args, mm, unit, every: int = 25):
 def _wake_barostat(system, mm, every: int = 25) -> None:
     """Start applying the barostat that has been sitting in the system."""
     for force in system.getForces():
-        if isinstance(force, mm.MonteCarloBarostat | mm.MonteCarloMembraneBarostat):
+        kinds = (mm.MonteCarloBarostat, mm.MonteCarloMembraneBarostat,
+                 mm.MonteCarloAnisotropicBarostat)  # fmt: skip
+        if isinstance(force, kinds):
             force.setFrequency(every)
             return
     raise ValueError("no barostat in the system to start")

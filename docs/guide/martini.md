@@ -587,7 +587,8 @@ The command and the viewer's Membrane Builder build with one function,
 They differ in one thing, where the protein goes: the builder leaves it where
 it was put against the guides, and the command puts its centre at the
 midplane, moved along z by `--shift-nm`. A vesicle or a tube runs with the
-default barostat, not `--barostat membrane`.
+default barostat, not `--barostat membrane`; `--barostat axial` lets a tube's
+length alone change.
 
 - **Lipids.** Any molecule type in the lipid files works: phospholipids,
   sterols, or your own. boonza builds a straight template from the
