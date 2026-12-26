@@ -8,7 +8,8 @@
 // center can be; a point is inside the molecule if it is farther than the
 // probe from all of them, and the surface, triangulated by marching
 // tetrahedra, is where that distance equals the probe's.  The grid's spacing
-// is the resolution (0.5 A standard).
+// is the resolution (0.5 A standard).  The probe's radius can be changed (View | Add
+// Surface | Probe Radius): the larger, the more the atoms merge.
 //
 // Potential: Coulomb with a distance-dependent dielectric (eps = 4r), read 1.4 A
 // out from the surface along its normal, as ChimeraX colors it: from -10 (red)
@@ -25,6 +26,10 @@
 // weights (sigma 1.5 A), in the same colors.
 
 export const GRIDS = [[1.0, "Coarse (1.0 Å)"], [0.5, "Standard (0.5 Å)"], [0.3, "Fine (0.3 Å)"]];
+// the probe's radius: what rolls over the atoms.  A larger one bridges wider gaps, so
+// atoms further apart merge into one smooth surface and grooves fill in; a smaller
+// one follows each atom more closely
+export const PROBES = [[1.0, "Tight (1.0 Å)"], [1.4, "Water (1.4 Å)"], [2.0, "2.0 Å"], [3.0, "3.0 Å"], [4.0, "Smooth (4.0 Å)"]];
 const PROBE = 1.4;        // A, a water
 const BEAD_GRID = 2;      // beads: a grid this much coarser
 const COULOMB = 332.06;   // kcal A / (mol e^2)
@@ -44,7 +49,7 @@ const PLAIN = [0.86, 0.86, 0.88];
 // the six tetrahedra of a cube, by its corners (x + 2y + 4z)
 const TETS = [[0, 5, 1, 7], [0, 1, 3, 7], [0, 3, 2, 7], [0, 2, 6, 7], [0, 6, 4, 7], [0, 4, 5, 7]];
 
-export function surface(model, ids, kind = "electrostatic", grid = 0.5) {
+export function surface(model, ids, kind = "electrostatic", grid = 0.5, probe = PROBE) {
   const { topo, pos } = model;
   const R = topo.atoms.radius;
   const h = topo.cg ? grid * BEAD_GRID : grid;
@@ -54,7 +59,7 @@ export function surface(model, ids, kind = "electrostatic", grid = 0.5) {
     for (let d = 0; d < 3; d++) { lo[d] = Math.min(lo[d], pos[3 * a + d]); hi[d] = Math.max(hi[d], pos[3 * a + d]); }
     rmax = Math.max(rmax, R[a]);
   }
-  const pad = rmax + PROBE + 2 * h;
+  const pad = rmax + probe + 2 * h;
   lo = lo.map(x => x - pad); hi = hi.map(x => x + pad);
   const nx = Math.ceil((hi[0] - lo[0]) / h) + 1, ny = Math.ceil((hi[1] - lo[1]) / h) + 1, nz = Math.ceil((hi[2] - lo[2]) / h) + 1;
   const N = nx * ny * nz;
@@ -65,7 +70,7 @@ export function surface(model, ids, kind = "electrostatic", grid = 0.5) {
   const INF = 1e20, band = h;
   const e = new Float32Array(N).fill(INF);
   for (const a of ids) {
-    const r = R[a] + PROBE, reach = r + band, x = pos[3 * a], y = pos[3 * a + 1], z = pos[3 * a + 2];
+    const r = R[a] + probe, reach = r + band, x = pos[3 * a], y = pos[3 * a + 1], z = pos[3 * a + 2];
     const i0 = Math.max(0, Math.ceil((x - reach - lo[0]) / h)), i1 = Math.min(nx - 1, Math.floor((x + reach - lo[0]) / h));
     const j0 = Math.max(0, Math.ceil((y - reach - lo[1]) / h)), j1 = Math.min(ny - 1, Math.floor((y + reach - lo[1]) / h));
     const k0 = Math.max(0, Math.ceil((z - reach - lo[2]) / h)), k1 = Math.min(nz - 1, Math.floor((z + reach - lo[2]) / h));
@@ -83,7 +88,7 @@ export function surface(model, ids, kind = "electrostatic", grid = 0.5) {
   }
   // probe centers: the solvent points next to the molecule, each moved onto the
   // grown sphere nearest it (unless that lands inside another)
-  const grown = neighbors(pos, ids, rmax + PROBE + band);
+  const grown = neighbors(pos, ids, rmax + probe + band);
   const centers = [];
   for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
     const p = at(i, j, k);
@@ -91,16 +96,16 @@ export function surface(model, ids, kind = "electrostatic", grid = 0.5) {
     const x = lo[0] + i * h, y = lo[1] + j * h, z = lo[2] + k * h;
     let best = Infinity, b = -1;
     grown(x, y, z, a => {
-      const d = Math.hypot(x - pos[3 * a], y - pos[3 * a + 1], z - pos[3 * a + 2]) - R[a] - PROBE;
+      const d = Math.hypot(x - pos[3 * a], y - pos[3 * a + 1], z - pos[3 * a + 2]) - R[a] - probe;
       if (d < best) { best = d; b = a; }
     });
     if (b < 0) continue;
     const dx = x - pos[3 * b], dy = y - pos[3 * b + 1], dz = z - pos[3 * b + 2];
-    const f = (R[b] + PROBE) / (Math.hypot(dx, dy, dz) || 1);
+    const f = (R[b] + probe) / (Math.hypot(dx, dy, dz) || 1);
     const c = [pos[3 * b] + dx * f, pos[3 * b + 1] + dy * f, pos[3 * b + 2] + dz * f];
     let clash = false;
     grown(c[0], c[1], c[2], a => {
-      if (a !== b && Math.hypot(c[0] - pos[3 * a], c[1] - pos[3 * a + 1], c[2] - pos[3 * a + 2]) < R[a] + PROBE - 1e-3) clash = true;
+      if (a !== b && Math.hypot(c[0] - pos[3 * a], c[1] - pos[3 * a + 1], c[2] - pos[3 * a + 2]) < R[a] + probe - 1e-3) clash = true;
     });
     if (!clash) centers.push(c[0], c[1], c[2]);
   }
@@ -108,7 +113,7 @@ export function surface(model, ids, kind = "electrostatic", grid = 0.5) {
   // (0 in the solvent, large deep inside); the molecule is where it is at least 1
   const rho = e;
   for (let p = 0; p < N; p++) rho[p] = rho[p] < 0 ? INF : 0;
-  const reach = PROBE + 1.5 * h;
+  const reach = probe + 1.5 * h;
   for (let c = 0; c < centers.length; c += 3) {
     const x = centers[c], y = centers[c + 1], z = centers[c + 2];
     const i0 = Math.max(0, Math.ceil((x - reach - lo[0]) / h)), i1 = Math.min(nx - 1, Math.floor((x + reach - lo[0]) / h));
@@ -121,7 +126,7 @@ export function surface(model, ids, kind = "electrostatic", grid = 0.5) {
         for (let i = i0; i <= i1; i++) {
           const p = at(i, j, k);
           if (rho[p] === 0) continue;
-          const dx = lo[0] + i * h - x, d = Math.sqrt(dx * dx + dyz) / PROBE;
+          const dx = lo[0] + i * h - x, d = Math.sqrt(dx * dx + dyz) / probe;
           if (d < rho[p]) rho[p] = d;
         }
       }

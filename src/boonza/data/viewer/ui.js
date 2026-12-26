@@ -8,7 +8,7 @@ import { colorAtoms, colorResidues, isColor, named } from "./colors.js";
 import { MOUSE_MODES } from "./mouse.js";
 import { breathe, canEncode, crc32, h264, timeText, zipper } from "./movie.js";
 import { histogram } from "./volume.js";
-import { GRIDS } from "./surface.js";
+import { GRIDS, PROBES } from "./surface.js";
 
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => {
@@ -534,7 +534,20 @@ export function setupUI(app) {
     "-",
     { label: "Resolution", sub: () => GRIDS.map(([h, label]) => ({ label, run: () => surfaceGrid(h),
       checked: () => state.surfaceGrid === h })) },
+    { label: "Probe Radius", sub: () => [
+      ...PROBES.map(([r, label]) => ({ label, run: () => surfaceProbe(r), checked: () => state.surfaceProbe === r })),
+      ...(PROBES.some(([r]) => r === state.surfaceProbe) ? []
+        : [{ label: `${state.surfaceProbe} Å (surface probe N)`, run: () => {}, checked: () => true }]),
+    ] },
   ];
+  // the radius of the probe rolled over the atoms (A): a larger one merges atoms further
+  // apart into one smoother surface, a smaller one follows each atom
+  function surfaceProbe(r) {
+    state.surfaceProbe = r;
+    localStorage.setItem("boonza.surfaceProbe", String(r));
+    app.rebuild();
+    app.message(`surface probe ${r} Å` + (r > 1.4 ? ": atoms further apart merge, grooves fill in" : r < 1.4 ? ": the surface follows each atom more closely" : " (a water)"));
+  }
   // the surface's grid spacing (A; beads twice it): finer is smoother and slower
   function surfaceGrid(h) {
     state.surfaceGrid = h;
@@ -1412,6 +1425,63 @@ export function setupUI(app) {
     });
   }
 
+  // --- the frames of a trajectory: whole, centered, superposed -------------------------
+  // what boonza view --fit, --center, --glue and --no-whole set when it starts, changed
+  // on the trajectory that is open
+  function fitPanel() {
+    const now = app.currentModel();
+    const m = now?.sites ? state.models[now.sites.of] : now;  // a result of Binding Sites: its trajectory
+    const usable = m?.topo && m.topo.nframes >= 2 && !m.closed;
+    if (usable && !m.fitForm) {
+      // not fitted yet: the fit offered is the protein's alpha carbons, or its backbone beads
+      const g = m.topo.glue || {};
+      m.fitForm = { fit: g.fit || g.backbone || "", center: g.center || "", glue: g.glue || "", whole: g.whole !== false };
+    }
+    panel("fit", "Align Trajectory", body => {
+      if (!usable) {
+        body.append(el("p", { className: "help" }, "This needs a trajectory: open the structure with one "
+          + "(boonza view solvated.dms trajectory.dcd)."));
+        return;
+      }
+      const form = m.fitForm, g = m.topo.glue || {};
+      const field = (key, props = {}) => {
+        const box = el("input", { value: form[key] ?? "", spellcheck: false, style: "flex:1;min-width:250px", ...props });
+        box.oninput = () => { form[key] = box.value; };
+        box.onkeydown = e => { if (e.key === "Enter") apply(); };
+        return box;
+      };
+      const whole = el("input", { type: "checkbox", checked: form.whole });
+      whole.onchange = () => { form.whole = whole.checked; };
+      const apply = async (given = {}) => {
+        const to = { whole: form.whole, center: String(form.center).trim(), fit: String(form.fit).trim(),
+                     glue: String(form.glue).trim(), ...given };
+        try {
+          await app.busy("fitting the frames", () => app.post("api/glue", { m: m.index, ...to }));
+          m.topo.glue = { backbone: m.topo.glue?.backbone, whole: to.whole, center: to.center || null, fit: to.fit || null, glue: to.glue || null };
+          // the frames in hand were drawn the old way
+          m.frames.clear(); await app.setFrame(state.frame);
+          fitPanel();
+          const moved = state.models.some(x => x.sites?.of === m.index && !x.closed);
+          app.message((to.fit ? `every frame is superposed onto the first on ${to.fit}` : "the frames are not superposed")
+            + (moved ? ". The binding sites found before were measured in the earlier fit: they no longer sit where they are drawn; find them again." : ""));
+        } catch (e) { app.message(e.message, true); }
+      };
+      const what = text => el("span", { className: "what" }, text);
+      body.append(el("p", { className: "help" }, "How every frame of this trajectory is drawn. Fit superposes each frame onto the first "
+        + "on the atoms given, so the protein stays still and what moves is seen against it."),
+        row(what("fit"), field("fit", { placeholder: "none, e.g. protein and name CA", title: "the atoms every frame is superposed on, onto the first frame (boonza view --fit)" })),
+        row(what("center"), field("center", { placeholder: "none", title: "wrap the box around these atoms (boonza view --center)" })),
+        row(what("glue"), field("glue", { placeholder: "none, e.g. protein", title: "keep the molecules touching these atoms together across the box, however the frame wrapped them (boonza view --glue)" })),
+        row(what("whole"), el("label", {}, whole, " molecules split across the box are made whole")),
+        row(button("Apply", () => apply(), "blue"), button("No Fit", () => apply({ fit: "" })),
+            button("As Written", () => apply({ whole: false, center: "", fit: "", glue: "" }))),
+        el("p", { className: "help" }, "Now: " + (g.fit ? `fitted on ${g.fit}` : "not fitted")
+          + (g.center ? ` · centered on ${g.center}` : "") + (g.glue ? ` · ${g.glue} kept together` : "")
+          + (g.whole === false ? " · molecules as the run wrote them" : " · molecules whole")
+          + ". As Written draws the frames as they are in the file."));
+    });
+  }
+
   // --- binding sites: where the ligand goes over the trajectory shown ------------------
   //
   // boonza sites, run here on the trajectory that is open rather than read from a folder
@@ -1786,6 +1856,7 @@ export function setupUI(app) {
       "-",
       { label: "Trajectory Player", run: () => { $("player").hidden = app.nframes() < 2; },
         off: () => app.nframes() < 2 },
+      { label: "Align Trajectory (Fit, Center)…", run: () => fitPanel(), checked: () => !!panels.fit, off: () => app.nframes() < 2 },
     ],
     Window: () => [
       { label: "Models and Representations", run: toggleSide, checked: () => !$("window").classList.contains("nomodels") },
@@ -3408,7 +3479,7 @@ export function setupUI(app) {
           + `drawing: rep SEL [${STYLE_WORDS}] [COLOR] adds a representation · show SEL [STYLE] · hide SEL · `
           + "style STYLE [SEL] (those atoms in that style only) · color SCHEME [SEL] · label name|element|residue|charge|off [SEL] · "
           + "material opaque|glossy|matte|transparent|ghost · opacity 0.5 (the current representation's) · "
-          + "surface [hydrophobic|electrostatic|COLOR] [coarse|standard|fine] · center [SEL] · fit · focus · reset · smooth N (a trajectory, averaged over N frames on either side)\n"
+          + "surface [hydrophobic|electrostatic|COLOR] [coarse|standard|fine] [probe N] · center [SEL] · fit · focus · reset · smooth N (a trajectory, averaged over N frames on either side)\n"
           + "editing: select SEL · minimize · dynamics [PS] · ligandff gaff|openff-2.2.1|openff-2.3.0 [auto|am1bcc|nagl] · undo · redo · open PATH|PDB-ID · save PATH\n"
           + "models: model 2|1,3|NAME|all shows those alone · end a command with in 2 (or in 1,3, in NAME) to act on those models only");
         return;
@@ -3502,8 +3573,16 @@ export function setupUI(app) {
         await app.setFrame(state.frame);
         return;
       }
-      case "surface": {  // surface [hydrophobic|electrostatic|COLOR] [coarse|standard|fine]
+      case "surface": {  // surface [hydrophobic|electrostatic|COLOR] [coarse|standard|fine] [probe N]
         const grids = { coarse: 1.0, standard: 0.5, fine: 0.3 };
+        const at = rest.indexOf("probe");
+        if (at >= 0) {  // probe N: the probe's radius in A, for the surfaces drawn and those to come
+          const r = parseFloat(rest[at + 1]);
+          if (!(r >= 0.5 && r <= 10)) { app.message("surface probe N: the probe's radius in Å, from 0.5 to 10 (1.4: a water)", true); return; }
+          rest.splice(at, 2);
+          surfaceProbe(r);
+          if (!rest.length) return;
+        }
         for (const w of rest) if (w in grids) surfaceGrid(grids[w]);
         const kind = rest.find(w => ["electrostatic", "hydrophobic"].includes(w) || (named(w) && !(w in grids)));
         if (kind || !rest.length) addSurface(kind || "hydrophobic");

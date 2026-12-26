@@ -145,6 +145,19 @@ def test_trajectory_glue(served, tmp_path):
     assert np.allclose(frame, s.positions, atol=1e-3)
     assert post("api/glue", {"fit": "resname XXX"})[0] == 400
 
+    # the page changes it on the trajectory that is open (Analyze | Align Trajectory):
+    # the fit it offers, and the frames in hand fetched again once it is applied
+    assert json.loads(get("api/topology")[2])["glue"]["backbone"] == "protein and name CA"
+    assert post("api/glue", {"whole": False}) == (200, {"ok": True})  # as written again
+    frame = np.frombuffer(get("api/frame?i=2")[2], "<f4").reshape(-1, 3)
+    assert np.allclose(frame, s.positions + shifts[2], atol=1e-3)
+    ui = (Path(boonza.__file__).parent / "data/viewer/ui.js").read_text(encoding="utf-8")
+    assert '{ label: "Align Trajectory (Fit, Center)…", run: () => fitPanel(),' in ui
+    body = ui[ui.index("function fitPanel()") :]
+    body = body[: body.index("\n  }\n")]
+    assert 'app.post("api/glue", { m: m.index, ...to })' in body
+    assert "m.frames.clear(); await app.setFrame(state.frame);" in body
+
 
 def test_viewed_subset():
     s = boonza.load(DATA / "1HHO.pdb")
@@ -6122,3 +6135,22 @@ def test_the_viewer_finds_no_kinase_in_another_protein(served, name):
     status, _headers, body = get("api/family?m=0&family=kinase&i=0")
     out = json.loads(body)
     assert status == 200 and out["domains"] == []
+
+
+def test_the_surface_probe_radius_can_be_changed():
+    """The surface was always a water's (1.4 A): the probe's radius is what decides how
+    far apart atoms still merge into one surface, so the page offers it (View | Add
+    Surface | Probe Radius, or ``surface probe N``) and a surface drawn with another
+    is made again."""
+    here = Path(boonza.__file__).parent / "data/viewer"
+    surface = (here / "surface.js").read_text(encoding="utf-8")
+    main = (here / "main.js").read_text(encoding="utf-8")
+    ui = (here / "ui.js").read_text(encoding="utf-8")
+    assert "grid = 0.5, probe = PROBE) {" in surface
+    body = surface[surface.index("export function surface(") :]
+    body = body[: body.index("// marching tetrahedra")]
+    assert "PROBE" not in body.split("\n", 1)[1]  # the geometry reads the one given
+    assert "const mesh = surface(m, ids, kind, grid, probe);" in main
+    assert "s.probe === probe" in main  # another radius: not the mesh in hand
+    assert '{ label: "Probe Radius", sub: () => [' in ui
+    assert 'localStorage.setItem("boonza.surfaceProbe", String(r));' in ui
