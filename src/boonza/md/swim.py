@@ -784,6 +784,9 @@ def main(argv=None) -> int:
         if "conc_mM" in x and "copies" in x:
             raise ValueError("give --copies or --conc-mM, not both: the concentration is what "
                              "sets the copies")  # fmt: skip
+        if args.model == "gm":
+            raise ValueError("a swim puts probes around a protein, and a GrimeMadsen system "
+                             "has no probes to put: run it with boonza md --model gm")  # fmt: skip
         if args.model != "aa":  # dipeptide probes, no ligand library to parameterize
             from .cgswim import prepare as prepare_cg
 

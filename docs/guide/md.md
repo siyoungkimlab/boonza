@@ -152,7 +152,7 @@ ligands included.
 
 | Setting | Default | |
 |---|---|---|
-| `model` (`--model`) | `aa` | `martini3`, `martini2` or `sirah` coarse-grain instead; see [Martini runs](#martini-runs) and [SIRAH runs](#sirah-runs) |
+| `model` (`--model`) | `aa` | `martini3`, `martini2` or `sirah` coarse-grain instead; see [Martini runs](#martini-runs) and [SIRAH runs](#sirah-runs). `gm` runs a GrimeMadsen lipid system built by `boonza.grimemadsen`; see [GrimeMadsen runs](#grimemadsen-runs) |
 | `forcefields` (`-f`, `-m`) | see above | viparr force fields, or OpenMM XML files (all-atom only) |
 | `ligand_mode` | `auto` | GAFF2 for what the force fields cannot match; `disabled` makes it an error |
 | `ligandff` | `gaff-2.11` | the ligands' force field: GAFF2, or an OpenFF one such as `openff-2.2.1` (Sage) through openmmforcefields, for free ligands; or `mmff94` / `mmff94s` (RDKit alone: exact inside the ligand, boonza's own rule toward protein and water); see [Ligands](ligands.md#openff-instead-of-gaff2) and [MMFF94](ligands.md#mmff94-instead-of-gaff2) |
@@ -171,7 +171,8 @@ ligands included.
 | `padding_nm`, `saltM` | 1.0, 0.15 | |
 | `cutoff_nm` | 0.9 Amber, 1.2 CHARMM | |
 | `temperature`, `pressure` | 298 K, 1 bar | |
-| `barostat`, `surface_tension` | `isotropic`, 0 | `membrane` scales x and y together and z on its own (semi-isotropic, for a planar bilayer), held at `surface_tension` (bar nm; 0 is tensionless); `axial` scales z alone with x and y fixed (a tube along z finds its length); `none` keeps the volume fixed |
+| `barostat`, `surface_tension` | `isotropic`, 0 | `membrane` scales x and y together and z on its own (semi-isotropic, for a planar bilayer), held at `surface_tension` (bar nm; 0 is tensionless) -- under `gm`, z stays fixed; `axial` scales z alone with x and y fixed (a tube along z finds its length); `none` keeps the volume fixed |
+| `friction_per_ps` | 0.01 under `gm` | `gm` only: the Langevin thermostat's friction (1/ps). Every other model runs at 1/ps, which is not a setting |
 | `equilibration_ns` | 0.1 | NVT, then the same of NPT |
 | `production_ns` | 100 | absolute target |
 | `*_report_interval_ns`, `checkpoint_interval_ns` | 0.01 / 1.0, 0.01 | checkpoints must divide the production report interval |
@@ -573,6 +574,56 @@ whole across the box and brought beside each other.
 frames are written as `NAME_00010.mae`. `--no-minimize` stops after the rigid
 placement. From Python: `boonza.sirah.backmap(cg, reference, positions)`, with
 `probe_side_chains=True` for the flag above.
+
+## GrimeMadsen runs
+
+`--model gm` runs a system of [GrimeMadsen lipids](grimemadsen.md): solvent-free
+four-bead phospholipids, triglyceride and diacylglycerol. Such a system is built in
+Python, with its force field, and saved as DMS, which keeps it; `boonza md` runs it
+as it is, adding no water or ions and choosing no cutoff -- each pair ends at its
+own reach, and the longest of them is the cutoff. What it brings is the rest of
+the workflow: checkpoints and restart by rerunning the command, `status.json`,
+`performance.csv`, `hardware.csv`, the equilibration before production.
+
+```python
+import boonza
+from boonza import grimemadsen as gm
+
+boonza.save(gm.bilayer({"PL": 90, "DG": 10}, size=200.0, temperature=298.0), "bilayer.dms")
+boonza.save(gm.tube({"PL": 1}, radius=150.0, temperature=298.0), "tube.dms")
+boonza.save(gm.vesicle({"PL": 1}, radius=150.0, temperature=298.0), "vesicle.dms")
+```
+
+```bash
+boonza md bilayer.dms --model gm --barostat membrane --production-ns 10000
+boonza md tube.dms    --model gm --barostat axial    --production-ns 10000
+boonza md vesicle.dms --model gm --barostat none     --production-ns 10000
+```
+
+It runs as the model has been run, which is what `--model gm` fills in:
+
+| | `gm` |
+|---|---|
+| `integration_fs` | 50, reached through a tenth and a third of it (`boonza.grimemadsen.start`) |
+| `friction_per_ps` | 0.01, a thermostat time of 100 ps (every other model: 1/ps) |
+| `pressure` | 0 bar: nothing in the box presses |
+| `barostat = "membrane"` | x and y together, **z fixed**: there is nothing above a membrane to press on it |
+| `solvate` | `none` |
+| `equilibration_ns`, `checkpoint_interval_ns` | 1, 1 (0.01 ns is only 200 steps of 50 fs) |
+
+**The temperature is the one the system was built for.** The model is set in kT,
+which `boonza.grimemadsen` turns into kcal/mol at the temperature it builds at, and
+records in the system; the same numbers at another temperature would be another
+model, so a run at any other `--temperature` is refused. `boonza md`'s default is
+298 K and the builders' is 310 K, so give one of them: build at 298 K, as above, or
+run with `--temperature 310`. A DMS written before the temperature was recorded is
+read from its bonds and its tail beads (`boonza.grimemadsen.temperature_of`).
+
+Settings that have no meaning here are refused rather than ignored: force fields,
+water, salt and padding, a cutoff, Lennard-Jones switches, REM, backbone restraints,
+elastic networks and the early-stop monitor. Position and distance restraints work
+as for any other model. `boonza swim` does not take `--model gm`: there is no protein
+to put probes around.
 
 ## Backbone restraints
 

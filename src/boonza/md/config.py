@@ -97,7 +97,7 @@ DEFAULT_FORCEFIELDS = (
 #: applied by viparr or OpenMM; the others are coarse-grained and take their
 #: parameters from the topology instead -- boonza coarse-grains the input
 #: itself for Martini, while a SIRAH topology comes built by SIRAH's tools.
-MODELS = ("aa", "martini2", "martini3", "sirah")
+MODELS = ("aa", "martini2", "martini3", "sirah", "gm")
 #: The temperature everything runs and is measured at, in kelvin.  One number
 #: for every model and for the analysis too: a dG is in kT, so a site scored at
 #: a temperature the probes did not swim at is wrong by the ratio -- twelve
@@ -146,14 +146,35 @@ _MARTINI = {**_CG, "cutoff_nm": 1.1, "elastic": True}
 #: have no lower bound at all -- the one elastic number the two models do not
 #: share, so it is a default of the model rather than of the setting.
 _SIRAH = {**_CG, "cutoff_nm": 1.2, "elastic": True, "elastic_lower_nm": 0.05}
+#: GrimeMadsen (boonza.grimemadsen): solvent-free four-bead lipids whose system comes
+#: built, force field and all, so there is no water to add and no cutoff to choose --
+#: each pair ends at its own reach.  It runs as the model has been run: a 50 fs step,
+#: a Langevin thermostat of 100 ps (0.01/ps, where every other model has 1/ps), and
+#: 0 bar, since nothing in the box presses.  A 50 fs step makes 0.01 ns only 200
+#: steps, so a checkpoint every 1 ns, and an equilibration of 1 ns each way after the
+#: model's own warm-up (boonza.grimemadsen.start).
+_GM = {"integration_fs": 50.0, "friction_per_ps": 0.01, "pressure": 0.0, "solvate": "none",
+       "equilibration_ns": 1.0, "equilibration_report_interval_ns": 0.1,
+       "checkpoint_interval_ns": 1.0}  # fmt: skip
 MODEL_DEFAULTS: dict = {"martini2": dict(_MARTINI), "martini3": dict(_MARTINI),
-                        "sirah": dict(_SIRAH)}  # fmt: skip
+                        "sirah": dict(_SIRAH), "gm": dict(_GM)}  # fmt: skip
 #: Settings that only an all-atom run has; giving one to a Martini run is an error.
 ALL_ATOM_ONLY = ("forcefields", "ligand_mode", "ligandff", "charge_model", "charge_geometry",
                  "ligand_charges",
                  "parents", "protein_extent", "pseudopeptide", "hmr")  # fmt: skip
 #: Settings that only a SIRAH run has.
 SIRAH_ONLY = ("termini", "strict_mapping")
+#: Settings that only a GrimeMadsen run has.
+GM_ONLY = ("friction_per_ps",)
+#: Settings a GrimeMadsen run has no use for, beyond the all-atom and coarse-grained
+#: ones: it adds no water, holds no fold and watches no ligand, and its pair is
+#: neither Lennard-Jones nor cut where one chooses.
+GM_REFUSED = ("padding_nm", "box_nm", "saltM", "cutoff_nm", "dispersion_correction",
+              "lj_switch", "lj_switch_nm", "rem", "dihedral_restraint",
+              "dihedral_restraint_selection", "dihedral_restraint_reference",
+              "elastic_network_selection", "repulsion_selection", "early_stop",
+              "monitor_ligand", "monitor_chain", "monitor_component",
+              "monitor_selection")  # fmt: skip
 #: Settings that only a Martini run has.
 #: Settings boonza md had and has not: --opm put the protein's own z = 0 at the
 #: midplane, which --shift-nm does for any depth.  A configuration that names one is
@@ -221,6 +242,8 @@ DEFAULTS: dict = {
     "checkpoint_interval_ns": 0.01,
     "performance_interval_ns": 1.0,
     "integration_fs": 2.0,
+    # None is the 1/ps every model but gm runs with, and is written nowhere
+    "friction_per_ps": None,
     "hmr": False,
     "rem": False,
     "strict_mapping": False,
@@ -315,6 +338,7 @@ _NUMBERS = {
     "checkpoint_interval_ns",
     "performance_interval_ns",
     "integration_fs",
+    "friction_per_ps",
     "dihedral_restraint_kJ",
     "cofactor_kJ",
     "cofactor_nm",
@@ -583,7 +607,10 @@ def build_parser(prog: str = "boonza md") -> argparse.ArgumentParser:
         choices=MODELS,
         help="aa (default): all-atom, with the force fields below; martini3 or "
         "martini2: coarse-grained, taking parameters from the topology instead, at "
-        "310 K with a 20 fs step and 1.1 nm cut-offs",
+        "310 K with a 20 fs step and 1.1 nm cut-offs; gm: a GrimeMadsen lipid system "
+        "built by boonza.grimemadsen (a DMS carrying its force field), run as it is, "
+        "with a 50 fs step, a 0.01/ps thermostat and 0 bar, at the temperature it was "
+        "built for",
     )
 
     cg = p.add_argument_group("Martini (--model martini3 / martini2)")
@@ -823,6 +850,10 @@ def build_parser(prog: str = "boonza md") -> argparse.ArgumentParser:
         "its length), or none (constant volume)",
     )
     numbers(run, [("--surface-tension", "surface_tension", "membrane barostat only (bar nm)")])
+    numbers(run, [("--friction-per-ps", "friction_per_ps",
+                   "--model gm only: the Langevin thermostat's friction (1/ps); default 0.01 "
+                   "for gm, a thermostat time of 100 ps, as the model is run (every other "
+                   "model runs at 1/ps)")])  # fmt: skip
     numbers(run, [
         ("--equilibration-ns", "equilibration_ns", "NVT and NPT equilibration, each (ns)"),
         ("--production-ns", "production_ns", "absolute production target (ns)"),
@@ -1186,7 +1217,12 @@ def finish(args) -> None:
         "contact_cutoff_nm",
         "detach_cutoff_nm",
     ]
+    if args.model == "gm":  # solvent-free: it runs at 0 bar, as it was made to
+        positive.remove("pressure")
+        if not math.isfinite(args.pressure) or args.pressure < 0:
+            raise ValueError("'pressure' cannot be negative")
     for key in positive + [
+        "friction_per_ps",
         "cutoff_nm",
         "box_nm",
         "repulsion_distance_nm",
@@ -1221,6 +1257,10 @@ def finish(args) -> None:
         wrong = [k for k in SIRAH_ONLY if k in given]
         if wrong:
             raise ValueError(f"{', '.join(sorted(wrong))} needs model = 'sirah'")
+    if args.model != "gm":
+        wrong = [k for k in GM_ONLY if k in given]
+        if wrong:
+            raise ValueError(f"{', '.join(sorted(wrong))} needs model = 'gm'")
     if not args.model.startswith("martini"):
         wrong = [k for k in MARTINI_ONLY if k in given]
         if wrong:
@@ -1242,6 +1282,16 @@ def finish(args) -> None:
         problem = water_model_mismatch(args.forcefields)
         if problem:
             raise ValueError(problem)
+    elif args.model == "gm":
+        wrong = [k for k in (*ALL_ATOM_ONLY, *CG_ONLY, *GM_REFUSED) if k in given]
+        if wrong:
+            raise ValueError(f"{', '.join(sorted(wrong))} has no use in a GrimeMadsen run, "
+                             "whose system comes built, force field and all, by "
+                             "boonza.grimemadsen: no water, no cutoff to choose (each pair "
+                             "ends at its own reach), no fold to hold")  # fmt: skip
+        if args.solvate != "none":
+            raise ValueError("a GrimeMadsen system has no water to add: solvate = 'none'")
+        args.forcefields = ()  # they come with the system
     else:
         wrong = [k for k in ALL_ATOM_ONLY if k in given]
         if wrong:
@@ -1276,7 +1326,7 @@ def finish(args) -> None:
                 raise ValueError(f"barostat = 'membrane' couples x and y apart from z, which "
                                  f"is a flat membrane's: a {args.membrane_shape} takes "
                                  "'isotropic'")  # fmt: skip
-    if args.cutoff_nm is None:
+    if args.cutoff_nm is None and args.model != "gm":
         args.cutoff_nm = default_cutoff_nm(args)
     resolve_lennard_jones(args, given)
     if args.hmr and "integration_fs" not in args.specified:
@@ -1379,7 +1429,10 @@ def default_cutoff_nm(args) -> float:
 def resolve_lennard_jones(args, given=()) -> None:
     """Fill the dispersion correction and the switch from the force field's
     convention (LJ_CONVENTIONS) where they are not given, and warn where a run
-    departs from it.  A coarse-grained model's are fixed by its topology."""
+    departs from it.  A coarse-grained model's are fixed by its topology, and a
+    GrimeMadsen system has no Lennard-Jones at all."""
+    if args.model == "gm":
+        return
     if args.model != "aa":
         for key, value in CG_LJ.items():
             if key in given and getattr(args, key) != value:

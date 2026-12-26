@@ -246,6 +246,8 @@ def build_system(args, workdir: Path, log=print, check=None) -> tuple[System, di
     """
     if getattr(args, "model", "aa") == "sirah":
         return build_sirah_system(args, workdir, log, check)
+    if getattr(args, "model", "aa") == "gm":
+        return build_gm_system(args, workdir, log, check)
     if getattr(args, "model", "aa") != "aa":
         return build_martini_system(args, workdir, log, check)
     s = load_input(args.input_structure, log)
@@ -605,6 +607,47 @@ def _check_nothing_is_dropped(s: System, args, path: Path, log=print) -> None:
         "the run would be of the rest alone.  Give cg_selection to say that is meant, or bring a "
         "topology that already holds them (boonza md runs a .top as it is)"
     )
+
+
+def build_gm_system(args, workdir: Path, log=print, check=None) -> tuple[System, dict]:
+    """A GrimeMadsen system (:mod:`boonza.grimemadsen`) as it was built.
+
+    The input is a DMS that carries its force field -- what ``gm.bilayer``, ``gm.vesicle``,
+    ``gm.tube``, ``gm.bulk`` or ``gm.build`` make -- and it runs as it is: no water, no
+    ions, nothing mapped or parameterized here.  Its parameters are kT turned into
+    kcal/mol at the temperature it was built for (:func:`boonza.grimemadsen.temperature_of`),
+    so that is the one temperature it can be run at, and any other is refused.
+    """
+    from .. import grimemadsen as gm
+
+    path = args.input_structure
+    if path is None:
+        raise ValueError("model = 'gm' runs a system built by boonza.grimemadsen: give its DMS")
+    s = load(path)
+    if s.natoms == 0:
+        raise ValueError(f"{path} has no atoms")
+    funct = s.nonbonded_info.vdw_funct
+    if funct.lower() != "soft_cosine":
+        raise ValueError(f"{path} is not a GrimeMadsen system: its pair is {funct or 'none'}, "
+                         "not soft_cosine.  Build it with boonza.grimemadsen and save it as "
+                         "DMS, which keeps its force field")  # fmt: skip
+    if not np.asarray(s.cell, dtype=float).any():
+        raise ValueError(f"{path} has no periodic cell, which a GrimeMadsen run needs")
+    built = gm.temperature_of(s)
+    if abs(built - args.temperature) > 1e-6:
+        raise ValueError(f"{path} was built for {built:g} K, and its parameters are kT turned "
+                         f"into kcal/mol there: run it at {built:g} K (--temperature "
+                         f"{built:g}), or build it again at {args.temperature:g} K")  # fmt: skip
+    s.atoms["md_index"] = np.arange(1, s.natoms + 1, dtype=np.int64)
+    counts = Counter(str(n) for n in s.residues["name"])
+    sets = sorted({str(ct[gm.MODEL_KEY]) for ct in s.cts if gm.MODEL_KEY in ct.keys()})
+    log(f"GrimeMadsen system{' (' + ', '.join(sets) + ')' if sets else ''}, built for "
+        f"{built:g} K: {s.natoms} beads, "
+        + ", ".join(f"{n} {name}" for name, n in counts.items()))  # fmt: skip
+    info = {"components": [], "water_molecules": 0, "ions": 0, "molecules": dict(counts)}
+    if check is not None:
+        check(info)
+    return s, info
 
 
 def build_sirah_system(args, workdir: Path, log=print, check=None) -> tuple[System, dict]:

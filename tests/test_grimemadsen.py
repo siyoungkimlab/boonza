@@ -163,6 +163,36 @@ def test_parameters_follow_the_temperature():
         1.1 * cold.table("nonbonded").params["a"][0])  # fmt: skip
 
 
+def test_a_system_knows_the_temperature_it_was_built_for(tmp_path):
+    """The kT are turned into kcal/mol at one temperature, which the system records and a
+    DMS file keeps; one written before it did is read from its bonds and tails."""
+    for t in (298.0, 310.0):
+        s = gm.bilayer({"PL": 9, "DG": 1}, size=40.0, temperature=t)
+        assert gm.temperature_of(s) == t
+        boonza.save(s, tmp_path / f"{t:g}.dms")
+        back = boonza.load(tmp_path / f"{t:g}.dms")
+        assert gm.temperature_of(back) == t
+        assert back.cts[0][gm.MODEL_KEY] == "wen2025"
+        for ct in back.cts:  # as a file written before the record was
+            del ct[gm.TEMPERATURE_KEY]
+        assert gm.temperature_of(back) == pytest.approx(t)
+    old = gm.bulk({"TG": 8}, model="kim2022", temperature=300.0)
+    for ct in old.cts:
+        del ct[gm.TEMPERATURE_KEY]
+    assert gm.temperature_of(old) == pytest.approx(300.0)
+    # a tail that is neither set's is not guessed at
+    ff = gm.forcefield("wen2025")
+    ff.pair("T", "T", a=40.0)
+    odd = gm.bilayer({"PL": 1}, size=24.0, model=ff)
+    assert gm.temperature_of(odd) == gm.TEMPERATURE  # recorded, so known
+    for ct in odd.cts:
+        del ct[gm.TEMPERATURE_KEY]
+    with pytest.raises(ValueError, match="build it again"):
+        gm.temperature_of(odd)
+    with pytest.raises(ValueError, match="not a GrimeMadsen system"):
+        gm.temperature_of(boonza.System())
+
+
 def test_dms_keeps_the_force_field(tmp_path):
     s = gm.bilayer({"PL": 9, "TG": 1}, size=40.0)
     before = boonza.openmm_energies(s, nonbonded_method="CutoffPeriodic")

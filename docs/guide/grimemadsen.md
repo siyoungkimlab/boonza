@@ -153,6 +153,26 @@ the lateral stress vanishes, over a barostat.
 `gm.area_derivative(sim)` is dU/dA at constant volume for the state now; its
 average is a membrane's tension, or twice a liquid slab's.
 
+### Running with `boonza md`
+
+A system saved as DMS keeps its force field, and `boonza md --model gm` runs it
+with the same forces, step, thermostat and couplings as `gm.simulation`, and with
+`boonza md`'s checkpoints, restarts, `status.json` and reporters besides:
+
+```python
+boonza.save(gm.bilayer({"PL": 90, "DG": 10}, size=200.0, temperature=298.0), "bilayer.dms")
+```
+
+```bash
+boonza md bilayer.dms --model gm --barostat membrane --production-ns 10000
+```
+
+`--barostat membrane` is `coupling="membrane"` (z fixed), `axial` is `"axial"`,
+`isotropic` is `"isotropic"` and `none` is `None`, all at 0 bar. The system records
+the temperature it was built at (`gm.temperature_of(s)`), and `boonza md` runs it
+at that one only: its default is 298 K where the builders' is 310 K, so build at
+298 K or pass `--temperature 310`. See [GrimeMadsen runs](md.md#grimemadsen-runs).
+
 ## Clusters
 
 `gm.clusters` finds every cluster of a kind of molecule (triglyceride by default),

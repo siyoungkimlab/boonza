@@ -65,6 +65,10 @@ TEMPERATURE = 310.0  # K
 TIMESTEP = 0.050  # ps
 FRICTION = 0.01  # 1/ps: a Langevin thermostat with a time of 100 ps
 AREA_PER_LIPID = 64.0  # Å², what a leaflet is laid at before it finds its own
+#: The system properties :func:`build` records: the temperature its kT were turned into
+#: kcal/mol at (K), and the parameter set.
+TEMPERATURE_KEY = "grimemadsen_temperature"
+MODEL_KEY = "grimemadsen_model"
 
 
 def _one(x) -> bool:
@@ -636,7 +640,51 @@ def build(molecules, cell=None, model: str | Model | None = None,
         t = s.add_table_from_schema("pair_soft")
         rows = [t.params.add_param(a=a * kt, rc=rc) for _, _, a, rc in softs]
         t.add_terms(np.array([(i, j) for i, j, _, _ in softs]), np.array(rows, np.int64))
+    # what the kT were turned into kcal/mol at, kept by a DMS file: the one temperature
+    # the system can be run at (temperature_of, and boonza md --model gm, read it back)
+    for ct in s.cts:
+        ct[TEMPERATURE_KEY] = float(temperature)
+        ct[MODEL_KEY] = m.name
     return s
+
+
+def temperature_of(system: System) -> float:
+    """The temperature (K) a GrimeMadsen system's parameters were turned into kcal/mol
+    at, which is the one temperature to run it at: the model is set in kT, so the same
+    numbers at another temperature are another model.
+
+    :func:`build` records it in the system (a DMS file keeps it).  A system written
+    before it did is read from its parameters instead: the lipids' bonds are
+    ``Model.bond`` (25 kT/Å² in both sets) and a tail bead meets a tail bead with
+    a = 50 kT/Å (``wen2025``) or 25 kT/Å (``kim2022``), and the two have to give the
+    same temperature.  A system they do not account for -- other bonds, another
+    tail -- is an error, rather than a guess.
+    """
+    for ct in system.cts:
+        if TEMPERATURE_KEY in ct.keys() and ct[TEMPERATURE_KEY] not in ("", None):
+            return float(ct[TEMPERATURE_KEY])
+    funct = system.nonbonded_info.vdw_funct
+    if funct.lower() != "soft_cosine":
+        raise ValueError(f"not a GrimeMadsen system: its nonbonded pair is {funct or 'none'}, "
+                         "not soft_cosine")  # fmt: skip
+    why = ("it does not record the temperature it was built for, and its parameters do not "
+           "tell it: build it again with boonza.grimemadsen, which records it")  # fmt: skip
+    if "stretch_harm" not in system.table_names:
+        raise ValueError(why)
+    bonds = system.table("stretch_harm")
+    fc = np.asarray(bonds.params["fc"], float)[np.asarray(bonds.param_ids)]
+    values, counts = np.unique(np.round(fc, 9), return_counts=True)
+    t_bond = float(values[np.argmax(counts)]) / (25.0 * KB)
+    nb = system.table("nonbonded")
+    types = list(nb.params["type"]) if "type" in nb.params.props else []
+    if "T" not in types:
+        raise ValueError(why)
+    a_tail = float(nb.params["a"][types.index("T")])
+    for kt_a in (50.0, 25.0):
+        t_pair = a_tail / (kt_a * KB)
+        if abs(t_pair - t_bond) <= 1e-6 * t_bond:
+            return round(t_bond, 6)
+    raise ValueError(why)
 
 
 def bilayer(upper: dict, lower: dict | None = None, size=100.0,

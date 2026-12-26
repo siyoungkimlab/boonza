@@ -1684,3 +1684,123 @@ def test_hardware_describes_the_machine_without_a_context():
     row = hardware.describe()
     assert row["host"] and row["cpus"] and row["openmm"]
     assert row["platform"] == "" and row["device"] == ""
+
+
+# -- GrimeMadsen (model = "gm"): a system built by boonza.grimemadsen, run as it is
+
+GM_SHORT = ["--platform", "CPU", "--equilibration-ns", "0.01",
+            "--equilibration-report-interval-ns", "0.005", "--production-ns", "0.02",
+            "--production-report-interval-ns", "0.01", "--checkpoint-interval-ns", "0.01",
+            "--performance-interval-ns", "0.01", "--seed", "1"]  # fmt: skip
+
+
+@pytest.fixture(scope="module")
+def gm_bilayer(tmp_path_factory):
+    from boonza import grimemadsen as gm
+
+    path = tmp_path_factory.mktemp("gm") / "bilayer.dms"
+    boonza.save(gm.bilayer({"PL": 9, "DG": 1}, size=60.0, temperature=298.0), path)
+    return path
+
+
+def test_gm_brings_the_model_s_own_settings():
+    """A 50 fs step, a thermostat of 100 ps and 0 bar, as the model is run; nothing of
+    water, cutoffs or Lennard-Jones, which it has none of."""
+    a = parse_arguments(["x.dms", "--model", "gm"])
+    assert (a.integration_fs, a.friction_per_ps, a.pressure) == (50.0, 0.01, 0.0)
+    assert a.solvate == "none" and a.forcefields == ()
+    assert a.cutoff_nm is None and a.dispersion_correction is None and a.lj_switch is None
+    assert a.temperature == config.TEMPERATURE  # boonza md's, which the system must match
+    saved = config.settings_of(a)
+    assert saved["friction_per_ps"] == 0.01 and "cutoff_nm" not in saved
+    for wrong in (["--hmr"], ["--solvate", "box"], ["--cutoff-nm", "1.5"], ["--elastic"],
+                  ["--upper", "POPC:1"], ["--termini", "Neutral"], ["--rem"],
+                  ["--early-stop", "--monitor-ligand", "ligand-0"], ["--saltM", "0.1"],
+                  ["--dihedral-restraint", "bb"], ["--pressure", "-1"]):  # fmt: skip
+        with pytest.raises(SystemExit):
+            parse_arguments(["x.dms", "--model", "gm", *wrong])
+
+
+def test_gm_leaves_every_other_model_as_it_was():
+    """friction_per_ps is gm's alone: unset, and so written nowhere, for every other
+    model, which keeps its 1/ps; and their membrane barostat keeps z free."""
+    import openmm as mm
+    from openmm import unit
+
+    from boonza.md.run import _barostat
+
+    for argv in (["x.pdb"], ["x.pdb", "--model", "martini3"], ["x.pdb", "--model", "martini2"],
+                 ["x.pdb", "--model", "sirah"],
+                 ["x.pdb", "--model", "martini3", "--structure-bias", "go"]):  # fmt: skip
+        a = parse_arguments(argv)
+        assert a.friction_per_ps is None and "friction_per_ps" not in config.settings_of(a)
+        with pytest.raises(SystemExit):
+            parse_arguments([*argv, "--friction-per-ps", "0.5"])
+    aa = parse_arguments(["x.pdb", "--barostat", "membrane"])
+    assert _barostat(aa, mm, unit).getZMode() == mm.MonteCarloMembraneBarostat.ZFree
+    g = parse_arguments(["x.dms", "--model", "gm", "--barostat", "membrane"])
+    assert _barostat(g, mm, unit).getZMode() == mm.MonteCarloMembraneBarostat.ZFixed
+
+
+def test_boonza_md_runs_a_gm_membrane(tmp_path, gm_bilayer):
+    """The system runs as boonza.grimemadsen.simulation would run it -- the same forces,
+    a 50 fs step, a 0.01/ps thermostat, x and y coupled with z fixed -- with boonza md's
+    checkpoints, status and resume."""
+    import openmm as mm
+
+    from boonza import grimemadsen as gm
+
+    work = tmp_path / "run"
+    argv = [str(gm_bilayer), "--model", "gm", "--barostat", "membrane", "--workdir", str(work)]
+    run_workflow(parse_arguments([*argv, *GM_SHORT]), log=quiet)
+    p = RunPaths(work)
+    status = json.loads(p.status_json.read_text())
+    assert status["outcome"] == "target_reached" and status["final_production_step"] == 400
+    integrator = mm.XmlSerializer.deserialize(p.integrator_xml.read_text())
+    assert integrator.getStepSize()._value == pytest.approx(0.05)
+    assert integrator.getFriction()._value == pytest.approx(0.01)
+    system = mm.XmlSerializer.deserialize(p.system_xml.read_text())
+    baro = [f for f in system.getForces() if isinstance(f, mm.MonteCarloMembraneBarostat)]
+    assert baro and baro[0].getZMode() == mm.MonteCarloMembraneBarostat.ZFixed
+    assert baro[0].getDefaultPressure()._value == 0.0
+    # the same energy as gm.simulation's system, at the same positions
+    s = boonza.load(p.final_dms)
+    ref = gm.simulation(boonza.load(gm_bilayer), temperature=298.0, platform="Reference")
+    ref.context.setPeriodicBoxVectors(*(s.cell / 10.0))
+    ref.context.setPositions(s.positions / 10.0)
+    ctx = mm.Context(system, mm.VerletIntegrator(0.001), mm.Platform.getPlatformByName("Reference"))
+    ctx.setPeriodicBoxVectors(*(s.cell / 10.0))
+    ctx.setPositions(s.positions / 10.0)
+    mine = ctx.getState(getEnergy=True).getPotentialEnergy()._value
+    theirs = ref.context.getState(getEnergy=True).getPotentialEnergy()._value
+    assert mine == pytest.approx(theirs, rel=1e-9)
+    # resumed from its checkpoint to a longer target
+    longer = [*GM_SHORT]
+    longer[longer.index("--production-ns") + 1] = "0.04"
+    run_workflow(parse_arguments([*argv, *longer]), log=quiet)
+    assert json.loads(p.status_json.read_text())["final_production_step"] == 800
+    with pytest.raises(ValueError, match="friction_per_ps cannot change"):
+        run_workflow(parse_arguments([*argv, *longer, "--friction-per-ps", "0.1"]), log=quiet)
+
+
+def test_gm_runs_only_at_the_temperature_it_was_built_for(tmp_path, gm_bilayer):
+    """Its parameters are kT turned into kcal/mol at 298 K: at 310 K they would be
+    another model, so the run is refused before anything is built."""
+    with pytest.raises(ValueError, match="built for 298 K"):
+        run_workflow(parse_arguments([str(gm_bilayer), "--model", "gm", "--temperature", "310",
+                                      "--workdir", str(tmp_path / "w"), *GM_SHORT]),
+                     log=quiet)  # fmt: skip
+    assert not (tmp_path / "w").exists()  # left as it was, so the fixed command starts afresh
+    other = tmp_path / "aa.dms"
+    boonza.save(_mapped(*DIPEPTIDE, "A"), other)
+    with pytest.raises(ValueError, match="not a GrimeMadsen system"):
+        run_workflow(parse_arguments([str(other), "--model", "gm",
+                                      "--workdir", str(tmp_path / "x"), *GM_SHORT]),
+                     log=quiet)  # fmt: skip
+
+
+def test_a_swim_refuses_gm(tmp_path, gm_bilayer, capsys):
+    from boonza.md.swim import main
+
+    assert main([str(gm_bilayer), "--model", "gm", "--workdir", str(tmp_path / "s")]) == 1
+    assert "boonza md --model gm" in capsys.readouterr().err

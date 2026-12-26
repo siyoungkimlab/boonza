@@ -1074,6 +1074,19 @@ tenth and a third of it, ``warm_up`` steps each: a lattice is not a membrane yet
 
 (positions Å, cell Å) of a simulation now; with ``system``, put into it too.
 
+### `boonza.grimemadsen.temperature_of(system: 'System') -> 'float'`
+
+The temperature (K) a GrimeMadsen system's parameters were turned into kcal/mol
+at, which is the one temperature to run it at: the model is set in kT, so the same
+numbers at another temperature are another model.
+
+:func:`build` records it in the system (a DMS file keeps it).  A system written
+before it did is read from its parameters instead: the lipids' bonds are
+``Model.bond`` (25 kT/Å² in both sets) and a tail bead meets a tail bead with
+a = 50 kT/Å (``wen2025``) or 25 kT/Å (``kim2022``), and the two have to give the
+same temperature.  A system they do not account for -- other bonds, another
+tail -- is an error, rather than a guess.
+
 ### `boonza.grimemadsen.area_derivative(sim, epsilon: 'float' = 0.0001) -> 'float'`
 
 dU/dA (kcal/mol/Å²) at constant volume, for the simulation's state now: the
