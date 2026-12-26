@@ -20,11 +20,14 @@ Two sets of parameters are here, and a system is built from one of them:
     with one pull, b, for all its pairs, and a = 35 kT/Å where it meets the
     phospholipid.  ``DG``, a diacylglycerol, is boonza's own too: a glycerol bead
     and two of ``PL``'s tail beads, without angles.  The glycerol is a tail bead to
-    its own kind and to tails, so that the liquid is an oil (1.12 nm³ a molecule and
-    20.6 mN/m, where diolein has 1.12 and 19.1), and ``PL``'s interface bead pulls it
-    as it pulls another of itself, so that in a membrane it stays under the
-    interface: it dissolves up to somewhere between 30% and 50%, crosses from one
-    leaflet to the other freely, and gathers in the leaflet that is curved inward.
+    its own kind, and a tail pulls it 0.8 times as hard as another tail and pushes
+    it at 35 kT/Å, so that the liquid is an oil with its glycerols turned to the
+    surface (1.13 nm³ a molecule and 17.7 mN/m, where diolein has 1.12 and 17.2).
+    ``PL``'s interface bead pulls it as it pulls another of itself but over 15 Å
+    and not 16.5, so that in a membrane it stays under the interface: nearly all
+    of it is in the leaflets up to 20%, the leaflets hold about 25 mol% at most,
+    what is over that is a lens between them at 40%, and it crosses from one
+    leaflet to the other freely.
 
 ``kim2022``
     The set of Kim, Li, Farese, Walther & Voth (J. Phys. Chem. B 2022,
@@ -229,12 +232,18 @@ MODELS = {
             ("TGT", "I"): _MEET,
             ("TGL", "H"): _MEET,
             ("TGT", "H"): _MEET,
-            # the diacylglycerol's glycerol (DGI): a tail bead to its own kind and to
-            # tails, which makes the liquid an oil, that the phospholipid's interface
-            # bead pulls as it pulls another of itself, which keeps it at the interface
+            # the diacylglycerol's glycerol (DGI): a tail bead to its own kind, which
+            # makes the liquid an oil, that the phospholipid's interface bead pulls,
+            # which keeps it under the interface.  A tail pulls it 0.8 times as hard
+            # as it pulls another tail and pushes it at 35 kT/Å: the weaker pull
+            # brings the liquid's tension from 21 mN/m to diolein's 17 and turns the
+            # glycerol to the surface, and the softer push takes back most of the
+            # volume the weaker pull adds.  The interface's pull is the one between
+            # two interface beads but for its reach, 15 Å and not 16.5: with 16.5 the
+            # diacylglycerol never leaves the leaflets, even at 40%
             ("DGI", "DGI"): (50.0, B, LENGTH, 2 * LENGTH),
-            ("DGI", "T"): (50.0, B, LENGTH, 2 * LENGTH),
-            ("DGI", "I"): (50.0, B, 0.84 * LENGTH, 1.1 * 2 * LENGTH),
+            ("DGI", "T"): (35.0, 0.8 * B, LENGTH, 2 * LENGTH),
+            ("DGI", "I"): (50.0, B, 0.84 * LENGTH, 2 * LENGTH),
             ("DGI", "TGL"): _MEET_B,
             ("DGI", "TGT"): _MEET_B,
         },
