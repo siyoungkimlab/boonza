@@ -135,12 +135,15 @@ def _barostat(args, mm, unit, every: int = 25):
     the system before the context is made and woken when NPT starts.
     """
     if getattr(args, "barostat", "isotropic") == "membrane":
+        # a GrimeMadsen membrane has nothing above it to press on it, so z stays
+        z = (mm.MonteCarloMembraneBarostat.ZFixed if getattr(args, "model", "aa") == "gm"
+             else mm.MonteCarloMembraneBarostat.ZFree)  # fmt: skip
         out = mm.MonteCarloMembraneBarostat(
             args.pressure * unit.bar,
             args.surface_tension * unit.bar * unit.nanometer,
             args.temperature * unit.kelvin,
             mm.MonteCarloMembraneBarostat.XYIsotropic,
-            mm.MonteCarloMembraneBarostat.ZFree,
+            z,
             every,
         )
     elif getattr(args, "barostat", "isotropic") == "axial":
@@ -272,6 +275,10 @@ def _new_run(args, paths: RunPaths, src: Path, log):
         options = {**SIRAH_OPTIONS, "cutoff": 10.0 * args.cutoff_nm}
     elif getattr(args, "model", "aa") == "aa":
         options = all_atom_nonbonded(args)
+    elif getattr(args, "model", "aa") == "gm":
+        # each pair of a GrimeMadsen system ends at its own reach (rc), and the
+        # longest of them is the cutoff, as boonza.grimemadsen.simulation runs it
+        options = {"nonbonded_method": "CutoffPeriodic"}
     else:  # Martini: GROMACS's reaction field and shifted Lennard-Jones
         from ..martini import OPENMM_OPTIONS
 
@@ -362,9 +369,12 @@ def _new_run(args, paths: RunPaths, src: Path, log):
         log(f"Position restraints: {len(records)} atoms over "
             f"{len(args.position_restraints)} set(s), each held where it starts, "
             f"k = {args.position_restraint_kJ:g} kJ/mol/nm^2, {anchors}")  # fmt: skip
+    # 1/ps for every model but gm, whose thermostat time is 100 ps (friction_per_ps)
+    friction = 1 if getattr(args, "friction_per_ps", None) is None else args.friction_per_ps
     integrator = mm.LangevinMiddleIntegrator(
-        args.temperature * unit.kelvin, 1 / unit.picosecond, args.integration_fs * unit.femtoseconds
-    )
+        args.temperature * unit.kelvin, friction / unit.picosecond,
+        args.integration_fs * unit.femtoseconds,
+    )  # fmt: skip
     integrator.setRandomNumberSeed(args.seed)
     write_settings(paths.final_configuration, settings_of(args))
     return s, info, topology, system, positions, integrator
@@ -458,6 +468,13 @@ def run_workflow(args, log=print) -> None:
         and abs(dt_ns * 1e6 - args.integration_fs) > 1e-8
     ):
         raise ValueError("integration_fs cannot change when resuming: integrator.xml fixes it")
+    if (
+        resume
+        and "friction_per_ps" in args.specified
+        and abs(integrator.getFriction().value_in_unit(unit.picosecond**-1)
+                - args.friction_per_ps) > 1e-12
+    ):  # fmt: skip
+        raise ValueError("friction_per_ps cannot change when resuming: integrator.xml fixes it")
     n = intervals(args, dt_ns)
 
     monitor = None
@@ -473,6 +490,12 @@ def run_workflow(args, log=print) -> None:
         if getattr(args, "model", "aa") == "aa":
             simulation.minimizeEnergy()
             simulation.context.setVelocitiesToTemperature(args.temperature * unit.kelvin, args.seed)
+        elif getattr(args, "model", "aa") == "gm":  # the model's own: a lattice is not a membrane
+            from ..grimemadsen import start
+
+            log("Minimizing, then stepping up to "
+                f"{args.integration_fs:g} fs (a tenth and a third of it first)...")  # fmt: skip
+            start(simulation, temperature=args.temperature, seed=args.seed)
         else:  # a 20 fs step straight from a minimum blows up: walk it up first
             from ..martini import equilibrate
 
