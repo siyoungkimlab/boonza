@@ -57,6 +57,7 @@ const state = {
   pocket: +(localStorage.getItem("boonza.pocket") || 5),  // A: residues this near the ligand are its pocket
   selHidden: false,                 // (sel) unticked: still selected, not highlighted
   surfaceGrid: +(localStorage.getItem("boonza.surfaceGrid") || 0.5),  // A, View | Add Surface | Resolution
+  surfaceProbe: +(localStorage.getItem("boonza.surfaceProbe") || 1.4),  // A, View | Add Surface | Probe Radius
   // the ligand's MW, heavy atoms, logP and logD, top left: on unless turned off
   ligProps: localStorage.getItem("boonza.ligprops") !== "0",
   // the membrane guides: null (off) or {d, radius, span} in A, and for a curved membrane
@@ -1014,19 +1015,19 @@ function mapLayers() {
 }
 
 // a surface representation's mesh: made again when its atoms move, or its coloring,
-// atoms or the resolution change.  Electrostatic and hydrophobic color it by property;
+// atoms, the resolution or the probe's radius change.  Electrostatic and hydrophobic color it by property;
 // a color name paints it that color, anything else leaves it plain
 function surfaceOf(m, rep) {
-  const grid = state.surfaceGrid, s = rep.mesh;
+  const grid = state.surfaceGrid, probe = state.surfaceProbe, s = rep.mesh;
   const kind = ["electrostatic", "hydrophobic"].includes(rep.color) ? rep.color : "plain";
-  if (s && s.pos === m.pos && s.version === rep.version && s.grid === grid && s.color === rep.color) return s.mesh;
+  if (s && s.pos === m.pos && s.version === rep.version && s.grid === grid && s.probe === probe && s.color === rep.color) return s.mesh;
   const t0 = performance.now();
   const ids = repIds(rep);
   if (!ids.length) return null;
-  const mesh = surface(m, ids, kind, grid);
+  const mesh = surface(m, ids, kind, grid, probe);
   const c = kind === "plain" ? named(rep.color) : null;
   if (c) for (let v = 0; v < mesh.color.length; v += 3) { mesh.color[v] = c[0]; mesh.color[v + 1] = c[1]; mesh.color[v + 2] = c[2]; }
-  rep.mesh = { pos: m.pos, version: rep.version, grid, color: rep.color, mesh };
+  rep.mesh = { pos: m.pos, version: rep.version, grid, probe, color: rep.color, mesh };
   if (performance.now() - t0 > 2000) message(`surface: ${mesh.index.length / 3} triangles in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
   return mesh;
 }

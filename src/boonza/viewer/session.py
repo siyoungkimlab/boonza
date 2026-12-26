@@ -555,6 +555,16 @@ class Session:
     def nframes(self) -> int:
         return len(self.trajectory) if self.trajectory is not None else 1
 
+    def backbone_selection(self) -> str:
+        """What a trajectory of this system is superposed on when nothing says: the
+        protein's alpha carbons, else the backbone beads a coarse-grained one has
+        (empty: neither)."""
+        s = self.system
+        if len(s.select("protein and name CA")):
+            return "protein and name CA"
+        beads = [n for n in CG_BACKBONE.split() if len(s.select(f"name {n}"))]
+        return f"name {' '.join(beads)}" if beads else ""
+
     def set_glue(self, whole: bool = True, center: str | None = None,
                  fit: str | None = None, glue: str | None = None) -> None:  # fmt: skip
         """Change the periodic fixing and fitting; frames are recomputed."""
@@ -874,6 +884,7 @@ class Session:
                 "center": self.center,
                 "fit": self.fit,
                 "glue": self.glued,
+                "backbone": self.backbone_selection(),
             },
             "reps": reps,
         }
