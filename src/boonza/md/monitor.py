@@ -14,6 +14,7 @@ from __future__ import annotations
 import csv
 import json
 import math
+import os
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -292,9 +293,31 @@ def status(
 
 
 def write_status(path, doc: dict) -> None:
-    Path(path).write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
+    """Replace status.json in one step, so a kill cannot leave it half written.
+
+    A plain write truncates the file first, and a run killed at its walltime in
+    that instant leaves 0 bytes behind: every later link of the chain then dies
+    reading it, with the checkpoint beside it perfectly good. Writing a
+    neighbouring file and renaming it over the old one is atomic, so the file on
+    disk is always one status or the other.
+    """
+    path = Path(path)
+    tmp = path.with_name(path.name + ".new")
+    tmp.write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def load_status(path) -> dict | None:
     path = Path(path)
-    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+    if not path.is_file():
+        return None
+    text = path.read_text(encoding="utf-8")
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as e:
+        raise ValueError(
+            f"{path} is not readable as JSON ({e}). A file of "
+            f"{len(text)} bytes is what a run killed mid-write leaves; the checkpoint "
+            "beside it is unharmed, so restore the status from the last line of "
+            "performance.csv (outcome 'running', that step and time) and resume."
+        ) from e

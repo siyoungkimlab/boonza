@@ -1075,6 +1075,36 @@ def test_every_run_says_how_far_it_got(tmp_path, dipeptide):
     assert doc["target_production_ns"] == 0.004
 
 
+def test_the_status_is_replaced_whole(tmp_path, monkeypatch):
+    """A kill at the walltime used to catch the status file truncated and not yet
+    written, and every later link of the chain then died reading its 0 bytes while
+    the checkpoint beside it was fine. The write leaves no such window."""
+    status = tmp_path / "status.json"
+    monitor.write_status(status, {"outcome": "running", "final_production_step": 1000})
+    seen = []
+
+    def interrupted(*a, **k):  # a kill between writing the new file and the rename
+        seen.append(json.loads(status.read_text(encoding="utf-8")))
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("os.replace", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        monitor.write_status(status, {"outcome": "target_reached", "final_production_step": 2000})
+    assert seen == [{"outcome": "running", "final_production_step": 1000}]  # the old one, whole
+    assert monitor.load_status(status)["final_production_step"] == 1000
+
+
+def test_an_unreadable_status_says_what_to_do(tmp_path):
+    """The one that was left behind read as 'Expecting value: line 1 column 1', which
+    says nothing about which file, or that the run is recoverable."""
+    status = tmp_path / "status.json"
+    status.write_text("", encoding="utf-8")
+    with pytest.raises(ValueError, match="performance.csv") as e:
+        monitor.load_status(status)
+    assert "status.json" in str(e.value) and "0 bytes" in str(e.value)
+    assert monitor.load_status(tmp_path / "absent.json") is None  # no file is still no status
+
+
 @needs_amber  # two_ligands is parameterized with GAFF2
 def test_a_watched_run_resumed_unwatched_keeps_what_it_found(tmp_path, two_ligands):
     # seeded: without one the velocities differ every run, so whether the ligand
