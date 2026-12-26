@@ -1,14 +1,21 @@
 """boonza fep prep --rem: a receptor relaxed around ligand poses that clash with
 it, the poses held exactly, a soft minimization (REM) and then the force
 field's (EM), the pocket's residues free, backbone too, and their stereocentres held
-(boonza.fep.relief)."""
+(boonza.fep.relief).
+
+The peptide (data/fep/rem_aka.pdb: boonza.peptide("AKA"), heavy atoms, protonate) and
+the phenylethanol and toluene (data/fep/rem_ligands.sdf: RDKit, seed 7, MMFF) are
+coordinates, not built here: RDKit builds them a little differently from one release
+to the next, and the minimum REM finds for a peptide that is all pocket follows.  The
+same AKA built by three releases gave Lys 6.0 A (2026.03), Lys 2.6 A (2024.03) and
+the C-terminal Ala 3.6 A ahead of Lys (2026.09, CI from 2026-12-22), while each file
+gives the same result on OpenMM 8.2 and 8.6, Linux and macOS."""
 
 import csv
 
 import numpy as np
 import pytest
 from rdkit import Chem
-from rdkit.Chem import AllChem
 
 import boonza
 from boonza.fep import cli, relief
@@ -19,12 +26,8 @@ from test_fep_pipeline import DATA, _amber_tools  # noqa: E402
 needs_amber = pytest.mark.skipif(not _amber_tools(), reason="AmberTools (GAFF2) not installed")
 
 
-def _mol(smiles, name, seed=7):
-    m = Chem.AddHs(Chem.MolFromSmiles(smiles))
-    AllChem.EmbedMolecule(m, randomSeed=seed)
-    AllChem.MMFFOptimizeMolecule(m)
-    m.SetProp("_Name", name)
-    return m
+def _ligands(path=DATA / "rem_ligands.sdf"):
+    return list(Chem.SDMolSupplier(str(path), removeHs=False))
 
 
 def _improper(xyz, t) -> float:
@@ -49,15 +52,11 @@ def _clashing(tmp_path, mols, depth=1.2):
     """A charged-termini Ala-Lys-Ala slid, Lys's NZ first, against the first ligand
     until their closest heavy atoms are ``depth`` Å apart (a side chain where a
     ligand was placed), the ligands' SDF, and the peptide's PDB."""
-    from boonza.viewer.edit import protonate
-
     sdf = tmp_path / "ligands.sdf"
     with Chem.SDWriter(str(sdf)) as w:
         for m in mols:
             w.write(m)
-    s = boonza.peptide("AKA")
-    s = s.clone(np.flatnonzero(s.atoms["anum"] > 1))
-    protonate(s)
+    s = boonza.load(DATA / "rem_aka.pdb")
     pos = np.asarray(s.positions) - np.asarray(s.positions).mean(0)
     tip = pos[int(np.flatnonzero(np.asarray(s.atoms["name"]) == "NZ")[0])]
     lead = -tip / np.linalg.norm(tip)  # from NZ back to the peptide's centre
@@ -83,7 +82,7 @@ def test_the_receptor_makes_room_and_the_pose_is_kept(tmp_path):
     from boonza.md.config import build_parser, parse_arguments
     from boonza.md.prepare import forcefields, load_input
 
-    mols = [_mol("C[C@H](O)c1ccccc1", "phenylethanol"), _mol("Cc1ccccc1", "toluene")]
+    mols = _ligands()  # phenylethanol, toluene
     sdf, pdb = _clashing(tmp_path, mols)
     args = parse_arguments([str(pdb), "--workdir", str(tmp_path / "w"), "--platform", "CPU"],
                            build_parser("boonza fep prep"))  # fmt: skip
