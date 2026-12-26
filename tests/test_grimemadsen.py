@@ -79,13 +79,17 @@ def test_what_the_optimized_set_changed():
 
 def test_diacylglycerol():
     """DG: a glycerol and two phospholipid tails, bending freely.  Its glycerol is a tail
-    to itself and to tails (an oil), and the phospholipid's interface bead pulls it."""
+    to itself (an oil), a tail pulls it less than another tail, and the phospholipid's
+    interface bead pulls it."""
     wen = gm.MODELS["wen2025"]
     dg = wen.molecules["DG"]
     assert dg.beads == ("DGI", "T", "T") and dg.names == ("G", "T1", "T2")
     assert dg.angle is None and dg.separation == 1 and dg.mass is None
-    assert wen.pair("DGI", "DGI") == wen.pair("DGI", "T") == wen.pair("T", "T")
-    assert wen.pair("DGI", "I") == wen.pair("I", "I")
+    assert wen.pair("DGI", "DGI") == wen.pair("T", "T")
+    # a tail pulls the glycerol 0.8 times as hard as another tail, and pushes it at 35
+    assert wen.pair("DGI", "T") == pytest.approx((35.0, 0.8 * gm.B, 7.5, 15.0))
+    # the interface pulls it as it pulls another of itself, but over 15 Å
+    assert wen.pair("DGI", "I") == (*wen.pair("I", "I")[:3], 15.0)
     assert wen.pair("DGI", "H") == (50.0, 0.0, 7.5, 15.0)  # a head only pushes it
     assert wen.pair("DGI", "TGT") == wen.pair("T", "TGT") == wen.pair("DGI", "TGL")
     assert "DG" not in gm.MODELS["kim2022"].molecules

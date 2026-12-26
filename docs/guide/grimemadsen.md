@@ -83,8 +83,9 @@ here, and its checks are below.
 bonded beads kept apart, as `TG` is. Its glycerol is a tail bead to another
 glycerol and to tails (a = 50 kT/Å, the same b, 7.5 Å and 15 Å), which makes the
 liquid an oil, and `PL`'s interface bead pulls it as it pulls another interface
-bead (6.3 Å, 16.5 Å), which keeps it under the interface of a membrane. It adds
-no number that the set did not have. Its checks are below too.
+bead but over a shorter reach (6.3 Å, 15 Å and not 16.5 Å), which keeps it under
+the interface of a membrane up to about 20%. That reach is the one number it adds
+to the set. Its checks are below too.
 
 The angle is the model's one knob: `angle=1.5` (kT/rad²) stiffens every lipid of
 a system that has angles (`TG` has none), `angle={"PL": 1.5}` one kind.
@@ -296,21 +297,48 @@ the soft membrane.
 ## Checks of diacylglycerol
 
 `DG` was made for its liquid, and the rest is what the model then gives. Diolein
-is 621 g/mol at 0.92 g/cm³, so 1.12 nm³ a molecule, with a surface tension of
-19.1 mN/m; 512 `DG` at 310 K give 1.12 nm³ and 20.6 ± 0.3 mN/m, and the liquid has
-no order (0.04, where 0 is none and 1 is every molecule along one line). With the
-glycerol pulling tails 0.9 times as hard the tension is 19.0 and the volume 1.14.
+is 621 g/mol at 0.92 g/cm³, so 1.12 nm³ a molecule, with a tension against water
+of 17.2 mN/m (Nakajima, J. Am. Oil Chem. Soc. 2004, as Campomanes et al., Biophys.
+Rep. 2021, give it; their all-atom model has 19.1); 512 `DG` at 310 K give 1.13 nm³
+and 17.7 ± 0.7 mN/m, and at the liquid's surface the glycerol is the outermost bead
+of half the molecules (a third would be chance).
 
-In a `PL` membrane (about 970 lipids at zero tension, 200,000 steps, the second
-half measured, one run each):
+That is the work of one pair, the glycerol and a tail: (7.5 Å, 15 Å, 35 kT/Å,
+0.8 b). As a tail to tails, (7.5, 15, 50, b), the liquid has 1.12 nm³ but 21 mN/m
+and no glycerol turned outward (40%). The weaker pull lowers the tension, and the
+softer push takes back most of the volume it adds:
 
-| `DG` | area a `DG` adds, Å² | `DG` at the midplane | crossed to the other leaflet | what it does |
+| glycerol and tail | nm³ a molecule | mN/m | glycerol outermost |
+|---|---|---|---|
+| (7.5, 15, 50, b) | 1.120 | 21.5 | 40% |
+| (7.5, 15, 35, 0.9 b) | 1.109 | 19.2 | 43% |
+| **(7.5, 15, 35, 0.8 b)** | **1.133** | **17.7** | **50%** |
+| (7.5, 15, 25, 0.7 b) | 1.122 | 17.5 | 55% |
+| (7.5, 15, 50, 0.8 b) | 1.159 | 16.4 | 52% |
+
+In a `PL` membrane (1,568 lipids at zero tension, 300,000 steps, the last third
+measured, one run each), against the diolein in DOPC of Campomanes, Zoni and Vanni
+(Commun. Chem. 2019, their Figure 4b): nearly all of it in the leaflets up to 20%,
+the leaflets holding about 25 mol% at most, and a lens at 40%. A glycerol is
+between the leaflets when it is nearer the membrane's middle than halfway from
+where the leaflets' glycerols sit, and in a lens when ten or more of those are
+joined within 12 Å.
+
+| `DG` | in the leaflets, mol% of the membrane | theirs | between the leaflets, apart | in a lens |
 |---|---|---|---|---|
-| 5% | 23 | 3% | 12% | dissolved |
-| 10% | 27 | 3% | 10% | dissolved |
-| 20% | 33 | 3% | 15% | dissolved |
-| 30% | 36 | 7% | 31% | dissolved |
-| 50% | | 30% | 44% | an oil between the leaflets |
+| 10% | 9.8 | 9.3 | 2% | 0 |
+| 20% | 19.4 | 18.5 | 3% | 0 |
+| 30% | 27.0 | 22.5 | 9% | 1% |
+| 40% | 23.4 | 24 | 8% | 33% |
+
+With the glycerol a tail to tails, too much leaves (17.8 and 14.5 mol% in the
+leaflets at 30% and 40%) and a lens begins at 30%; with (7.5, 15, 25, 0.7 b), the
+other pair that gives the liquid, too little does (28.7 and 28.2). With the
+interface bead's reach at 16.5 Å, as between two interface beads, 38 of 40 mol%
+are still in the leaflets at 40%.
+
+The rest of this section was measured with the glycerol a tail to tails and
+has not been repeated.
 
 Its glycerol sits 5 Å deeper than the phospholipid's interface bead, and no `DG`
 is more likely beside another than chance would have it up to 30%. It crosses
