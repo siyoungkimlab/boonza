@@ -702,8 +702,8 @@ kinase, and `boonza view` colors them: View | Protein Family | Kinase.
 ```python
 from boonza.kinase_regions import find_kinases, kinase_regions
 
-find_kinases(sequence)        # per domain: like, score, regions {key: (start, stop)}
-kinase_regions(s)             # the same for a System: chain, regions {key: residue indices}
+find_kinases(sequence)  # per domain: like, score, regions {key: (start, stop)}
+kinase_regions(s)  # the same for a System: chain, regions {key: residue indices}
 ```
 
 In the viewer each segment's ribbon and carbons take its color over whatever the
