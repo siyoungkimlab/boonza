@@ -249,6 +249,58 @@ def all_atom_nonbonded(args) -> dict:
                                 else None)}  # fmt: skip
 
 
+#: periodic = false: the wall's spring on a bead past its radius (kJ/mol/nm^2).  A bead
+#: 1 nm out pays 50 kJ/mol, 20 kT, so a lipid leaving into the vacuum is turned back.
+WALL_KJ = 100.0
+
+
+def _isolate(system, topology, s, mm) -> str:
+    """Make a GrimeMadsen system one in vacuum, without periodic boundaries
+    (periodic = false), and say what it got.
+
+    A vesicle needs no images: with nothing to fill the box, a box only puts copies
+    of it one cell away.  :func:`to_openmm` has already cut its pairs without them
+    (CutoffNonPeriodic); this adds what a box gave it besides.  Its centre of mass
+    is held still (CMMotionRemover): with no images the thermostat's kicks would walk
+    the whole body away, tens of nm in microseconds.  A flat-bottomed wall on every
+    bead, the sphere about the system's centre inscribed in its built cell, turns
+    back a lipid that evaporates, as an image would have sent one back in from the
+    other side.  The cell stays as the trajectory's and the frames' box, so they read
+    as a periodic run's do; nothing interacts across it.
+    """
+    cell = np.asarray(s.cell, float) / 10.0  # nm
+    if not cell.any() or np.abs(cell - np.diag(np.diag(cell))).max() > 1e-6:
+        raise ValueError("periodic = false puts its wall inside the system's cell, which has "
+                         "to be a rectangular box")  # fmt: skip
+    xyz = np.asarray(s.positions, float) / 10.0
+    centre = xyz.mean(0)
+    radius = 0.5 * float(np.diag(cell).min())
+    reach = float(np.linalg.norm(xyz - centre, axis=1).max())
+    if reach >= radius:
+        raise ValueError(f"periodic = false: the system reaches {reach:.1f} nm from its "
+                         f"centre, past the wall at {radius:.1f} nm (half the cell's "
+                         "shortest edge); build it with more room around it")  # fmt: skip
+    wall = mm.CustomExternalForce(
+        "0.5*wall_k*step(d)*d^2; d = sqrt((x-wall_x)^2 + (y-wall_y)^2 + (z-wall_z)^2) - wall_r"
+    )
+    for name, v in (("wall_k", WALL_KJ), ("wall_x", centre[0]), ("wall_y", centre[1]),
+                    ("wall_z", centre[2]), ("wall_r", radius)):  # fmt: skip
+        wall.addGlobalParameter(name, float(v))
+    for i in range(system.getNumParticles()):
+        wall.addParticle(i, [])
+    wall.setName("wall")
+    system.addForce(wall)
+    system.addForce(mm.CMMotionRemover(10))
+    vectors = [mm.Vec3(*row) for row in cell]
+    system.setDefaultPeriodicBoxVectors(*vectors)
+    topology.setPeriodicBoxVectors(vectors)
+    return (
+        f"No periodic boundaries: pairs cut without images, the centre of mass held "
+        f"still, and a wall {radius:.1f} nm from the centre, {radius - reach:.1f} nm "
+        "beyond the farthest bead"
+    )
+
+
 def _new_run(args, paths: RunPaths, src: Path, log):
     """Build a new run's system, OpenMM system and integrator, and write
     its files up to ``final.toml``."""
@@ -277,13 +329,17 @@ def _new_run(args, paths: RunPaths, src: Path, log):
         options = all_atom_nonbonded(args)
     elif getattr(args, "model", "aa") == "gm":
         # each pair of a GrimeMadsen system ends at its own reach (rc), and the
-        # longest of them is the cutoff, as boonza.grimemadsen.simulation runs it
-        options = {"nonbonded_method": "CutoffPeriodic"}
+        # longest of them is the cutoff, as boonza.grimemadsen.simulation runs it;
+        # periodic = false cuts it without images (_isolate adds the rest)
+        isolated = getattr(args, "periodic", None) is False
+        options = {"nonbonded_method": "CutoffNonPeriodic" if isolated else "CutoffPeriodic"}
     else:  # Martini: GROMACS's reaction field and shifted Lennard-Jones
         from ..martini import OPENMM_OPTIONS
 
         options = {**OPENMM_OPTIONS, "cutoff": 10.0 * args.cutoff_nm}
     topology, system, positions = to_openmm(s, **options)
+    if getattr(args, "model", "aa") == "gm" and getattr(args, "periodic", None) is False:
+        log(_isolate(system, topology, s, mm))
     if getattr(args, "barostat", "isotropic") != "none":
         system.addForce(_barostat(args, mm, unit, every=0))  # asleep until NPT
     if args.dihedral_restraint != "none":
@@ -475,6 +531,9 @@ def run_workflow(args, log=print) -> None:
                 - args.friction_per_ps) > 1e-12
     ):  # fmt: skip
         raise ValueError("friction_per_ps cannot change when resuming: integrator.xml fixes it")
+    if (resume and "periodic" in args.specified
+            and bool(args.periodic) != system.usesPeriodicBoundaryConditions()):  # fmt: skip
+        raise ValueError("periodic cannot change when resuming: system.xml fixes it")
     n = intervals(args, dt_ns)
 
     monitor = None

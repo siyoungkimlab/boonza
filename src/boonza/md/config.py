@@ -152,8 +152,10 @@ _SIRAH = {**_CG, "cutoff_nm": 1.2, "elastic": True, "elastic_lower_nm": 0.05}
 #: a Langevin thermostat of 100 ps (0.01/ps, where every other model has 1/ps), and
 #: 0 bar, since nothing in the box presses.  A 50 fs step makes 0.01 ns only 200
 #: steps, so a checkpoint every 1 ns, and an equilibration of 1 ns each way after the
-#: model's own warm-up (boonza.grimemadsen.start).
-_GM = {"integration_fs": 50.0, "friction_per_ps": 0.01, "pressure": 0.0, "solvate": "none",
+#: model's own warm-up (boonza.grimemadsen.start).  It is periodic unless asked not to be:
+#: a vesicle has no images to need, and periodic = false runs it in vacuum (run._isolate).
+_GM = {"integration_fs": 50.0, "friction_per_ps": 0.01, "periodic": True, "pressure": 0.0,
+       "solvate": "none",
        "equilibration_ns": 1.0, "equilibration_report_interval_ns": 0.1,
        "checkpoint_interval_ns": 1.0}  # fmt: skip
 MODEL_DEFAULTS: dict = {"martini2": dict(_MARTINI), "martini3": dict(_MARTINI),
@@ -165,7 +167,7 @@ ALL_ATOM_ONLY = ("forcefields", "ligand_mode", "ligandff", "charge_model", "char
 #: Settings that only a SIRAH run has.
 SIRAH_ONLY = ("termini", "strict_mapping")
 #: Settings that only a GrimeMadsen run has.
-GM_ONLY = ("friction_per_ps",)
+GM_ONLY = ("friction_per_ps", "periodic")
 #: Settings a GrimeMadsen run has no use for, beyond the all-atom and coarse-grained
 #: ones: it adds no water, holds no fold and watches no ligand, and its pair is
 #: neither Lennard-Jones nor cut where one chooses.
@@ -244,6 +246,8 @@ DEFAULTS: dict = {
     "integration_fs": 2.0,
     # None is the 1/ps every model but gm runs with, and is written nowhere
     "friction_per_ps": None,
+    # None for every model but gm, which is periodic unless periodic = false
+    "periodic": None,
     "hmr": False,
     "rem": False,
     "strict_mapping": False,
@@ -375,7 +379,7 @@ _NUMBERS = {
     "protein_distance_nm",
 }
 _INTEGERS = {"seed", "confirmation_checks", "protein_copies"}
-_BOOLEANS = {"hmr", "rem", "early_stop", "elastic", "neutral_termini", "gromacs",
+_BOOLEANS = {"hmr", "rem", "early_stop", "elastic", "neutral_termini", "gromacs", "periodic",
              "lipid_numbers",
              "dispersion_correction",
              "cofactors", "cofactor_anchors", "cofactor_side_chains", "strict_mapping",
@@ -406,6 +410,7 @@ MONITOR_SELECTORS = ("monitor_ligand", "monitor_chain", "monitor_component", "mo
 RESTARTABLE = (
     "production_ns",
     "integration_fs",
+    "periodic",
     "hmr",
     "dihedral_restraint",
     "dihedral_restraint_kJ",
@@ -854,6 +859,12 @@ def build_parser(prog: str = "boonza md") -> argparse.ArgumentParser:
                    "--model gm only: the Langevin thermostat's friction (1/ps); default 0.01 "
                    "for gm, a thermostat time of 100 ps, as the model is run (every other "
                    "model runs at 1/ps)")])  # fmt: skip
+    run.add_argument("--periodic", action=argparse.BooleanOptionalAction,
+                     help="--model gm only: periodic boundaries (default) or none "
+                          "(--no-periodic, with --barostat none): a vesicle in vacuum, its "
+                          "pairs cut without images, its centre of mass held still, and a "
+                          "wall inscribed in the built cell turning back evaporating "
+                          "lipids")  # fmt: skip
     numbers(run, [
         ("--equilibration-ns", "equilibration_ns", "NVT and NPT equilibration, each (ns)"),
         ("--production-ns", "production_ns", "absolute production target (ns)"),
@@ -1291,6 +1302,9 @@ def finish(args) -> None:
                              "ends at its own reach), no fold to hold")  # fmt: skip
         if args.solvate != "none":
             raise ValueError("a GrimeMadsen system has no water to add: solvate = 'none'")
+        if args.periodic is False and args.barostat != "none":
+            raise ValueError("periodic = false has no box for a barostat to scale: give "
+                             "barostat = 'none'")  # fmt: skip
         args.forcefields = ()  # they come with the system
     else:
         wrong = [k for k in ALL_ATOM_ONLY if k in given]

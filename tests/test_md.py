@@ -1783,6 +1783,76 @@ def test_boonza_md_runs_a_gm_membrane(tmp_path, gm_bilayer):
         run_workflow(parse_arguments([*argv, *longer, "--friction-per-ps", "0.1"]), log=quiet)
 
 
+def test_gm_periodic_is_gm_s_alone():
+    """periodic is gm's: unset and written nowhere for every other model, which refuses
+    it; gm is periodic unless asked, and without a box it takes no barostat."""
+    for argv in (["x.pdb"], ["x.pdb", "--model", "martini3"], ["x.pdb", "--model", "martini2"],
+                 ["x.pdb", "--model", "sirah"]):  # fmt: skip
+        a = parse_arguments(argv)
+        assert a.periodic is None and "periodic" not in config.settings_of(a)
+        for flag in ("--periodic", "--no-periodic"):
+            with pytest.raises(SystemExit):
+                parse_arguments([*argv, flag])
+    g = parse_arguments(["x.dms", "--model", "gm"])
+    assert g.periodic is True and config.settings_of(g)["periodic"] is True
+    assert parse_arguments(["x.dms", "--model", "gm", "--no-periodic", "--barostat",
+                            "none"]).periodic is False  # fmt: skip
+    for baro in ("isotropic", "membrane", "axial"):
+        with pytest.raises(SystemExit):
+            parse_arguments(["x.dms", "--model", "gm", "--no-periodic", "--barostat", baro])
+
+
+def test_boonza_md_runs_a_gm_vesicle_without_a_box(tmp_path):
+    """periodic = false: no images, a wall inscribed in the cell and the centre of mass
+    held still.  With the vesicle far from its images the forces are the periodic
+    run's to the digit; the cell is kept as the box of the frames; and a resume cannot
+    turn the boundaries back on."""
+    import openmm as mm
+
+    from boonza import grimemadsen as gm
+
+    built = tmp_path / "vesicle.dms"
+    boonza.save(gm.vesicle({"PL": 1}, radius=40.0, padding=40.0, temperature=298.0), built)
+    work = tmp_path / "run"
+    argv = [str(built), "--model", "gm", "--no-periodic", "--barostat", "none",
+            "--workdir", str(work)]  # fmt: skip
+    run_workflow(parse_arguments([*argv, *GM_SHORT]), log=quiet)
+    p = RunPaths(work)
+    assert json.loads(p.status_json.read_text())["outcome"] == "target_reached"
+    system = mm.XmlSerializer.deserialize(p.system_xml.read_text())
+    assert not system.usesPeriodicBoundaryConditions()
+    names = [f.getName() for f in system.getForces()]
+    assert "wall" in names and any(isinstance(f, mm.CMMotionRemover) for f in system.getForces())
+    assert not any(isinstance(f, mm.MonteCarloBarostat) for f in system.getForces())
+    s = boonza.load(p.final_dms)
+    assert np.allclose(s.cell, boonza.load(built).cell)  # the built cell, not OpenMM's 2 nm
+    # the same forces as the periodic model's at these positions, the wall at rest
+    ref = gm.simulation(boonza.load(built), temperature=298.0, platform="Reference")
+    ref.context.setPositions(s.positions / 10.0)
+    ctx = mm.Context(system, mm.VerletIntegrator(0.001), mm.Platform.getPlatformByName("Reference"))
+    ctx.setPositions(s.positions / 10.0)
+    mine = ctx.getState(getEnergy=True).getPotentialEnergy()._value
+    theirs = ref.context.getState(getEnergy=True).getPotentialEnergy()._value
+    assert mine == pytest.approx(theirs, rel=1e-9)
+    longer = [*GM_SHORT]
+    longer[longer.index("--production-ns") + 1] = "0.04"
+    with pytest.raises(ValueError, match="periodic cannot change"):
+        on = [str(built), "--model", "gm", "--periodic", "--barostat", "none"]
+        run_workflow(parse_arguments([*on, "--workdir", str(work), *longer]), log=quiet)
+    run_workflow(parse_arguments([*argv, *longer]), log=quiet)
+    assert json.loads(p.status_json.read_text())["final_production_step"] == 800
+
+
+def test_gm_periodic_refuses_what_does_not_fit_its_wall(tmp_path, gm_bilayer):
+    """The wall is the sphere inscribed in the cell: a system reaching past it -- a
+    bilayer, which spans its cell and needs its images -- is refused before anything
+    runs, not squeezed."""
+    with pytest.raises(ValueError, match="more room"):
+        run_workflow(parse_arguments([str(gm_bilayer), "--model", "gm", "--no-periodic",
+                                      "--barostat", "none", "--workdir", str(tmp_path / "run"),
+                                      *GM_SHORT]), log=quiet)  # fmt: skip
+
+
 def test_gm_runs_only_at_the_temperature_it_was_built_for(tmp_path, gm_bilayer):
     """Its parameters are kT turned into kcal/mol at 298 K: at 310 K they would be
     another model, so the run is refused before anything is built."""
