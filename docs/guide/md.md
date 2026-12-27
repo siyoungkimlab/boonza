@@ -173,6 +173,7 @@ ligands included.
 | `temperature`, `pressure` | 298 K, 1 bar | |
 | `barostat`, `surface_tension` | `isotropic`, 0 | `membrane` scales x and y together and z on its own (semi-isotropic, for a planar bilayer), held at `surface_tension` (bar nm; 0 is tensionless) -- under `gm`, z stays fixed; `axial` scales z alone with x and y fixed (a tube along z finds its length); `none` keeps the volume fixed |
 | `friction_per_ps` | 0.01 under `gm` | `gm` only: the Langevin thermostat's friction (1/ps). Every other model runs at 1/ps, which is not a setting |
+| `periodic` (`--no-periodic`) | true under `gm` | `gm` only: false runs the system in vacuum, without periodic boundaries; see [GrimeMadsen runs](#grimemadsen-runs) |
 | `equilibration_ns` | 0.1 | NVT, then the same of NPT |
 | `production_ns` | 100 | absolute target |
 | `*_report_interval_ns`, `checkpoint_interval_ns` | 0.01 / 1.0, 0.01 | checkpoints must divide the production report interval |
@@ -610,6 +611,25 @@ It runs as the model has been run, which is what `--model gm` fills in:
 | `barostat = "membrane"` | x and y together, **z fixed**: there is nothing above a membrane to press on it |
 | `solvate` | `none` |
 | `equilibration_ns`, `checkpoint_interval_ns` | 1, 1 (0.01 ns is only 200 steps of 50 fs) |
+
+**A vesicle needs no periodic boundaries.** There is no water to fill the box, so a
+box only puts copies of the vesicle one cell away. `--no-periodic` (with `--barostat
+none`) runs it in vacuum instead:
+
+```bash
+boonza md vesicle.dms --model gm --barostat none --no-periodic --production-ns 10000
+```
+
+Its pairs are cut without images. Two things a box gave it are kept: its centre of
+mass is held still, since with no images the thermostat's kicks would walk the whole
+vesicle away (tens of nm in microseconds), and a wall on every bead, the sphere about
+the system's centre inscribed in the built cell (100 kJ/mol/nm² past it), turns back
+a lipid that evaporates, as an image would have sent one back in. So the cell sets
+the room: build the vesicle with its padding, as above. A system that reaches past
+the wall -- a bilayer or a tube, which span their cell -- is refused. The cell stays
+the box of `trajectory.dcd` and the frames, which are not wrapped, so they read as a
+periodic run's do; nothing interacts across it. Away from its images, the vesicle's
+forces are the periodic run's to the digit. A resume cannot change `periodic`.
 
 **The temperature is the one the system was built for.** The model is set in kT,
 which `boonza.grimemadsen` turns into kcal/mol at the temperature it builds at, and
