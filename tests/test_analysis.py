@@ -216,3 +216,28 @@ def test_area_derivative_scales_molecules_under_constraints():
     assert area_derivative(ctx) == 0.0
     with pytest.raises(ValueError, match="constraints"):
         area_derivative(ctx, molecules=False)
+
+
+def test_leaflet_depth_follows_the_two_surfaces():
+    from boonza.martini import bilayer, parameters
+
+    lipids = parameters("martini_v3.0.0_ffbonded_v2.itp", "martini_v3.0.0_phospholipids_PC_v2.itp")
+    s = bilayer(lipids, {"POPC": 16}, numbers=True, salt=0).system()
+    up, lo = "chain UPPER and name PO4", "chain LOWER and name PO4"
+    phosphate = boonza.leaflet_depth(s, "name PO4", upper=up, lower=lo)
+    upper = np.isin(np.unique(s.atoms["residue"][s.select("name PO4").ids]),
+                    s.atoms["residue"][s.select(up).ids])  # fmt: skip
+    assert np.allclose(phosphate[upper], 1.0, atol=0.05)
+    assert np.allclose(phosphate[~upper], 0.0, atol=0.05)
+    tails = boonza.leaflet_depth(s, "name C4A C4B", upper=up, lower=lo)  # the tails' ends
+    assert ((tails > 0.25) & (tails < 0.75)).all()
+    heads = boonza.leaflet_depth(s, "name NC3", upper=up, lower=lo)  # beyond the phosphates
+    assert ((heads < 0) | (heads > 1)).all()
+    # the same across the box's edges, and frame by frame
+    moved = s.positions.copy()
+    moved[:, 2] = (moved[:, 2] + 0.5 * s.cell[2, 2]) % s.cell[2, 2]
+    moved[:, 0] = (moved[:, 0] + 0.3 * s.cell[0, 0]) % s.cell[0, 0]
+    both = boonza.leaflet_depth(s, "name PO4", np.stack([s.positions, moved]), upper=up, lower=lo)
+    assert both.shape == (2, 32) and np.allclose(both[0], both[1], atol=1e-6)
+    # a surface with no atom within reach says so
+    assert np.isnan(boonza.leaflet_depth(s, "name PO4", upper=up, lower=lo, reach=0.1)).any()

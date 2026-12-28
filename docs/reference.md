@@ -492,6 +492,29 @@ one Frame, or one (natoms, 3) array.  One frame gives its Clusters, frames a lis
     found = each[-1]
     found[0].size, found[0].anisotropy, found.sizes, len(found.unclustered)
 
+### `boonza.leaflet_depth(system, sel, positions=None, *, upper, lower, reach: 'float' = 20.0, weights=None)`
+
+How deep each molecule ``sel`` picks sits in a membrane, frame by frame: 0 at
+the lower leaflet's surface, 1 at the upper one's, 0.5 halfway between them.
+
+Each molecule stands at the centre of its atoms in ``sel``, made whole across the
+box, as in :func:`clusters`.  ``upper`` and ``lower`` pick the atoms that mark
+the two surfaces -- a Martini phospholipid's phosphates, leaflet by leaflet:
+``"chain UPPER and name PO4"`` -- and a surface's height at a molecule is the
+mean of its atoms within ``reach`` Å of it in the plane of the membrane (xy),
+across the box's edges, so a membrane that bends, or swells around a lens, is
+followed.  Below 0 or above 1 is beyond a surface, in the water; NaN where a
+surface has no atom within reach.
+
+One frame gives an array, a depth for each molecule in residue order; frames a
+(nframes, molecules) array.  ``positions`` and ``weights`` are as for
+:func:`clusters`.
+
+    glycerol = s.select("resname TO and name GL1 GL2 GL3").ids
+    depth = boonza.leaflet_depth(s, glycerol, frame, upper="chain UPPER and name PO4",
+                                 lower="chain LOWER and name PO4")
+    between = (depth > 0.3) & (depth < 0.7)   # nearer the middle than a surface
+
 ### `class boonza.analysis.Clusters(found, unclustered, total: 'int')`
 
 What :func:`clusters` finds: the clusters, largest first, and what is in none.

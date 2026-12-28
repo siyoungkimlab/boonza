@@ -32,7 +32,7 @@ SECTIONS = [
     ("Analysis", ["rmsd_trajectory", "rmsf", "radius_of_gyration", "rdf", "residue_contacts",
                   "sasa", "hbonds", "HBonds", "baker_hubbard", "wernet_nilsson", "dssp",
                   "backbone_dihedrals", "backbone_hbonds", "kinase_state",
-                  "kinase_states", "KinaseState", "area_derivative", "clusters",
+                  "kinase_states", "KinaseState", "area_derivative", "clusters", "leaflet_depth",
                   "analysis.Clusters", "analysis.Cluster"]),
     ("RDKit", ["to_rdkit", "from_rdkit", "fragments_to_rdkit", "assign_bond_orders"]),
     ("OpenMM", ["to_openmm", "from_openmm", "openmm_energies"]),

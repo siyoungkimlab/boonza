@@ -16,6 +16,7 @@ and cell by default) and follows a reference implementation exactly:
 * ``block_average``: Flyvbjerg-Petersen blocking, the standard error of a correlated series
 * ``area_derivative``: dU/dA at constant volume, whose average is a surface tension
 * ``clusters``: the molecules a selection picks, joined when near, as a droplet nucleates
+* ``leaflet_depth``: where molecules sit between a membrane's two surfaces
 
 Lengths are in Å and areas in Å^2.
 """
@@ -669,16 +670,54 @@ def clusters(system, sel, positions=None, *, cutoff: float, minimum: int = 2, we
     """
     ids = _ids(system, sel)
     w = _weights(system, ids, weights) if len(ids) else None
+
+    def one_frame(xyz, cell):
+        return _clusters(system, ids, xyz, cell, cutoff, minimum, w)
+
+    return _each_frame(system, positions, one_frame)
+
+
+def _each_frame(system, positions, one_frame):
+    """``one_frame(xyz, cell)`` of every frame ``positions`` gives, as :func:`clusters` and
+    :func:`leaflet_depth` read them: the system's trajectory, else its own positions, or a
+    trajectory, Frames or an array (a list back), or one Frame or (natoms, 3) array (its
+    result alone)."""
     if positions is None:
         positions = system.trajectory if system.trajectory is not None else system.positions
     if hasattr(positions, "chunks"):  # a trajectory, read a block at a time
-        return [_clusters(system, ids, f.positions, f.box, cutoff, minimum, w)
-                for block in positions.chunks() for f in block]  # fmt: skip
+        return [one_frame(f.positions, f.box) for block in positions.chunks() for f in block]
     one = hasattr(positions, "box") or np.ndim(getattr(positions, "positions", positions)) == 2
     xyz, boxes = _frames(system, positions, system.cell)
-    found = [_clusters(system, ids, x, b, cutoff, minimum, w)
-             for x, b in zip(xyz, boxes, strict=True)]  # fmt: skip
+    found = [one_frame(x, b) for x, b in zip(xyz, boxes, strict=True)]
     return found[0] if one else found
+
+
+def _centres(system, ids, xyz, cell, weights=None):
+    """The molecules ``ids`` touch (residue indices), which of them each of ``ids`` is in,
+    and the centre of each one's atoms in ``ids`` (weighed by ``weights``, alike when
+    None) made whole across ``cell``; with the nearest-image displacement for ``cell``."""
+    xyz = np.asarray(xyz, float)
+    cell = np.zeros((3, 3)) if cell is None else np.asarray(cell, float)
+    periodic = bool(cell.any())
+    inverse = np.linalg.inv(cell) if periodic else None
+
+    def nearest(d):  # a displacement, to the nearest image
+        return d - np.round(d @ inverse) @ cell if periodic else d
+
+    residue = np.asarray(system.atoms["residue"])
+    which, index = np.unique(residue[ids], return_inverse=True)
+    n = len(which)
+    if n == 0:
+        return which, index, np.zeros((0, 3)), nearest
+    _, first = np.unique(index, return_index=True)
+    w = np.ones(len(ids)) if weights is None else np.asarray(weights, float)
+    anchor = xyz[ids[first]]
+    d = nearest(xyz[ids] - anchor[index]) * w[:, None]
+    mass = np.bincount(index, w, n)
+    centre = (
+        anchor + np.stack([np.bincount(index, d[:, k], n) for k in range(3)], 1) / mass[:, None]
+    )
+    return which, index, centre, nearest
 
 
 def _clusters(system, ids, xyz, cell, cutoff: float, minimum: int, weights=None) -> Clusters:
@@ -691,25 +730,12 @@ def _clusters(system, ids, xyz, cell, cutoff: float, minimum: int, weights=None)
 
     xyz = np.asarray(xyz, float)
     cell = np.zeros((3, 3)) if cell is None else np.asarray(cell, float)
-    residue = np.asarray(system.atoms["residue"])
-    which, index = np.unique(residue[ids], return_inverse=True)  # the molecules picked
+    which, _, centre, nearest = _centres(system, ids, xyz, cell, weights)
     n = len(which)
     if n == 0:
         return Clusters([], [], 0)
     periodic = bool(cell.any())
-    inverse = np.linalg.inv(cell) if periodic else None
-
-    def nearest(d):  # a displacement, to the nearest image
-        return d - np.round(d @ inverse) @ cell if periodic else d
-
-    _, first = np.unique(index, return_index=True)
-    w = np.ones(len(ids)) if weights is None else np.asarray(weights, float)
-    anchor = xyz[ids[first]]
-    d = nearest(xyz[ids] - anchor[index]) * w[:, None]
-    mass = np.bincount(index, w, n)
-    centre = (
-        anchor + np.stack([np.bincount(index, d[:, k], n) for k in range(3)], 1) / mass[:, None]
-    )
+    residue = np.asarray(system.atoms["residue"])
     every, starts, counts = np.unique(residue, return_index=True, return_counts=True)
     where = np.searchsorted(every, which)
     starts, counts = starts[where], counts[where]  # each picked molecule's atoms
@@ -731,3 +757,68 @@ def _clusters(system, ids, xyz, cell, cutoff: float, minimum: int, weights=None)
     found.sort(key=lambda c: -c.size)
     taken = np.concatenate([c.residues for c in found]) if found else np.zeros(0, np.int64)
     return Clusters(found, np.setdiff1d(which, taken), n)
+
+
+def leaflet_depth(system, sel, positions=None, *, upper, lower, reach: float = 20.0,
+                  weights=None):  # fmt: skip
+    """How deep each molecule ``sel`` picks sits in a membrane, frame by frame: 0 at
+    the lower leaflet's surface, 1 at the upper one's, 0.5 halfway between them.
+
+    Each molecule stands at the centre of its atoms in ``sel``, made whole across the
+    box, as in :func:`clusters`.  ``upper`` and ``lower`` pick the atoms that mark
+    the two surfaces -- a Martini phospholipid's phosphates, leaflet by leaflet:
+    ``"chain UPPER and name PO4"`` -- and a surface's height at a molecule is the
+    mean of its atoms within ``reach`` Å of it in the plane of the membrane (xy),
+    across the box's edges, so a membrane that bends, or swells around a lens, is
+    followed.  Below 0 or above 1 is beyond a surface, in the water; NaN where a
+    surface has no atom within reach.
+
+    One frame gives an array, a depth for each molecule in residue order; frames a
+    (nframes, molecules) array.  ``positions`` and ``weights`` are as for
+    :func:`clusters`.
+
+        glycerol = s.select("resname TO and name GL1 GL2 GL3").ids
+        depth = boonza.leaflet_depth(s, glycerol, frame, upper="chain UPPER and name PO4",
+                                     lower="chain LOWER and name PO4")
+        between = (depth > 0.3) & (depth < 0.7)   # nearer the middle than a surface
+    """
+    ids = _ids(system, sel)
+    up, down = _ids(system, upper), _ids(system, lower)
+    w = _weights(system, ids, weights) if len(ids) else None
+
+    def one_frame(xyz, cell):
+        return _leaflet_depth(system, ids, up, down, xyz, cell, reach, w)
+
+    found = _each_frame(system, positions, one_frame)
+    return np.array(found) if isinstance(found, list) else found
+
+
+def _leaflet_depth(system, ids, up, down, xyz, cell, reach, weights):
+    """:func:`leaflet_depth` of one frame."""
+    from scipy.spatial import cKDTree
+
+    xyz = np.asarray(xyz, float)
+    cell = np.zeros((3, 3)) if cell is None else np.asarray(cell, float)
+    _, _, centre, _ = _centres(system, ids, xyz, cell, weights)
+    if not len(centre):
+        return np.zeros(0)
+    periodic = bool(cell.any())
+    if periodic and np.abs(cell - np.diag(np.diag(cell))).max() > 1e-6:
+        raise ValueError("leaflet_depth needs a rectangular box")
+    side = np.diag(cell) if periodic else None
+
+    def height(surface):  # the surface's mean z near each molecule, relative to it
+        flat = xyz[surface, :2] % side[:2] if periodic else xyz[surface, :2]
+        tree = cKDTree(flat, boxsize=side[:2] if periodic else None)
+        near = tree.query_ball_point(centre[:, :2] % side[:2] if periodic else centre[:, :2],
+                                     reach)  # fmt: skip
+        i = np.repeat(np.arange(len(near)), [len(k) for k in near])
+        dz = xyz[surface[np.concatenate(near).astype(int)], 2] - centre[i, 2]
+        if periodic:
+            dz -= side[2] * np.round(dz / side[2])
+        with np.errstate(invalid="ignore", divide="ignore"):
+            return np.bincount(i, dz, len(centre)) / np.bincount(i, minlength=len(centre))
+
+    top, bottom = height(up), height(down)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return -bottom / (top - bottom)
