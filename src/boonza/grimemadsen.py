@@ -231,14 +231,14 @@ MODELS = {
             # changes nothing that was measured), so its tail is a type of its own
             # (TGT) beside the phospholipid's (T), which pushes twice as hard;
             # where the two meet the push is between theirs (_MEET)
-            ("TGL", "TGL"): _SOFT_B,
-            ("TGL", "TGT"): _SOFT_B,
+            ("TGI", "TGI"): _SOFT_B,
+            ("TGI", "TGT"): _SOFT_B,
             ("TGT", "TGT"): _SOFT_B,
-            ("TGL", "T"): _MEET_B,
+            ("TGI", "T"): _MEET_B,
             ("TGT", "T"): _MEET_B,
-            ("TGL", "I"): _MEET,
+            ("TGI", "I"): _MEET,
             ("TGT", "I"): _MEET,
-            ("TGL", "H"): _MEET,
+            ("TGI", "H"): _MEET,
             ("TGT", "H"): _MEET,
             # the diacylglycerol's glycerol (DGI): a tail bead to its own kind, which
             # makes the liquid an oil, that the phospholipid's interface bead pulls,
@@ -252,7 +252,7 @@ MODELS = {
             ("DGI", "DGI"): (50.0, B, LENGTH, 2 * LENGTH),
             ("DGI", "T"): (35.0, 0.8 * B, LENGTH, 2 * LENGTH),
             ("DGI", "I"): (50.0, B, 0.84 * LENGTH, 2 * LENGTH),
-            ("DGI", "TGL"): _MEET_B,
+            ("DGI", "TGI"): _MEET_B,
             ("DGI", "TGT"): _MEET_B,
         },
         molecules={
@@ -260,7 +260,7 @@ MODELS = {
             # diacylglycerol: a glycerol and two tails, as free to bend as the
             # triglyceride (no angle, and only its bonded beads do not meet)
             "DG": Molecule(("DGI", "T", "T"), ("G", "T1", "T2"), None),
-            "TG": Molecule(("TGL", "TGT", "TGT", "TGT"), _TG_NAMES, None, mass=200.0),
+            "TG": Molecule(("TGI", "TGT", "TGT", "TGT"), _TG_NAMES, None, mass=200.0),
         },  # fmt: skip
         mass=190.0,
         name="wen2025",
@@ -271,18 +271,18 @@ MODELS = {
             ("H", "H"): (25.0, 0.0, 0.6 * LENGTH, 2 * LENGTH),
             ("I", "I"): (25.0, B, LENGTH, 2 * LENGTH),
             ("T", "T"): (25.0, B, LENGTH, 2 * LENGTH),
-            ("TGL", "TGL"): (25.0, 1.1 * B, LENGTH, 2 * LENGTH),
-            ("TGL", "T"): (25.0, B, LENGTH, 2 * LENGTH),
+            ("TGI", "TGI"): (25.0, 1.1 * B, LENGTH, 2 * LENGTH),
+            ("TGI", "T"): (25.0, B, LENGTH, 2 * LENGTH),
             # the triglyceride's tail is the phospholipid's in everything but its name
             # (TGT, as in wen2025), so that a protein can meet the two differently
-            ("TGL", "TGT"): _SOFT_B,
+            ("TGI", "TGT"): _SOFT_B,
             ("TGT", "TGT"): _SOFT_B,
             ("TGT", "T"): _SOFT_B,
         },
         molecules={
             "PLS": Molecule(_PL, _PL_NAMES, 0.5),
             "PLT": Molecule(_PL, _PL_NAMES, 2.0),
-            "TG": Molecule(("TGL", "TGT", "TGT", "TGT"), _TG_NAMES, None),
+            "TG": Molecule(("TGI", "TGT", "TGT", "TGT"), _TG_NAMES, None),
         },  # fmt: skip
         mass=200.0,
         name="kim2022",
@@ -315,7 +315,7 @@ def forcefield(name: str = DEFAULT_MODEL) -> Model:
     """A copy of one of boonza's sets, to change and hand to the builders:
 
         ff = gm.forcefield("wen2025")
-        ff.pair("TGL", "TGT", r0=7.5, rc=16.5)  # only what is named changes
+        ff.pair("TGI", "TGT", r0=7.5, rc=16.5)  # only what is named changes
         ff.add_lipid("LPL", ["H", "I", "T"], angle=1.0)
         s = gm.bilayer({"PL": 9, "LPL": 1}, model=ff)
 
@@ -444,7 +444,7 @@ _SEIPIN_MIDDLE = 45.0 - (300.0 - math.sqrt(300.0**2 - _SEIPIN_RADIUS**2))
 _PULL = (25.0, B, LENGTH, 2 * LENGTH)  # as a tail pulls a tail
 _HOLD = (25.0, 1.5 * B, LENGTH, 2 * LENGTH)  # and half as hard again
 _SEIPIN_KINDS = {
-    # (residues, how it meets H, I, T, TGL, TGT): None, the push of every unnamed pair
+    # (residues, how it meets H, I, T, TGI, TGT): None, the push of every unnamed pair
     "PI": ((25, 45, 237, 257), (_HOLD, _HOLD, None, None, None)),
     "PT": ((29, 33, 37, 41, 241, 245, 249, 253), (None, None, _PULL, _HOLD, _HOLD)),
     "PG": ((161, 165), (soft(25.0, 4.0), soft(25.0, 4.0), soft(25.0, 4.0), _HOLD, _HOLD)),
@@ -482,7 +482,7 @@ def seipin() -> Protein:
     for head in (k for k, name in enumerate(names) if name == "CHE"):
         bonds += [(head + k, head + k + 1, LENGTH, 25.0) for k in range(3)]
 
-    lipids = ("H", "I", "T", "TGL", "TGT")
+    lipids = ("H", "I", "T", "TGI", "TGT")
     kinds = ["P0"] * len(names)
     meets = {("P0", t): soft(25.0, 4.0) for t in lipids}
     for kind, (where, how) in _SEIPIN_KINDS.items():
@@ -495,7 +495,7 @@ def seipin() -> Protein:
             kinds[k] = "BH"
         elif name in ("CT1", "CT2"):
             kinds[k] = "BT"
-    meets.update({("BT", t): _PULL for t in ("T", "TGL", "TGT")})
+    meets.update({("BT", t): _PULL for t in ("T", "TGI", "TGT")})
 
     lumenal = np.array([60 <= r <= 219 for r in resids])
     xyz = xyz - xyz[lumenal].mean(0) - [0.0, 0.0, _SEIPIN_MIDDLE]

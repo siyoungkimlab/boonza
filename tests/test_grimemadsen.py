@@ -37,8 +37,8 @@ def _energy(a, b, r0, rc, r):
 
 @pytest.mark.parametrize(("model", "lipid", "bead", "kind"), [
     ("wen2025", "PL", 0, "H"), ("wen2025", "PL", 1, "I"), ("wen2025", "PL", 3, "T"),
-    ("wen2025", "TG", 0, "TGL"), ("kim2022", "PLS", 0, "H"), ("kim2022", "PLT", 1, "I"),
-    ("kim2022", "TG", 0, "TGL"),
+    ("wen2025", "TG", 0, "TGI"), ("kim2022", "PLS", 0, "H"), ("kim2022", "PLT", 1, "I"),
+    ("kim2022", "TG", 0, "TGI"),
 ])  # fmt: skip
 def test_pair_is_the_closed_form(model, lipid, bead, kind):
     a, b, r0, rc = gm.MODELS[model].pair(kind, kind)
@@ -56,21 +56,21 @@ def test_what_the_optimized_set_changed():
     assert wen.pair("I", "I") == pytest.approx((50.0, 7 / 3 / 7.5, 6.3, 16.5))
     assert kim.pair("I", "I") == pytest.approx((25.0, 7 / 3 / 7.5, 7.5, 15.0))
     assert wen.pair("T", "T")[1:] == kim.pair("T", "T")[1:]
-    assert kim.pair("TGL", "TGL")[1] == pytest.approx(1.1 * kim.pair("T", "T")[1])
-    assert wen.pair("TGL", "TGL")[1] == wen.pair("T", "T")[1]  # one pull for all
+    assert kim.pair("TGI", "TGI")[1] == pytest.approx(1.1 * kim.pair("T", "T")[1])
+    assert wen.pair("TGI", "TGI")[1] == wen.pair("T", "T")[1]  # one pull for all
     for m in (wen, kim):
-        assert m.pair("TGL", "T")[1] == m.pair("T", "T")[1]
-        for pair in (("H", "I"), ("H", "T"), ("I", "T"), ("I", "TGL"), ("H", "TGL")):
+        assert m.pair("TGI", "T")[1] == m.pair("T", "T")[1]
+        for pair in (("H", "I"), ("H", "T"), ("I", "T"), ("I", "TGI"), ("H", "TGI")):
             assert m.pair(*pair)[1] == 0.0  # these only push
     # the triglyceride is kim2022's with itself in both (wen2025 names its tail TGT),
     # but for the pull between glycerols
-    for a, b in (("TGL", "T"), ("T", "T")):
+    for a, b in (("TGI", "T"), ("T", "T")):
         mine = wen.pair(*("TGT" if x == "T" else x for x in (a, b)))
         assert mine == pytest.approx(kim.pair(a, b))
-    assert wen.pair("TGL", "TGL") == pytest.approx(kim.pair("T", "T"))
+    assert wen.pair("TGI", "TGI") == pytest.approx(kim.pair("T", "T"))
     # and where it meets the optimized phospholipid the push is 35 kT/Å, between
     # the two, with kim2022's pulls and reach
-    for tg in ("TGL", "TGT"):
+    for tg in ("TGI", "TGT"):
         for pl in ("T", "I", "H"):
             theirs = kim.pair("T" if tg == "TGT" else tg, pl)
             assert wen.pair(tg, pl) == pytest.approx((35.0, *theirs[1:]))
@@ -93,7 +93,7 @@ def test_diacylglycerol():
     # the interface pulls it as it pulls another of itself, but over 15 Å
     assert wen.pair("DGI", "I") == (*wen.pair("I", "I")[:3], 15.0)
     assert wen.pair("DGI", "H") == (50.0, 0.0, 7.5, 15.0)  # a head only pushes it
-    assert wen.pair("DGI", "TGT") == wen.pair("T", "TGT") == wen.pair("DGI", "TGL")
+    assert wen.pair("DGI", "TGT") == wen.pair("T", "TGT") == wen.pair("DGI", "TGI")
     assert "DG" not in gm.MODELS["kim2022"].molecules
     assert gm.model_for(["DG"]) == "wen2025" and gm.model_for(["DG", "PL", "TG"]) == "wen2025"
     with pytest.raises(ValueError, match="one set"):
@@ -256,10 +256,10 @@ def test_a_force_field_of_your_own():
     """gm.forcefield: a copy of a set whose pairs and lipids can be changed, handed to
     the builders; the sets boonza comes with stay as they are."""
     ff = gm.forcefield("wen2025")
-    before = gm.MODELS["wen2025"].pair("TGL", "TGT")
-    assert ff.pair("TGT", "TGL", r0=7.0, rc=16.5) == (before[0], before[1], 7.0, 16.5)
-    assert ff.pair("TGL", "TGT")[2:] == (7.0, 16.5)  # either order, one entry
-    assert gm.MODELS["wen2025"].pair("TGL", "TGT") == before
+    before = gm.MODELS["wen2025"].pair("TGI", "TGT")
+    assert ff.pair("TGT", "TGI", r0=7.0, rc=16.5) == (before[0], before[1], 7.0, 16.5)
+    assert ff.pair("TGI", "TGT")[2:] == (7.0, 16.5)  # either order, one entry
+    assert gm.MODELS["wen2025"].pair("TGI", "TGT") == before
     assert ff.pair("NEW", "T", b=0.1) == (50.0, 0.1, 7.5, 15.0)  # from the push alone
     with pytest.raises(ValueError, match="under rc"):
         ff.pair("T", "T", r0=20.0)
@@ -484,7 +484,7 @@ def test_seipin_is_what_was_simulated():
     assert len(p.close()) == 75
     hold, pull = (25.0, 1.5 * gm.B, 7.5, 15.0), (25.0, gm.B, 7.5, 15.0)
     assert p.meets[("PI", "H")] == hold and p.meets[("PT", "T")] == pull
-    assert p.meets[("PT", "TGT")] == hold and p.meets[("PG", "TGL")] == hold
+    assert p.meets[("PT", "TGT")] == hold and p.meets[("PG", "TGI")] == hold
     assert p.meets[("P0", "T")] == gm.soft(25.0, 4.0) and ("BH", "H") not in p.meets
     # its frame: the axis is z, the transmembrane beads about the membrane's middle
     tm = np.array([k in ("PI", "PT") for k in p.kinds])

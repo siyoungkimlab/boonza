@@ -98,8 +98,8 @@ and handed to any builder as `model`; the sets boonza comes with stay as they ar
 
 ```python
 ff = gm.forcefield("wen2025")
-ff.pair("TGL", "TGT")  # (a, b, r0, rc), in kT/Å and Å
-ff.pair("TGL", "TGT", r0=7.5, rc=16.5)  # set what is named, keep the rest
+ff.pair("TGI", "TGT")  # (a, b, r0, rc), in kT/Å and Å
+ff.pair("TGI", "TGT", r0=7.5, rc=16.5)  # set what is named, keep the rest
 ff.A, ff.mass, ff.bond  # a of a pair that is not named; bead mass; bond strength
 
 ff.add_lipid("LPL", ["H", "I", "T"], angle=1.0)  # bead types, head first
