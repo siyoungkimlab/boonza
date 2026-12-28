@@ -61,6 +61,7 @@ def _net_charge(system, x):
     return q
 
 
+@pytest.mark.slow
 def test_a_charge_change_runs_as_long_as_any_other_edge(tmp_path):
     """The lengths are the same for every edge.  openfe runs a charge change for 20 ns,
     which is hours of GPU per window before anything is known; here it runs for
@@ -91,6 +92,7 @@ def test_a_charge_change_runs_as_long_as_any_other_edge(tmp_path):
         assert len(meta["lambdas"]) == 5  # the denser schedule is kept, only the length is not
 
 
+@pytest.mark.slow
 def test_charge_change_with_a_receptor(tmp_path, capsys):
     sdf = tmp_path / "two.sdf"
     phenol = _ligands(sdf)

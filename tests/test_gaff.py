@@ -345,6 +345,7 @@ def test_a_group_grows_so_its_cut_keeps_protein_types():
     assert gaff.find_unmatched(s, [ff]) == [[r3 - 1, r3]]
 
 
+@pytest.mark.slow
 def test_modified_residue_records(tmp_path):
     s = _mse()
     pdb = tmp_path / "mse.pdb"
@@ -376,6 +377,7 @@ LYS_ACETYL = (
 )  # fmt: skip
 
 
+@pytest.mark.slow
 @needs_amber
 def test_protein_extent_and_drawing(tmp_path):
     # an acetyl on Lys NZ: CG, CD and CE still look like lysine
@@ -399,6 +401,7 @@ def test_protein_extent_and_drawing(tmp_path):
         gaff.gaff2_patch(s, ["aa.amber.ff19SB"], protein_extent="all")
 
 
+@pytest.mark.slow
 @needs_amber
 def test_sulfur_bound_ligand_leaves_disulfides_alone(mixed, tmp_path):
     host = viparr.load_forcefield("aa.amber.ff14SB")
@@ -419,6 +422,7 @@ def test_sulfur_bound_ligand_leaves_disulfides_alone(mixed, tmp_path):
     assert sg[7] == sg[8] == host.template("CYX").nbtype[host.template("CYX").names.index("SG")]
 
 
+@pytest.mark.slow
 @needs_amber
 def test_free_ligand_reproduces_tleap(tmp_path):
     s = boonza.from_smiles("CC(=O)Oc1ccccc1C(=O)O", name="AIN")
@@ -437,6 +441,7 @@ def test_free_ligand_reproduces_tleap(tmp_path):
     assert [d for d in boonza.diff(out, again, canonical=True) if d.kind not in METADATA] == []
 
 
+@pytest.mark.slow
 @needs_amber
 def test_covalent_cys_keeps_protein_types(adduct):
     host = viparr.load_forcefield("aa.amber.ff14SB")
@@ -471,6 +476,7 @@ def test_covalent_cys_keeps_protein_types(adduct):
     assert checked > 50
 
 
+@pytest.mark.slow
 @needs_amber
 def test_covalent_cys_keeps_cmap_and_runs():
     openmm = pytest.importorskip("openmm")
@@ -518,6 +524,7 @@ def test_gaff_parameters_by_version(tmp_path):
         assert gaff.gaff_parameters(AMBERHOME, "2.11").name in ("gaff211.dat", "gaff2.dat")
 
 
+@pytest.mark.slow
 @needs_amber
 def test_reference_charges_are_the_same_in_every_pose():
     """charge_geometry="reference": AM1-BCC at a conformer made from the bonds, one AM1
@@ -547,6 +554,7 @@ def test_reference_charges_are_the_same_in_every_pose():
         gaff.run_gaff2(s, 0, charge_geometry="crystal", amberhome=AMBERHOME)
 
 
+@pytest.mark.slow
 @needs_amber
 def test_a_stripped_swim_probe_side_chain_is_a_gaff2_molecule():
     """``boonza backmap --probe-side-chain-only``: with its backbone gone a probe's

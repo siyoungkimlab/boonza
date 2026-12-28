@@ -36,6 +36,7 @@ def _amber_tools() -> bool:
 pytestmark = pytest.mark.skipif(not _amber_tools(), reason="AmberTools (GAFF2) not installed")
 
 
+@pytest.mark.slow
 def test_prep_run_result(tmp_path, capsys):
     sdf = tmp_path / "two.sdf"
     w = Chem.SDWriter(str(sdf))
@@ -107,6 +108,7 @@ def _run_all(lines):
         run_leg(Path(leg), repeat, platform="CPU", minimize=20, log=lambda *_: None)
 
 
+@pytest.mark.slow
 def test_ligands_added_later_reuse_every_edge_run(tmp_path, capsys):
     tiny = ["--windows", "3", "--repeats", "1", "--iteration-ps", "0.02",
             "--equilibration-ns", "0.00002", "--production-ns", "0.0001"]  # fmt: skip
@@ -175,6 +177,7 @@ def test_ligands_added_later_reuse_every_edge_run(tmp_path, capsys):
     assert "toluene is not in the pose" in capsys.readouterr().err
 
 
+@pytest.mark.slow
 def test_graph_mapping_builds_a_leg_the_poses_cannot(tmp_path):
     """Ligands posed 14 Å apart: no edge from the poses, while --map graph pairs
     them by their graphs and builds the leg with B moved onto A -- which minimizes

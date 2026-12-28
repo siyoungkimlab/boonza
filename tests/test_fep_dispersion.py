@@ -115,6 +115,7 @@ def _amber_tools() -> bool:
     return True
 
 
+@pytest.mark.slow
 @pytest.mark.skipif(not _amber_tools(), reason="AmberTools (GAFF2) not installed")
 def test_a_real_leg_against_openmm(tmp_path):
     """benzene -> toluene in TIP3P with ions, built as prep builds it: dK / V is what

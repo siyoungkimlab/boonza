@@ -116,6 +116,7 @@ def test_the_receptor_makes_room_and_the_pose_is_kept(tmp_path):
         assert np.sign(_improper(after, t)) == np.sign(_improper(before, t))
 
 
+@pytest.mark.slow
 @needs_amber
 def test_prep_rem_writes_what_it_did(tmp_path, capsys):
     # posed on top of each other, as a series is (the mapping reads their poses)
@@ -163,6 +164,7 @@ def test_shelve_keeps_the_receptor_before(tmp_path):
     assert (tmp_path / "rem_2" / "receptor.mae").read_text() == "as posed"
 
 
+@pytest.mark.slow
 @needs_amber
 def test_extend_rem_relaxes_for_the_new_edges_alone(tmp_path, capsys):
     supplier = Chem.SDMolSupplier(str(DATA / "benzene_modifications.sdf"), removeHs=False)
