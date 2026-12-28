@@ -1201,7 +1201,7 @@ bead at z = 0: what :func:`boonza.membrane.lay` places.
 A copy of one of boonza's sets, to change and hand to the builders:
 
     ff = gm.forcefield("wen2025")
-    ff.pair("TGL", "TGT", r0=7.5, rc=16.5)  # only what is named changes
+    ff.pair("TGI", "TGT", r0=7.5, rc=16.5)  # only what is named changes
     ff.add_lipid("LPL", ["H", "I", "T"], angle=1.0)
     s = gm.bilayer({"PL": 9, "LPL": 1}, model=ff)
 
