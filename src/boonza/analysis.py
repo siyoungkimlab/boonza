@@ -14,6 +14,7 @@ and cell by default) and follows a reference implementation exactly:
 * ``contact_frequency``: fraction of frames each residue (or atom) pair is in contact
 * ``pca``: MDAnalysis PCA (alignment to the first frame, same variances and components)
 * ``block_average``: Flyvbjerg-Petersen blocking, the standard error of a correlated series
+* ``area_derivative``: dU/dA at constant volume, whose average is a surface tension
 
 Lengths are in Å and areas in Å^2.
 """
@@ -452,3 +453,75 @@ def block_average(values, min_blocks: int = 4) -> BlockAverage:
         err.append(s / math.sqrt(2.0 * (nb - 1)))
         size *= 2
     return BlockAverage(float(x.mean()), np.array(sizes), np.array(sem), np.array(err))
+
+
+#: 1 kcal/mol/Å² in mN/m.
+MN_PER_M = 4184.0 / 6.02214076e23 * 1e20 * 1e3
+
+
+def area_derivative(sim, epsilon: float = 1e-3, molecules: bool | None = None) -> float:
+    """dU/dA (kcal/mol/Å²) at constant volume, for the state of ``sim`` now (an OpenMM
+    Simulation or Context): how the potential energy changes as x and y stretch by
+    sqrt(1 + epsilon) and z shrinks by 1 / (1 + epsilon), what is in the box moved
+    with it.  Nothing is run; the state is put back as it was.
+
+    Its average over a run is the tension across the xy plane, whatever the force
+    field: a membrane's, or twice a liquid slab's, which has two faces, so
+    gamma = <dU/dA> / 2 (times :data:`MN_PER_M` for mN/m).  It is the pressure
+    tensor's Lz [Pzz - (Pxx + Pyy) / 2] by another road: the kinetic part of the
+    tensor is the same along x, y and z and drops out, and what is left is the
+    virial, which this is.  It needs saved frames rather than a pressure tensor,
+    which OpenMM does not report; one frame's value swings by tens of mN/m, so
+    the error of the mean goes as one over the square root of the frames.
+
+    ``molecules``: move each molecule's centre of mass with the box and keep its
+    shape (the molecular virial, as OpenMM's barostats scale), rather than every
+    particle (the atomic virial).  The two give the same average, but a
+    constrained bond pays no energy for being stretched, so with constraints only
+    the molecular one is right: None chooses it when the system has constraints,
+    and False with constraints is an error.  A molecule moved whole keeps its
+    virtual sites on their parents; scaling particles moves them off, and they are
+    put back.
+
+    ``epsilon``: at 1e-3 the difference is well above rounding in single and mixed
+    precision (about 0.05 mN/m a frame on a 10 nm Martini slab, against 0.3 at
+    1e-4), and the energy is still linear in it (0.1 mN/m off at 3e-3, 1.4% at
+    1e-2).
+    """
+    import openmm as mm
+    import openmm.unit as u
+
+    ctx = getattr(sim, "context", sim)
+    system = ctx.getSystem()
+    constrained = system.getNumConstraints()
+    if molecules is None:
+        molecules = constrained > 0
+    elif not molecules and constrained:
+        raise ValueError(f"the system has {constrained} constraints, which pay no energy "
+                         "for being stretched: scale molecules (molecules=True)")  # fmt: skip
+    st = ctx.getState(getPositions=True)
+    pos = st.getPositions(asNumpy=True).value_in_unit(u.nanometer)
+    box = np.array(st.getPeriodicBoxVectors().value_in_unit(u.nanometer))
+    centre = pos
+    if molecules:
+        mass = np.array([system.getParticleMass(i).value_in_unit(u.dalton)
+                         for i in range(system.getNumParticles())])  # fmt: skip
+        centre = np.empty_like(pos)
+        for group in ctx.getMolecules():
+            group = np.asarray(group)
+            m = mass[group] if mass[group].sum() > 0 else np.ones(len(group))
+            centre[group] = (pos[group] * m[:, None]).sum(0) / m.sum()
+    energy = []
+    for sign in (1, -1):
+        f = 1 + sign * epsilon
+        scale = np.array([np.sqrt(f), np.sqrt(f), 1 / f])
+        ctx.setPeriodicBoxVectors(*[mm.Vec3(*(row * scale)) for row in box])
+        ctx.setPositions(pos + centre * (scale - 1))
+        if not molecules:
+            ctx.computeVirtualSites()
+        e = ctx.getState(getEnergy=True).getPotentialEnergy()
+        energy.append(e.value_in_unit(u.kilocalorie_per_mole))
+    ctx.setPeriodicBoxVectors(*[mm.Vec3(*row) for row in box])
+    ctx.setPositions(pos)
+    area = float(np.linalg.norm(np.cross(box[0], box[1]))) * 100.0  # Å²
+    return (energy[0] - energy[1]) / (2 * epsilon * area)

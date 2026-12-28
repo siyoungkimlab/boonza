@@ -52,6 +52,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .analysis import MN_PER_M, area_derivative  # noqa: F401 - gm.area_derivative, as before
 from .membrane import Lipid, lay, sphere_points
 from .system import System
 
@@ -914,40 +915,6 @@ def state(sim, system: System | None = None):
 
 # ---------------------------------------------------------------------------
 # measuring
-
-
-def area_derivative(sim, epsilon: float = 1e-4) -> float:
-    """dU/dA (kcal/mol/Å²) at constant volume, for the simulation's state now: the
-    energy's change as x and y stretch by a factor and z shrinks by its square, every
-    bead moved with the box.
-
-    Its average over a run is the tension of whatever lies across z -- a membrane's,
-    or twice a liquid slab's, which has two faces -- since at constant volume the
-    beads' motion adds nothing to it.
-    """
-    import openmm as mm
-    import openmm.unit as u
-
-    ctx = sim.context
-    st = ctx.getState(getPositions=True)
-    pos = st.getPositions(asNumpy=True).value_in_unit(u.nanometer)
-    box = np.array(st.getPeriodicBoxVectors().value_in_unit(u.nanometer))
-    energy = []
-    for sign in (1, -1):
-        f = 1 + sign * epsilon
-        scale = np.array([np.sqrt(f), np.sqrt(f), 1 / f])
-        ctx.setPeriodicBoxVectors(*[mm.Vec3(*(row * scale)) for row in box])
-        ctx.setPositions(pos * scale)
-        e = ctx.getState(getEnergy=True).getPotentialEnergy()
-        energy.append(e.value_in_unit(u.kilocalorie_per_mole))
-    ctx.setPeriodicBoxVectors(*[mm.Vec3(*row) for row in box])
-    ctx.setPositions(pos)
-    area = box[0, 0] * box[1, 1] * 100.0  # Å²
-    return (energy[0] - energy[1]) / (2 * epsilon * area)
-
-
-#: 1 kcal/mol/Å² in mN/m.
-MN_PER_M = 4184.0 / 6.02214076e23 * 1e20 * 1e3
 
 
 @dataclass(frozen=True, eq=False)

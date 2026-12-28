@@ -433,6 +433,36 @@ HRD motif, None when the chain has no such motif, and ``dfg``, its Asp).  Distan
 are in Å, angles in degrees; a value whose atoms are missing is NaN, and ``notes``
 says what was missing or unusual.
 
+### `boonza.area_derivative(sim, epsilon: 'float' = 0.001, molecules: 'bool | None' = None) -> 'float'`
+
+dU/dA (kcal/mol/Å²) at constant volume, for the state of ``sim`` now (an OpenMM
+Simulation or Context): how the potential energy changes as x and y stretch by
+sqrt(1 + epsilon) and z shrinks by 1 / (1 + epsilon), what is in the box moved
+with it.  Nothing is run; the state is put back as it was.
+
+Its average over a run is the tension across the xy plane, whatever the force
+field: a membrane's, or twice a liquid slab's, which has two faces, so
+gamma = <dU/dA> / 2 (times :data:`MN_PER_M` for mN/m).  It is the pressure
+tensor's Lz [Pzz - (Pxx + Pyy) / 2] by another road: the kinetic part of the
+tensor is the same along x, y and z and drops out, and what is left is the
+virial, which this is.  It needs saved frames rather than a pressure tensor,
+which OpenMM does not report; one frame's value swings by tens of mN/m, so
+the error of the mean goes as one over the square root of the frames.
+
+``molecules``: move each molecule's centre of mass with the box and keep its
+shape (the molecular virial, as OpenMM's barostats scale), rather than every
+particle (the atomic virial).  The two give the same average, but a
+constrained bond pays no energy for being stretched, so with constraints only
+the molecular one is right: None chooses it when the system has constraints,
+and False with constraints is an error.  A molecule moved whole keeps its
+virtual sites on their parents; scaling particles moves them off, and they are
+put back.
+
+``epsilon``: at 1e-3 the difference is well above rounding in single and mixed
+precision (about 0.05 mN/m a frame on a 10 nm Martini slab, against 0.3 at
+1e-4), and the energy is still linear in it (0.1 mN/m off at 3e-3, 1.4% at
+1e-2).
+
 ## RDKit
 
 ### `boonza.to_rdkit(system, atoms=None, sanitize: 'bool' = True, implicit_hydrogens: 'bool' = True, conformer: 'bool' = True, stereo: 'bool' = True, residue_info: 'bool' = True)`
@@ -1086,16 +1116,6 @@ before it did is read from its parameters instead: the lipids' bonds are
 a = 50 kT/Å (``wen2025``) or 25 kT/Å (``kim2022``), and the two have to give the
 same temperature.  A system they do not account for -- other bonds, another
 tail -- is an error, rather than a guess.
-
-### `boonza.grimemadsen.area_derivative(sim, epsilon: 'float' = 0.0001) -> 'float'`
-
-dU/dA (kcal/mol/Å²) at constant volume, for the simulation's state now: the
-energy's change as x and y stretch by a factor and z shrinks by its square, every
-bead moved with the box.
-
-Its average over a run is the tension of whatever lies across z -- a membrane's,
-or twice a liquid slab's, which has two faces -- since at constant volume the
-beads' motion adds nothing to it.
 
 ### `boonza.grimemadsen.clusters(system: 'System', positions=None, cell=None, name: 'str' = 'TG', cutoff: 'float' = 20.0, minimum: 'int' = 2) -> 'Clusters'`
 

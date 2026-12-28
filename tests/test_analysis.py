@@ -175,3 +175,44 @@ def test_triage_measures_against_the_prepped_pose_too():
         assert c in TRIAGE_FIELDS
     # and they sit beside the ones against the first production frame
     assert TRIAGE_FIELDS.index("from_input") == TRIAGE_FIELDS.index("from_start_max") + 1
+
+
+def _pair(constrained=False):
+    """Two particles 0.3 nm apart along z in a 2 nm box: bonded where they want 0.2 nm,
+    or held by a constraint."""
+    import openmm as mm
+
+    system = mm.System()
+    system.setDefaultPeriodicBoxVectors(mm.Vec3(2, 0, 0), mm.Vec3(0, 2, 0), mm.Vec3(0, 0, 2))
+    for _ in range(2):
+        system.addParticle(10.0)
+    if constrained:
+        system.addConstraint(0, 1, 0.3)
+    else:
+        bond = mm.HarmonicBondForce()
+        bond.addBond(0, 1, 0.2, 1000.0)
+        system.addForce(bond)
+    ctx = mm.Context(system, mm.VerletIntegrator(0.001), mm.Platform.getPlatformByName("Reference"))
+    ctx.setPositions([mm.Vec3(1, 1, 0.85), mm.Vec3(1, 1, 1.15)])
+    return ctx
+
+
+def test_area_derivative_is_the_virial():
+    from boonza.analysis import area_derivative
+
+    ctx = _pair()
+    # dU/de = k (r - r0) dr/de = 1000 * 0.1 * -0.3 kJ/mol, over the 4 nm^2 face
+    assert area_derivative(ctx) == pytest.approx(-30.0 / 4.184 / 400.0, rel=1e-5)
+    # the bond is one molecule: moved whole, it keeps its energy
+    assert area_derivative(ctx, molecules=True) == pytest.approx(0.0, abs=1e-9)
+    xyz = ctx.getState(getPositions=True).getPositions(asNumpy=True)._value
+    assert np.allclose(xyz, [[1, 1, 0.85], [1, 1, 1.15]])  # put back as it was
+
+
+def test_area_derivative_scales_molecules_under_constraints():
+    from boonza.analysis import area_derivative
+
+    ctx = _pair(constrained=True)
+    assert area_derivative(ctx) == 0.0
+    with pytest.raises(ValueError, match="constraints"):
+        area_derivative(ctx, molecules=False)

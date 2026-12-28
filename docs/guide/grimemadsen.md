@@ -151,7 +151,9 @@ tens of thousands of lipids Wen et al. advise a fixed box, set to the area where
 the lateral stress vanishes, over a barostat.
 
 `gm.area_derivative(sim)` is dU/dA at constant volume for the state now; its
-average is a membrane's tension, or twice a liquid slab's.
+average is a membrane's tension, or twice a liquid slab's. It is
+`boonza.area_derivative`, which works for any OpenMM system
+([Analysis](analysis.md#surface-tension)).
 
 ### Running with `boonza md`
 
