@@ -66,6 +66,7 @@ def _small(crambin, padding=2.0):
     return solvate(sirahize(crambin, "protein"), padding=padding, seed=1)
 
 
+@pytest.mark.slow
 def test_the_pair_table_is_merged_by_bead_type_name(crambin):
     from boonza.fep.cgtable import pair_table
 

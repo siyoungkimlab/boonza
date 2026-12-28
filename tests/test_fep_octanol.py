@@ -64,6 +64,7 @@ def _min_distance(pos, edge) -> float:
     return float(r.min())
 
 
+@pytest.mark.slow
 @needs_tools
 def test_transfer_prep_run_result(tmp_path, monkeypatch, capsys):
     # a small box, briefly equilibrated, and little padding: the plumbing, not the numbers

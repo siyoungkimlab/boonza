@@ -191,6 +191,7 @@ def test_repeats_and_the_sampling_flags_reach_the_command_line():
         assert flag in out, flag
 
 
+@pytest.mark.slow
 @pytest.mark.skipif(not _amber_tools(), reason="AmberTools (GAFF2) not installed")
 def test_growing_each_ligand_several_times_keeps_the_best(tmp_path):
     """--repeats grows it again with different seeds and keeps the best-scoring run;
@@ -237,6 +238,7 @@ def test_growing_each_ligand_several_times_keeps_the_best(tmp_path):
     assert sorted(kept.files) == sorted(names)
 
 
+@pytest.mark.slow
 @pytest.mark.skipif(not _amber_tools(), reason="AmberTools (GAFF2) not installed")
 def test_growing_toluene_from_benzene_in_a_peptide(tmp_path):
     from boonza.fep.cli import FEP_DEFAULTS

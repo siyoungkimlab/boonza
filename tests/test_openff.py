@@ -61,6 +61,7 @@ def _reference(s, charge, name="openff-2.2.1"):
                                 removeCMMotion=False)  # fmt: skip
 
 
+@pytest.mark.slow
 @needs_openff
 @pytest.mark.parametrize("smiles", LIGANDS)
 def test_a_ligand_has_the_energies_openmmforcefields_gives_it(smiles):
@@ -319,6 +320,7 @@ def test_an_openff_pair_makes_a_hybrid_exact_at_its_ends():
     assert H._hybrid_energy(h, 1.0) == pytest.approx(e_new, rel=1e-6, abs=1e-3)
 
 
+@pytest.mark.slow
 @needs_openff
 def test_boonza_fep_preps_runs_and_extends_with_openff_ligands(tmp_path, capsys):
     """The whole of boonza fep on OpenFF ligands: prep, a leg of each kind run, a ligand
@@ -358,6 +360,7 @@ def test_boonza_fep_preps_runs_and_extends_with_openff_ligands(tmp_path, capsys)
     assert "one network, one ligand force field" in capsys.readouterr().err
 
 
+@pytest.mark.slow
 @needs_nagl
 def test_openff_2_3_takes_the_nagl_charges_it_specifies():
     """Sage 2.3.0 says its charges are NAGL's, a graph network trained on AM1-BCC, and
@@ -400,6 +403,7 @@ def test_openff_2_3_takes_the_nagl_charges_it_specifies():
         assert q.sum() == pytest.approx(0.0, abs=1e-6)
 
 
+@pytest.mark.slow
 @needs_nagl
 def test_nagl_charges_a_peptide_sized_ligand_in_seconds():
     """What AM1 cannot do: a ligand of 278 atoms, charged without a quantum calculation

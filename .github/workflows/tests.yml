@@ -69,8 +69,9 @@ jobs:
       - name: Run tests
         # msys, viparr, mdtraj, gemmi and ChimeraX oracles and the MDAnalysis
         # test data are not installed here; those tests skip themselves.  One
-        # worker per core, and the slowest 25 named, so a slow one is seen
-        run: pytest tests -q -rs -n auto --durations=25 $SLOW
+        # worker per core, and every test over a second named: one that is not
+        # marked slow should be
+        run: pytest tests -q -rs -n auto --durations=0 --durations-min=1.0 $SLOW
 
   gaff2:
     # AmberTools is conda-only, and every test that needs GAFF2 -- test_gaff.py
@@ -99,7 +100,7 @@ jobs:
         env:
           BOONZA_REQUIRE_AMBERTOOLS: "1"
           BOONZA_REQUIRE_OPENFF: "1"
-        run: pytest tests/test_gaff.py tests/test_fep_*.py tests/test_openff.py -q -rs -n auto --durations=25 $SLOW
+        run: pytest tests/test_gaff.py tests/test_fep_*.py tests/test_openff.py -q -rs -n auto --durations=0 --durations-min=1.0 $SLOW
 
   docs:
     name: sphinx

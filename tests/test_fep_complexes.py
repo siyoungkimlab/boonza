@@ -65,6 +65,7 @@ def _complexes(tmp_path):
     return sdf, folder
 
 
+@pytest.mark.slow
 def test_every_ligand_in_its_own_receptor(tmp_path, capsys):
     sdf, folder = _complexes(tmp_path)
     work = tmp_path / "work"
