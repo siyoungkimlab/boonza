@@ -168,11 +168,20 @@ def _wake_barostat(system, mm, every: int = 25) -> None:
     raise ValueError("no barostat in the system to start")
 
 
+def _frame_state(simulation):
+    """The state to save as a frame: in a periodic system each molecule whole and its
+    centre in the box, as OpenMM writes the trajectory's frames, so a saved frame and
+    the trajectory agree."""
+    periodic = simulation.system.usesPeriodicBoundaryConditions()
+    return simulation.context.getState(getPositions=True, enforcePeriodicBox=periodic)
+
+
 def _save_frame(s, state, stem: Path, title: str) -> None:
     """The state as ``stem``.dms, .pdb and .mae.
 
     The ``.dms`` is the one to measure against: it keeps every parameter and
-    every atom where it sits, at full precision.  A ``.pdb`` rounds to 0.001 A,
+    every atom at full precision, each molecule whole and in the box (see
+    :func:`_frame_state`).  A ``.pdb`` rounds to 0.001 A,
     and a ``.mae`` moves pseudo particles to the end of the system -- Desmond
     holds them in a block of their own -- so coordinates read from one and
     pasted onto the built system by index would belong to other atoms.
@@ -581,7 +590,7 @@ def run_workflow(args, log=print) -> None:
             simulation.context.reinitialize(preserveState=True)
         simulation.step(n["equilibration_ns"])
         simulation.reporters.clear()
-        state = simulation.context.getState(getPositions=True)
+        state = _frame_state(simulation)
         _save_frame(s, state, paths.equilibrated_pdb, "equilibrated")
         simulation.context.setTime(0 * unit.picoseconds)
         simulation.context.setStepCount(0)  # both clocks count production from here
@@ -663,7 +672,7 @@ def _production(simulation, s, args, paths: RunPaths, n, dt, append, monitor, lo
     else:
         log(f"The production target of {args.production_ns:g} ns is already reached.")
     log(tracker.summary())
-    state = simulation.context.getState(getPositions=True)
+    state = _frame_state(simulation)
     _save_frame(s, state, paths.final_pdb, "final")
     time_ns = state.getTime().value_in_unit(unit.nanoseconds)
     if monitor is not None:

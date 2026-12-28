@@ -1769,19 +1769,58 @@ def test_gm_leaves_every_other_model_as_it_was():
     assert _barostat(g, mm, unit).getZMode() == mm.MonteCarloMembraneBarostat.ZFixed
 
 
+def test_a_saved_frame_has_each_molecule_whole_in_the_box():
+    """A frame boonza md saves is wrapped as its trajectory is: a bonded pair outside a
+    periodic box comes back inside it, still whole; without a box it stays where it is."""
+    import openmm as mm
+    from openmm import app
+
+    from boonza.md.run import _frame_state
+
+    for periodic in (True, False):
+        system = mm.System()
+        system.setDefaultPeriodicBoxVectors(mm.Vec3(2, 0, 0), mm.Vec3(0, 2, 0), mm.Vec3(0, 0, 2))
+        bond = mm.HarmonicBondForce()
+        bond.addBond(system.addParticle(1.0), system.addParticle(1.0), 0.1, 1000.0)
+        bond.setUsesPeriodicBoundaryConditions(periodic)
+        system.addForce(bond)
+        sim = app.Simulation(app.Topology(), system, mm.VerletIntegrator(0.001),
+                             mm.Platform.getPlatformByName("Reference"))  # fmt: skip
+        sim.context.setPositions([mm.Vec3(2.65, -1.0, 4.5), mm.Vec3(2.75, -1.0, 4.5)])
+        xyz = _frame_state(sim).getPositions(asNumpy=True)._value
+        assert np.linalg.norm(xyz[1] - xyz[0]) == pytest.approx(0.1)
+        if periodic:
+            assert ((xyz.mean(0) >= 0) & (xyz.mean(0) < 2)).all()
+        else:
+            assert xyz[0] == pytest.approx([2.65, -1.0, 4.5])
+
+
 @pytest.mark.slow
 def test_boonza_md_runs_a_gm_membrane(tmp_path, gm_bilayer):
     """The system runs as boonza.grimemadsen.simulation would run it -- the same forces,
     a 50 fs step, a 0.01/ps thermostat, x and y coupled with z fixed -- with boonza md's
-    checkpoints, status and resume."""
+    checkpoints, status and resume; and its saved frames have each lipid whole in the box,
+    though it began half a box over."""
     import openmm as mm
 
     from boonza import grimemadsen as gm
 
+    shifted = boonza.load(gm_bilayer)
+    shifted.positions = shifted.positions + np.diag(shifted.cell) * [0.5, 0.5, 0.0]
+    start = tmp_path / "shifted.dms"
+    boonza.save(shifted, start)
     work = tmp_path / "run"
-    argv = [str(gm_bilayer), "--model", "gm", "--barostat", "membrane", "--workdir", str(work)]
+    argv = [str(start), "--model", "gm", "--barostat", "membrane", "--workdir", str(work)]
     run_workflow(parse_arguments([*argv, *GM_SHORT]), log=quiet)
     p = RunPaths(work)
+    for frame in (p.equilibrated_dms, p.final_dms):
+        saved = boonza.load(frame)
+        box = np.diag(saved.cell)
+        lipid = np.asarray(saved.atoms["residue"])
+        for r in np.unique(lipid):
+            xyz = saved.positions[lipid == r]
+            assert (np.ptp(xyz, axis=0) < box / 2).all()
+            assert ((xyz.mean(0) >= 0) & (xyz.mean(0) < box)).all()
     status = json.loads(p.status_json.read_text())
     assert status["outcome"] == "target_reached" and status["final_production_step"] == 400
     integrator = mm.XmlSerializer.deserialize(p.integrator_xml.read_text())
