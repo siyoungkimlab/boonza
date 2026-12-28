@@ -52,7 +52,8 @@ from pathlib import Path
 
 import numpy as np
 
-from .analysis import MN_PER_M, area_derivative  # noqa: F401 - gm.area_derivative, as before
+from . import analysis
+from .analysis import MN_PER_M, Cluster, Clusters, area_derivative  # noqa: F401 - as before
 from .membrane import Lipid, lay, sphere_points
 from .system import System
 
@@ -917,167 +918,18 @@ def state(sim, system: System | None = None):
 # measuring
 
 
-@dataclass(frozen=True, eq=False)
-class Cluster:
-    """Molecules that are together: which, where, and what shape they make.
-
-    ``residues`` are the molecules (residue indices of the system) and ``atoms`` their
-    beads, with ``xyz`` (Å) the beads' positions made whole, so that a cluster lying
-    across the edge of the box is in one piece.  ``total`` is how many molecules of
-    its kind the system has."""
-
-    residues: np.ndarray
-    atoms: np.ndarray
-    xyz: np.ndarray
-    total: int
-
-    @property
-    def size(self) -> int:
-        """How many molecules."""
-        return len(self.residues)
-
-    @property
-    def share(self) -> float:
-        """Its molecules out of all of their kind: the largest cluster's is how far
-        nucleation has gone."""
-        return self.size / self.total
-
-    @property
-    def center(self) -> np.ndarray:
-        return self.xyz.mean(0)
-
-    @property
-    def gyration(self) -> np.ndarray:
-        """The gyration tensor's three eigenvalues (Å²), largest first."""
-        d = self.xyz - self.center
-        return np.linalg.eigvalsh(d.T @ d / len(d))[::-1].clip(min=0.0)
-
-    @property
-    def radii(self) -> np.ndarray:
-        """Its extent along its three principal axes (Å), longest first: the root mean
-        square distance of its beads from the centre, along each."""
-        return np.sqrt(self.gyration)
-
-    @property
-    def radius_of_gyration(self) -> float:
-        return float(np.sqrt(self.gyration.sum()))
-
-    @property
-    def anisotropy(self) -> float:
-        """The relative shape anisotropy, kappa² = 1 - 3 (l1 l2 + l2 l3 + l3 l1) /
-        (l1 + l2 + l3)² of the gyration tensor's eigenvalues: 0 for a ball, 1/4 for a
-        flat disc, 1 for a line."""
-        a, b, c = self.gyration
-        return float(1 - 3 * (a * b + b * c + c * a) / (a + b + c) ** 2) if a > 0 else 0.0
-
-
-class Clusters:
-    """What :func:`clusters` finds: the clusters, largest first, and what is in none.
-
-    It is a sequence -- ``found[0]`` is the largest cluster, ``found[1]`` the second,
-    ``len(found)`` how many there are -- of :class:`Cluster`.  ``sizes`` and ``shares``
-    are theirs in that order, ``unclustered`` the molecules (residue indices) that are
-    in no cluster, and ``total`` all the molecules of the kind."""
-
-    def __init__(self, found, unclustered, total: int):
-        self._found = tuple(found)
-        self.unclustered = np.asarray(unclustered, np.int64)
-        self.total = int(total)
-
-    def __len__(self) -> int:
-        return len(self._found)
-
-    def __getitem__(self, k):
-        return self._found[k]
-
-    def __iter__(self):
-        return iter(self._found)
-
-    def __repr__(self) -> str:
-        return (f"Clusters(sizes={self.sizes.tolist()}, unclustered={len(self.unclustered)}, "
-                f"total={self.total})")  # fmt: skip
-
-    @property
-    def sizes(self) -> np.ndarray:
-        """Molecules in each cluster, largest first."""
-        return np.array([c.size for c in self._found], np.int64)
-
-    @property
-    def shares(self) -> np.ndarray:
-        """Each cluster's molecules out of all of the kind."""
-        return self.sizes / self.total if self.total else np.zeros(0)
-
-    @property
-    def clustered(self) -> int:
-        """Molecules that are in some cluster."""
-        return int(self.sizes.sum())
-
-    @property
-    def unclustered_share(self) -> float:
-        """The molecules in no cluster out of all of the kind: what is still dissolved."""
-        return len(self.unclustered) / self.total if self.total else 0.0
-
-    def size(self, k: int) -> int:
-        """Molecules in the k-th largest cluster, 0 where there are fewer clusters: a
-        number to plot against time whatever a frame holds."""
-        return self._found[k].size if 0 <= k < len(self._found) else 0
-
-    def share(self, k: int = 0) -> float:
-        """The k-th largest cluster's share of the kind, 0 where there is none; the
-        largest's (k = 0) is how far nucleation has gone."""
-        return self.size(k) / self.total if self.total else 0.0
-
-
 def clusters(system: System, positions=None, cell=None, name: str = "TG",
              cutoff: float = 20.0, minimum: int = 2) -> Clusters:  # fmt: skip
-    """Every cluster of the ``name`` molecules, largest first, and the molecules in none.
-
-    Two molecules are together when their first beads (a triglyceride's glycerol) are
-    within ``cutoff`` Å, across the box's edges too, and a cluster is everything joined
-    that way that has ``minimum`` molecules at least; what is left is ``unclustered``.
-    ``positions`` and ``cell`` (Å) are a frame of a run, the system's own by default.
+    """Every cluster of the ``name`` molecules by their first beads (a triglyceride's
+    glycerol), largest first, and the molecules in none: :func:`boonza.clusters` of
+    ``"resname TG and name G"``, for any molecule of the model, shares out of all of
+    them.
 
         found = gm.clusters(s)
         found[0].size, found[0].share     # the largest: molecules, and out of all TG
-        found[0].anisotropy               # its shape: 0 a ball, 1/4 a disc, 1 a line
         found.sizes                       # every cluster's size, largest first
-        len(found.unclustered)            # the triglyceride that is in none
     """
-    from scipy.sparse import coo_matrix
-    from scipy.sparse.csgraph import breadth_first_order, connected_components
-
-    from .spatial import pairs_within
-
-    xyz = np.asarray(system.positions if positions is None else positions, float)
-    cell = np.asarray(system.cell if cell is None else cell, float)
     residue = np.asarray(system.atoms["residue"])
-    resname = np.asarray(system.residues["name"])[residue]
-    which, starts, counts = np.unique(residue, return_index=True, return_counts=True)
-    mine = resname[starts] == name
-    which, heads, counts = which[mine], starts[mine], counts[mine]  # each molecule's first bead
-    n = len(heads)
-    if n == 0:
-        return Clusters([], [], 0)
-    periodic = bool(cell.any())
-    i, j, _ = pairs_within(xyz[heads], cutoff, cell=cell if periodic else None)
-    graph = coo_matrix((np.ones(len(i)), (i, j)), shape=(n, n)).tocsr()
-    _, labels = connected_components(graph, directed=False)
-    inverse = np.linalg.inv(cell) if periodic else None
-
-    def nearest(d):  # a displacement, to the nearest image
-        return d - np.round(d @ inverse) @ cell if periodic else d
-
-    found = []
-    for label in np.flatnonzero(np.bincount(labels) >= max(int(minimum), 1)):
-        members = np.flatnonzero(labels == label)
-        order, before = breadth_first_order(graph, members[0], directed=False)
-        whole = {int(order[0]): xyz[heads[order[0]]]}
-        for k in order[1:].tolist():  # each head from the one it was reached from
-            whole[k] = whole[int(before[k])] + nearest(xyz[heads[k]] - xyz[heads[before[k]]])
-        atoms = np.concatenate([np.arange(heads[k], heads[k] + counts[k]) for k in members])
-        at = np.concatenate([np.repeat(whole[int(k)][None], counts[k], 0) for k in members])
-        first = np.concatenate([np.repeat(heads[k], counts[k]) for k in members])
-        found.append(Cluster(which[members], atoms, at + nearest(xyz[atoms] - xyz[first]), n))
-    found.sort(key=lambda c: -c.size)
-    taken = np.concatenate([c.residues for c in found]) if found else np.zeros(0, np.int64)
-    return Clusters(found, np.setdiff1d(which, taken), n)
+    _, first = np.unique(residue, return_index=True)
+    first = first[np.asarray(system.residues["name"])[residue[first]] == name]
+    return analysis.clusters(system, first, positions, cell, cutoff=cutoff, minimum=minimum)

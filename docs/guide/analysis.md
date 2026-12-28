@@ -211,6 +211,26 @@ their parents, so they are put back; a molecule moved whole keeps them in place.
 `epsilon` is 1e-3: in single precision 1e-4 leaves 0.3 mN/m of rounding in a
 frame of that slab, and from 3e-3 the energy is no longer linear in it.
 
+## Clusters
+
+```python
+found = boonza.clusters(s, "resname TO and name GL1 GL2 GL3", f.positions, f.box, cutoff=12.0)
+found.share()  # the largest cluster's share of all the TO
+found[0].size, found[0].anisotropy, found.sizes, len(found.unclustered)
+lenses = boonza.clusters(s, glycerols_between, f.positions, f.box, cutoff=12.0, minimum=10)
+lenses.clustered / n_to  # the share of all the TO that is in lenses
+```
+
+Each molecule the selection picks stands at the centre of its atoms in it, made
+whole across the box, and two molecules are together when those centres are within
+`cutoff` Å, through the box's edges too; a cluster is everything joined that way
+with `minimum` molecules at least (2). The clusters come largest first, made whole,
+with their sizes, shares and shapes ([GrimeMadsen lipids](grimemadsen.md#clusters)
+lists them), and shares are out of the molecules picked. The selection can be atom
+indices as well as a string, so a frame's own choice works: the glycerols of the
+molecules between a membrane's leaflets, when the leaflets hold enough of them to
+join into one. `cutoff` has no default, since it depends on the model.
+
 ## Representative poses
 
 ```python

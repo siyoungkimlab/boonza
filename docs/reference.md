@@ -463,6 +463,45 @@ precision (about 0.05 mN/m a frame on a 10 nm Martini slab, against 0.3 at
 1e-4), and the energy is still linear in it (0.1 mN/m off at 3e-3, 1.4% at
 1e-2).
 
+### `boonza.clusters(system, sel, positions=None, cell=None, *, cutoff: 'float', minimum: 'int' = 2) -> 'Clusters'`
+
+Every cluster of the molecules ``sel`` picks, largest first, and those in none.
+
+Each molecule stands at the centre of its atoms in ``sel``, made whole across the
+box -- ``"resname TO and name GL1 GL2 GL3"`` is a Martini triolein's glycerol,
+``"resname TG and name G"`` a GrimeMadsen triglyceride's -- and two molecules are
+together when those centres are within ``cutoff`` Å, across the box's edges too.
+A cluster is everything joined that way that has ``minimum`` molecules at least;
+what is left is ``unclustered``.  ``sel`` is a selection, an AtomSel or atom
+indices, so a frame's own choice (the molecules between a membrane's leaflets,
+say) is a list of indices.  ``total``, and so every share, counts the molecules
+``sel`` picks.  ``positions`` and ``cell`` (Å) are a frame of a run, the system's
+own by default.
+
+    found = boonza.clusters(s, "resname TO and name GL1 GL2 GL3", cutoff=12.0)
+    found[0].size, found[0].share     # the largest: molecules, and out of all picked
+    found[0].anisotropy               # its shape: 0 a ball, 1/4 a disc, 1 a line
+    found.sizes                       # every cluster's size, largest first
+    len(found.unclustered)            # the molecules in none
+
+### `class boonza.analysis.Clusters(found, unclustered, total: 'int')`
+
+What :func:`clusters` finds: the clusters, largest first, and what is in none.
+
+It is a sequence -- ``found[0]`` is the largest cluster, ``found[1]`` the second,
+``len(found)`` how many there are -- of :class:`Cluster`.  ``sizes`` and ``shares``
+are theirs in that order, ``unclustered`` the molecules (residue indices) that are
+in no cluster, and ``total`` all the molecules clustered.
+
+### `class boonza.analysis.Cluster(residues: 'np.ndarray', atoms: 'np.ndarray', xyz: 'np.ndarray', total: 'int') -> None`
+
+Molecules that are together: which, where, and what shape they make.
+
+``residues`` are the molecules (residue indices of the system) and ``atoms`` their
+beads, with ``xyz`` (Å) the beads' positions made whole, so that a cluster lying
+across the edge of the box is in one piece.  ``total`` is how many molecules of
+its kind the system has.
+
 ## RDKit
 
 ### `boonza.to_rdkit(system, atoms=None, sanitize: 'bool' = True, implicit_hydrogens: 'bool' = True, conformer: 'bool' = True, stereo: 'bool' = True, residue_info: 'bool' = True)`
@@ -1119,36 +1158,14 @@ tail -- is an error, rather than a guess.
 
 ### `boonza.grimemadsen.clusters(system: 'System', positions=None, cell=None, name: 'str' = 'TG', cutoff: 'float' = 20.0, minimum: 'int' = 2) -> 'Clusters'`
 
-Every cluster of the ``name`` molecules, largest first, and the molecules in none.
-
-Two molecules are together when their first beads (a triglyceride's glycerol) are
-within ``cutoff`` Å, across the box's edges too, and a cluster is everything joined
-that way that has ``minimum`` molecules at least; what is left is ``unclustered``.
-``positions`` and ``cell`` (Å) are a frame of a run, the system's own by default.
+Every cluster of the ``name`` molecules by their first beads (a triglyceride's
+glycerol), largest first, and the molecules in none: :func:`boonza.clusters` of
+``"resname TG and name G"``, for any molecule of the model, shares out of all of
+them.
 
     found = gm.clusters(s)
     found[0].size, found[0].share     # the largest: molecules, and out of all TG
-    found[0].anisotropy               # its shape: 0 a ball, 1/4 a disc, 1 a line
     found.sizes                       # every cluster's size, largest first
-    len(found.unclustered)            # the triglyceride that is in none
-
-### `class boonza.grimemadsen.Clusters(found, unclustered, total: 'int')`
-
-What :func:`clusters` finds: the clusters, largest first, and what is in none.
-
-It is a sequence -- ``found[0]`` is the largest cluster, ``found[1]`` the second,
-``len(found)`` how many there are -- of :class:`Cluster`.  ``sizes`` and ``shares``
-are theirs in that order, ``unclustered`` the molecules (residue indices) that are
-in no cluster, and ``total`` all the molecules of the kind.
-
-### `class boonza.grimemadsen.Cluster(residues: 'np.ndarray', atoms: 'np.ndarray', xyz: 'np.ndarray', total: 'int') -> None`
-
-Molecules that are together: which, where, and what shape they make.
-
-``residues`` are the molecules (residue indices of the system) and ``atoms`` their
-beads, with ``xyz`` (Å) the beads' positions made whole, so that a cluster lying
-across the edge of the box is in one piece.  ``total`` is how many molecules of
-its kind the system has.
 
 ### `boonza.grimemadsen.model_for(names, model: 'str | None' = None) -> 'str'`
 

@@ -362,6 +362,16 @@ def test_clusters_are_all_of_them_largest_first_and_what_is_in_none():
     moved = s.positions.copy()
     moved[:4] += np.array(pair[1]) + [0.0, 8.0, 0.0] - alone[0]  # a lone one, to beside the pair
     assert gm.clusters(s, positions=moved, cutoff=15.0).sizes.tolist() == [6, 5, 3]
+    # boonza.clusters by selection: each molecule at the centre of the atoms picked
+    glycerol = boonza.clusters(s, "resname TG and name G", cutoff=15.0)
+    assert glycerol.sizes.tolist() == [6, 5, 2] and glycerol.total == 16
+    assert boonza.clusters(s, "resname TG", cutoff=15.0).sizes.tolist() == [6, 5, 2]  # lying alike
+    assert np.ptp(boonza.clusters(s, "resname TG", cutoff=15.0)[2].xyz[:, 0]) == pytest.approx(10.0)
+    some = boonza.clusters(
+        s, s.select("resname TG and name G").ids[1:6], cutoff=15.0
+    )  # pair, half line
+    assert some.sizes.tolist() == [3, 2] and some.total == 5 and some.unclustered.tolist() == []
+    assert boonza.clusters(s, np.zeros(0, int), cutoff=15.0).total == 0
 
 
 def test_anisotropy_tells_a_ball_a_disc_and_a_line():
