@@ -191,6 +191,7 @@ found.sizes  # every cluster's size, largest first
 found.size(2)  # the third's, 0 in a frame with fewer
 len(found.unclustered), found.unclustered_share  # the TG in no cluster
 found[0].anisotropy, found[0].radii  # its shape
+found[0].wraps  # whether it reaches round the box to itself, along x, y and z
 ```
 
 Two molecules are together when their glycerols are within `cutoff` (20 Å, two
@@ -208,7 +209,9 @@ gyration tensor's eigenvalues,
 
     kappa² = 1 - 3 (l1 l2 + l2 l3 + l3 l1) / (l1 + l2 + l3)²,
 
-which is 0 for a ball, 1/4 for a flat disc and 1 for a line.
+which is 0 for a ball, 1/4 for a flat disc and 1 for a line. `wraps` says along
+which of the box's three vectors the cluster reaches round to its own image, as a
+layer spanning the box does: it has no edge there, and its shape is one turn's.
 
 ## A protein in the membrane: seipin
 

@@ -332,11 +332,12 @@ def test_a_tube_and_its_axial_barostat():
         gm.simulation(s, coupling="z")
 
 
-def _lone(model, name, at):
-    """A system of ``name`` molecules, straight along z, their first beads at ``at``."""
+def _lone(model, name, at, edge=400.0):
+    """A system of ``name`` molecules, straight along z, their first beads at ``at``, in
+    a cubic box ``edge`` Å on a side."""
     down = gm.templates(model)[name].xyz
     return gm.build([(name, down - down[0] + np.asarray(p, float)) for p in at],
-                    cell=[400.0, 400.0, 400.0], model=model)  # fmt: skip
+                    cell=[edge] * 3, model=model)  # fmt: skip
 
 
 def test_clusters_are_all_of_them_largest_first_and_what_is_in_none():
@@ -356,7 +357,7 @@ def test_clusters_are_all_of_them_largest_first_and_what_is_in_none():
     assert found[0].residues.tolist() == [3, 4, 5, 6, 7, 8] and len(found[0].atoms) == 24
     # the pair is 10 Å apart through the edge, and is made whole: not 390 Å long
     assert np.ptp(found[2].xyz[:, 0]) == pytest.approx(10.0)
-    assert found[2].radii[0] < 25.0
+    assert found[2].radii[0] < 25.0 and not found[2].wraps.any()
     # only heads on a line are a line; with their tails the six are a slab on its edge
     heads = Cluster(found[0].residues, found[0].atoms[::4], found[0].xyz[::4], 16)
     assert heads.anisotropy == pytest.approx(1.0) and heads.radii[1:] == pytest.approx([0, 0])
@@ -397,6 +398,22 @@ def test_clusters_are_all_of_them_largest_first_and_what_is_in_none():
     heavy = boonza.clusters(s, "resname TG", cutoff=15.0, weights="mass")  # centres of mass
     assert heavy.sizes.tolist() == [6, 5, 2]
     assert boonza.clusters(s, np.zeros(0, int), cutoff=15.0).total == 0
+
+
+def test_a_cluster_that_reaches_round_to_its_own_image_wraps_the_box():
+    """A row across the box, joined through its edge, wraps the box along the row; a
+    sheet wraps it both ways; a row with a gap through the edge wraps nothing."""
+
+    def wraps(at):
+        s = _lone("wen2025", "TG", at, edge=100.0)
+        return boonza.clusters(s, "resname TG and name G", cutoff=15.0)[0].wraps.tolist()
+
+    row = [[5.0 + 10.0 * k, 50.0, 30.0] for k in range(10)]  # 95 to 5 is 10 Å through the edge
+    assert wraps(row) == [True, False, False]
+    assert wraps([[y, x, z] for x, y, z in row]) == [False, True, False]
+    assert wraps(row[:8]) == [False, False, False]  # 75 to 5 is 30 Å
+    sheet = [[5.0 + 10.0 * i, 5.0 + 10.0 * j, 30.0] for i in range(10) for j in range(10)]
+    assert wraps(sheet) == [True, True, False]
 
 
 def test_anisotropy_tells_a_ball_a_disc_and_a_line():

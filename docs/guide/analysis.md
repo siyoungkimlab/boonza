@@ -219,6 +219,7 @@ each = boonza.clusters(s, "resname TO and name GL1 GL2 GL3", cutoff=12.0)  # eve
 [c.share() for c in each]  # the largest cluster's share of all the TO, frame by frame
 found = each[-1]
 found[0].size, found[0].anisotropy, found.sizes, len(found.unclustered)
+found[0].wraps  # along which box vectors it reaches round to its own image
 lenses = boonza.clusters(s, glycerols_between, frame, cutoff=12.0, minimum=10)  # one frame
 lenses.clustered / n_to  # the share of all the TO that is in lenses
 ```
@@ -231,8 +232,10 @@ with `minimum` molecules at least (2). The centre weighs the atoms alike unless
 does: `boonza.clusters(s, "resname TO", cutoff=15.0, weights="mass")` clusters whole
 triolein by their centres of mass. The clusters come largest first, made whole,
 with their sizes, shares and shapes ([GrimeMadsen lipids](grimemadsen.md#clusters)
-lists them), and shares are out of the molecules picked. `cutoff` has no default,
-since it depends on the model.
+lists them), and shares are out of the molecules picked. A cluster that reaches
+round the box to its own image, as a layer spanning the box does, says along which
+of the box's three vectors in `wraps`. `cutoff` has no default, since it depends on
+the model.
 
 Frames come as for the functions above: the system's trajectory when it was loaded
 with one (read a block at a time), else its own positions; or a trajectory, a
@@ -271,6 +274,9 @@ for frame in s.trajectory:
     lenses = boonza.clusters(s, glycerol[inside[molecule]], frame, cutoff=12.0, minimum=10)
     print(frame.time, inside.mean(), lenses.clustered / len(depth))
 ```
+
+When the largest wraps x or y (`lenses[0].wraps[:2].any()`), the oil is no longer a
+lens but one layer across the box, and the box, not the membrane, sets its size.
 
 ## Representative poses
 
