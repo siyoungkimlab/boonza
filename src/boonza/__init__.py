@@ -20,6 +20,7 @@ from .align import kabsch, rmsd, superpose  # noqa: E402
 from .analysis import (  # noqa: E402
     PCA,
     BlockAverage,
+    area_derivative,
     block_average,
     contact_frequency,
     native_contacts,
@@ -162,6 +163,7 @@ __all__ = [
     "PCA",
     "BlockAverage",
     "MoleculeView",
+    "area_derivative",
     "block_average",
     "settled",
     "contact_frequency",

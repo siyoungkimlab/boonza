@@ -179,6 +179,38 @@ remaining frames over the statistical inefficiency -- and returns the best,
 rather than discarding a guessed percentage. It assumes the series relaxes
 to one stationary distribution.
 
+## Surface tension
+
+```python
+from boonza.analysis import MN_PER_M, area_derivative
+
+values = []
+for f in boonza.open_trajectory("trajectory.dcd", s):  # a run at fixed area
+    sim.context.setPeriodicBoxVectors(*f.box / 10)
+    sim.context.setPositions(f.positions / 10)
+    values.append(area_derivative(sim) * MN_PER_M)  # dU/dA in mN/m
+gamma = np.mean(values) / 2  # a slab has two faces
+```
+
+`area_derivative` stretches x and y by sqrt(1 + epsilon) and shrinks z by
+1 / (1 + epsilon) on the state a simulation (or context) holds, so the volume is
+kept, and returns the change in potential energy over the change in area. Nothing
+is run, and the state is put back. Averaged over frames it is the tension across
+the xy plane -- a membrane's, or twice a liquid slab's -- whatever the force
+field: it is Lz [Pzz - (Pxx + Pyy) / 2] from the virial, since the kinetic part of
+the pressure tensor is the same along x, y and z and drops out. OpenMM reports no
+pressure tensor, so it comes from saved frames. One frame's value swings by tens
+of mN/m, so the error goes as one over the square root of the frames; on a 10 nm
+Martini slab, frames 10 ps apart are already uncorrelated.
+
+Every particle is scaled (the atomic virial) unless the system has constraints,
+which pay no energy for being stretched; then each molecule's centre of mass moves
+with the box and its shape is kept (`molecules=True`, as OpenMM's barostats
+scale), which gives the same average. Scaling particles moves virtual sites off
+their parents, so they are put back; a molecule moved whole keeps them in place.
+`epsilon` is 1e-3: in single precision 1e-4 leaves 0.3 mN/m of rounding in a
+frame of that slab, and from 3e-3 the energy is no longer linear in it.
+
 ## Representative poses
 
 ```python
