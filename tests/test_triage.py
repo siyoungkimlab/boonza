@@ -141,6 +141,7 @@ def _run_dir(where: Path, system, positions, name: str) -> Path:
     return run
 
 
+@pytest.mark.slow
 def test_both_commands_write_what_they_promise(tmp_path):
     """boonza triage then boonza modes: a summary, fingerprints, medoids, sessions."""
     pytest.importorskip("rdkit")
@@ -221,6 +222,7 @@ def test_the_sessions_show_the_same_atoms_in_pymol_and_vmd(tmp_path):
     assert _index_ranges([3, 4, 5, 9], 0, " to ", " ") == "3 to 5 9"
 
 
+@pytest.mark.slow
 def test_the_pocket_shows_whole_residues_with_polar_hydrogens_only(tmp_path):
     """Whole residues near the ligand, and of their hydrogens only those on N, O or S."""
     from boonza.cli import _write_sessions

@@ -207,6 +207,7 @@ def test_backbone_torsions(dipeptide):
     assert got == [("phi", ("C", "N", "CA", "C")), ("psi", ("N", "CA", "C", "N"))]
 
 
+@pytest.mark.slow
 def test_restraints_bb_and_ss_on_a_helix():
     import openmm as mm
 
@@ -229,6 +230,7 @@ def test_restraints_bb_and_ss_on_a_helix():
     assert ctx.getState(getEnergy=True).getPotentialEnergy()._value > e0 + 10
 
 
+@pytest.mark.slow
 def test_restraints_follow_a_reference():
     import openmm as mm
 
@@ -361,6 +363,7 @@ def _energy(system, positions_A):
     return ctx.getState(getEnergy=True).getPotentialEnergy()._value
 
 
+@pytest.mark.slow
 def test_distance_restraints_tie_one_selection_to_another():
     """Every atom of the first selection to every atom of the second, never within
     one; at the starting distance by default, so a fresh system feels nothing."""
@@ -445,6 +448,7 @@ def test_a_distance_restraint_can_be_flat_bottomed_and_linear():
         energy(2.0, shape="cubic")
 
 
+@pytest.mark.slow
 def test_a_distance_restraint_of_several_atoms_is_between_centres_of_mass():
     """A selection of several atoms is held by its centre of mass: one restraint a set,
     the pull shared among the group's atoms by their masses -- not a spring from every
@@ -507,6 +511,7 @@ def test_a_linear_distance_restraint_is_asked_its_pull(capsys):
     assert config.DEFAULTS["distance_restraint_flat_nm"] == 0.0
 
 
+@pytest.mark.slow
 def test_distance_restraints_take_their_lengths_from_a_reference():
     helix = boonza.peptide("AAAAAAAAAAAA", conformation="helix")
     s = boonza.peptide("AAAAAAAAAAAA", conformation="extended")
@@ -562,6 +567,7 @@ def test_distance_restraints_from_the_command_line_and_a_file(tmp_path):
         config.load_configuration(bad)
 
 
+@pytest.mark.slow
 def test_position_restraints_hold_atoms_where_they_start():
     """One spring per picked atom, to its own starting position: nothing is felt
     until an atom moves, and then k/2 d^2 for each one that has."""
@@ -635,6 +641,7 @@ def _held_peptide(box, barostat=None, scaling="com"):
     return s, system
 
 
+@pytest.mark.slow
 def test_position_restraint_anchors_follow_the_box():
     """A barostat moves a molecule as a body, its centre scaled with the box; the
     anchors go the same way (refcoord_scaling = com), so the move costs nothing."""
@@ -680,6 +687,7 @@ def test_position_restraint_anchors_follow_the_box():
     assert worst < 1e-6  # kJ/mol
 
 
+@pytest.mark.slow
 def test_position_restraint_anchors_stay_put_when_asked():
     """scaling = "none": fixed coordinates, whatever the box does (refcoord_scaling
     = no), so a molecule moved with the box is off its anchors."""
@@ -700,6 +708,7 @@ def test_position_restraint_anchors_stay_put_when_asked():
         restraints.add_position_restraints(_particles(s.natoms), s, ["name CA"], 1.0, "all")
 
 
+@pytest.mark.slow
 def test_position_restraint_anchors_follow_a_triclinic_box():
     """A triclinic cell changes by one factor, read from its first vector."""
     import openmm as mm
@@ -773,6 +782,7 @@ def test_components(two_peptides):
 # ---- simulations -------------------------------------------------------------------
 
 
+@pytest.mark.slow
 def test_a_run_holds_its_distance_restraints(tmp_path, dipeptide):
     work = tmp_path / "run"
     said = []
@@ -792,6 +802,7 @@ def test_a_run_holds_its_distance_restraints(tmp_path, dipeptide):
     run_workflow(parse_arguments(["--workdir", str(work), "--production-ns", "0.003"]), log=quiet)
 
 
+@pytest.mark.slow
 def test_a_run_holds_its_position_restraints(tmp_path, dipeptide):
     work = tmp_path / "run"
     said = []
@@ -826,6 +837,7 @@ def test_a_run_holds_its_position_restraints(tmp_path, dipeptide):
     run_workflow(parse_arguments(["--workdir", str(work), "--production-ns", "0.003"]), log=quiet)
 
 
+@pytest.mark.slow
 def test_new_run_and_restarts(tmp_path, dipeptide):
     work = tmp_path / "run"
     run_workflow(parse_arguments([str(dipeptide), "--workdir", str(work), *SHORT,
@@ -859,6 +871,7 @@ def test_new_run_and_restarts(tmp_path, dipeptide):
                      log=quiet)  # fmt: skip
 
 
+@pytest.mark.slow
 def test_early_stop_confirms_detachment(tmp_path, two_peptides):
     work = tmp_path / "es"
     argv = [str(two_peptides), "--workdir", str(work), *SHORT, "--production-ns", "0.004",
@@ -881,6 +894,7 @@ def test_early_stop_confirms_detachment(tmp_path, two_peptides):
     assert p.monitor_csv.read_text(encoding="utf-8").splitlines() == rows
 
 
+@pytest.mark.slow
 def test_solvate_false_runs_the_input_as_it_is(tmp_path, dipeptide):
     from boonza.build import neutralize, solvate
 
@@ -909,6 +923,7 @@ def test_solvate_false_runs_the_input_as_it_is(tmp_path, dipeptide):
         build_system(parse_arguments([str(dipeptide), "--no-solvate"]), tmp_path, log=quiet)
 
 
+@pytest.mark.slow
 def test_solvate_fill_uses_the_inputs_own_box(tmp_path, dipeptide):
     s = boonza.load(dipeptide)
     s.cell = np.diag([34.0, 34.0, 34.0])
@@ -933,6 +948,7 @@ def test_solvate_fill_uses_the_inputs_own_box(tmp_path, dipeptide):
         build_system(parse_arguments([str(path), "--solvate", "fill"]), tmp_path, log=quiet)
 
 
+@pytest.mark.slow
 def test_barostat_choices(tmp_path, dipeptide):
     a = parse_arguments(["x", "--barostat", "membrane", "--surface-tension", "20"])
     assert (a.barostat, a.surface_tension) == ("membrane", 20.0)
@@ -1037,6 +1053,7 @@ def test_split_residue_input_keeps_its_recorded_indices(tmp_path, dipeptide):
         assert (loaded.atoms["anum"][a] == out.atoms["anum"][b]).all()
 
 
+@pytest.mark.slow
 def test_every_run_writes_what_a_viewer_opens(tmp_path, dipeptide):
     """view.dms is the file to open whatever the model, so one command line looks
     at any run: `vizard $D/view.dms $D/trajectory.dcd`.  An all-atom box has
@@ -1053,6 +1070,7 @@ def test_every_run_writes_what_a_viewer_opens(tmp_path, dipeptide):
     assert np.allclose(np.asarray(view.positions), np.asarray(solvated.positions))
 
 
+@pytest.mark.slow
 def test_every_run_says_how_far_it_got(tmp_path, dipeptide):
     """status.json is not only for watched runs: 'has this finished, and where is it'
     should be one file to read whether or not a ligand is being followed."""
@@ -1153,6 +1171,7 @@ def test_a_detached_run_resumed_unwatched_keeps_what_it_found(tmp_path, two_liga
     assert doc["final_production_time_ns"] == pytest.approx(0.004), doc
 
 
+@pytest.mark.slow
 def test_the_barostat_carries_the_seed(tmp_path, dipeptide):
     """The barostat draws its volume moves from its own generator, and one added
     to a context that already exists does not keep the seed it was given -- so an
@@ -1249,6 +1268,7 @@ def test_martini_needs_no_force_field_in_final_toml(tmp_path):
     assert config.load_configuration(path)["model"] == "martini3"
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("model", ["martini2", "martini3"])
 def test_boonza_md_runs_a_martini_bilayer(tmp_path, model):
     """A bilayer built from its composition alone -- no input structure --
@@ -1274,6 +1294,7 @@ def test_boonza_md_runs_a_martini_bilayer(tmp_path, model):
     assert info["water_molecules"] > 100
 
 
+@pytest.mark.slow
 def test_boonza_md_martinizes_a_protein_and_solvates_it(tmp_path):
     """An all-atom PDB in, a coarse-grained trajectory out.
 
@@ -1294,6 +1315,7 @@ def test_boonza_md_martinizes_a_protein_and_solvates_it(tmp_path):
     assert (work / "martini" / "topol.top").is_file()  # --gromacs: what GROMACS would need
 
 
+@pytest.mark.slow
 def test_a_martini_run_cannot_be_resumed_as_all_atom(tmp_path):
     """system.xml fixes the physics, so changing the model would say one thing
     and run another."""
@@ -1403,6 +1425,7 @@ def _cg_complex(gap: float = 5.5):
     return _with_production_indices(s, s, components(s, []))
 
 
+@pytest.mark.slow
 def test_the_receptor_of_a_coarse_grained_run():
     """A Martini residue has one backbone bead and no N, CA or C to check, so
     the receptor has to be found by that bead; boonza once found none, and
@@ -1421,6 +1444,7 @@ def test_the_receptor_of_a_coarse_grained_run():
     assert _protein_atoms(aa).sum() == len(aa.select("protein").ids)  # all-atom unchanged
 
 
+@pytest.mark.slow
 def test_early_stop_finds_a_pocket_in_a_coarse_grained_run():
     """The peptide is bound at the start, so the monitor must say so."""
     s, info = _cg_complex()
@@ -1508,6 +1532,7 @@ def test_an_elastic_network_springs_the_beads_it_is_given():
     assert all(set(p) <= set(ca.tolist()) for p in held)  # CA only
 
 
+@pytest.mark.slow
 def test_the_elastic_network_leaves_out_what_is_already_close():
     """A pair closer than `lower_nm` is held by the force field already; a
     spring there only stiffens what it says, so it is not worth adding."""
@@ -1612,6 +1637,7 @@ def test_the_opm_option_is_gone_and_old_configurations_still_read():
         config.build_parser().parse_args(["x.pdb", "--opm"])
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(
     "extra, shape, lipids",
     [
@@ -1654,6 +1680,7 @@ def test_boonza_md_refuses_membrane_options_that_do_not_go_together(capsys):
         assert message in capsys.readouterr().err
 
 
+@pytest.mark.slow
 def test_hardware_csv_gains_a_row_per_execution(tmp_path, dipeptide):
     """hardware.csv says what each execution ran on: one row as the run starts, another
     when it resumes, so a chained run on mixed hardware can be told apart afterwards."""
@@ -1742,6 +1769,7 @@ def test_gm_leaves_every_other_model_as_it_was():
     assert _barostat(g, mm, unit).getZMode() == mm.MonteCarloMembraneBarostat.ZFixed
 
 
+@pytest.mark.slow
 def test_boonza_md_runs_a_gm_membrane(tmp_path, gm_bilayer):
     """The system runs as boonza.grimemadsen.simulation would run it -- the same forces,
     a 50 fs step, a 0.01/ps thermostat, x and y coupled with z fixed -- with boonza md's
@@ -1802,6 +1830,7 @@ def test_gm_periodic_is_gm_s_alone():
             parse_arguments(["x.dms", "--model", "gm", "--no-periodic", "--barostat", baro])
 
 
+@pytest.mark.slow
 def test_boonza_md_runs_a_gm_vesicle_without_a_box(tmp_path):
     """periodic = false: no images, a wall inscribed in the cell and the centre of mass
     held still.  With the vesicle far from its images the forces are the periodic

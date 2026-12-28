@@ -175,6 +175,7 @@ def test_place_keeps_copies_apart(protein):
 # ---- simulations ------------------------------------------------------------------
 
 
+@pytest.mark.slow
 def test_swim_prepares_and_runs(tmp_path, protein, peptides):
     work = tmp_path / "swim"
     args = parse_arguments([str(protein), "--workdir", str(work), *SHORT,
@@ -277,6 +278,7 @@ def test_swim_parameterizes_small_molecules_once(tmp_path, protein):
     assert gaff.find_unmatched(inp, ffs) == []  # the simulation needs no GAFF2 of its own
 
 
+@pytest.mark.slow
 def test_the_probe_libraries_are_ligand_libraries_too():
     """The same chemistry a coarse-grained swim swims, for an all-atom one: the
     probes are peptides, so they are built here rather than read from a file, and
@@ -317,6 +319,7 @@ def test_the_probe_libraries_are_ligand_libraries_too():
 PROBE_CHARGE = {"R": 1, "K": 1, "D": -1, "E": -1}
 
 
+@pytest.mark.slow
 def test_an_all_atom_probe_takes_the_protein_force_field(tmp_path, protein, monkeypatch):
     """Capped, every residue of a probe is one the protein force field has a
     template for: no GAFF2 job, and each probe carries its side chains' charge."""
@@ -349,6 +352,7 @@ def test_an_all_atom_probe_takes_the_protein_force_field(tmp_path, protein, monk
         assert abs(charge - PROBE_CHARGE.get(letter, 0)) < 1e-4, (name, charge)
 
 
+@pytest.mark.slow
 def test_a_built_library_loads_as_ligands():
     """Each one a Ligand with its own code and SMILES, as a file's entries are."""
     ligands = swim.load_library("SingleAminoAcid18", [])

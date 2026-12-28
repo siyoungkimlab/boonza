@@ -67,6 +67,7 @@ def test_soft_pairs_are_bounded_and_the_force_field_beyond_sigma():
     assert _energy(rem.soften(two), [[0, 0, 0], [1.19999, 0, 0]]) == pytest.approx(0, abs=1e-6)
 
 
+@pytest.mark.slow
 def test_relax_untangles_a_clash_and_holds_only_what_is_named():
     """Two copies of a peptide 1 A apart (atoms on atoms): REM pulls them apart.  No
     torsion is held unless named; a named one ends at the angle given."""
@@ -96,6 +97,7 @@ def test_relax_untangles_a_clash_and_holds_only_what_is_named():
     assert _energy(probe, xyz) == pytest.approx(0, abs=1e-8)
 
 
+@pytest.mark.slow
 def test_martini_softens_its_tables_and_drops_the_reaction_field():
     from boonza.martini import OPENMM_OPTIONS, martinize
 
@@ -115,6 +117,7 @@ def test_martini_softens_its_tables_and_drops_the_reaction_field():
     assert np.linalg.norm(new[10] - new[40]) > 0.1
 
 
+@pytest.mark.slow
 def test_sirah_too():
     from boonza.sirah import OPENMM_OPTIONS, sirahize
 
@@ -127,6 +130,7 @@ def test_sirah_too():
     assert np.isfinite(_energy(system, new)) and np.linalg.norm(new[10] - new[40]) > 0.1
 
 
+@pytest.mark.slow
 def test_the_viewer_minimizes_with_rem_first():
     """Minimize with rem: the soft stage, then the force field's, one path."""
     from boonza import viewer

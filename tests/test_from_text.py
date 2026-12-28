@@ -49,6 +49,7 @@ def test_best_of_several_conformers_is_no_worse():
     assert energy(many) <= energy(one) + 1e-6
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(
     ("conformation", "target"), [("helix", (-57, -47)), ("sheet", (-120, 130))]
 )
@@ -107,6 +108,7 @@ _TEMPLATES = {"A": "ALA", "R": "ARG", "N": "ASN", "D": "ASH", "C": "CYS", "Q": "
               "Y": "TYR", "V": "VAL"}  # fmt: skip
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("letter", sorted(_TEMPLATES))
 def test_a_built_residue_is_named_as_the_force_field_names_it(letter):
     """Every atom, hydrogens included, carries the name ff19SB's template gives

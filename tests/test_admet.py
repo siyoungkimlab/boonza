@@ -30,6 +30,7 @@ def props(smiles, ph=7.4):
     return admet.properties(Chem.MolFromSmiles(smiles), ph)
 
 
+@pytest.mark.slow
 def test_an_acid_is_an_anion_and_a_base_a_cation():
     """The ionised form at pH 7.4, which is what logD is corrected for.  An amine is
     protonated there, a carboxylic acid is not, and an amino acid is both."""

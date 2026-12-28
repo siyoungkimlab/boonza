@@ -169,6 +169,7 @@ def test_mmff94_is_for_free_ligands_it_has_types_for():
         boonza.mmff_patch(_ligand("CC(=O)[O-]"), charges={"LIG": 0})
 
 
+@pytest.mark.slow
 def test_boonza_md_builds_and_runs_with_an_mmff94_ligand(tmp_path):
     import openmm as mm
     import openmm.unit as u

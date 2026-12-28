@@ -51,6 +51,7 @@ def _alone(force, positions_A):
     return e.value_in_unit(unit.kilojoule_per_mole) / KCAL
 
 
+@pytest.mark.slow
 def test_obc2_matches_openmm_s_built_in_force(protein):
     """The same model two ways: boonza's CustomGBForce against OpenMM's GBSAOBCForce,
     written in C++ and given mbondi2 radii by element the way the viewer assigns
@@ -79,6 +80,7 @@ def test_obc2_matches_openmm_s_built_in_force(protein):
     assert _alone(ours, s.positions) == pytest.approx(_alone(ref, s.positions), rel=1e-5)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("salt", [0.0, 0.15])
 def test_gbn2_matches_openmm_s_xml_force_field(protein, salt):
     """GBn2 against OpenMM's other implementation of it, the ``implicit/gbn2.xml``
@@ -140,6 +142,7 @@ def _touching(s, gap: float = 3.2):
     return hi
 
 
+@pytest.mark.slow
 def test_the_pieces_add_up_and_a_far_ligand_feels_only_the_screened_charge(protein):
     """Bonded terms cancel to the last digit and the terms sum to the total.  A
     copy 80 A away touches nothing and buries nothing; what is left is the two
@@ -160,6 +163,7 @@ def test_the_pieces_add_up_and_a_far_ligand_feels_only_the_screened_charge(prote
                                                     + far.areas["ligand"][0], rel=1e-6)  # fmt: skip
 
 
+@pytest.mark.slow
 def test_a_ligand_in_contact_buries_surface_and_is_scored_as_a_whole(protein):
     """Pushed into contact, the copy buries area and its van der Waals term goes
     negative; the summary carries what a run is ranked by."""
@@ -184,6 +188,7 @@ def test_a_covalent_ligand_is_refused(protein):
         gbsa(s, ligand="resname XYZ")
 
 
+@pytest.mark.slow
 def test_a_wrapped_frame_is_imaged_before_it_is_scored(protein):
     """A trajectory is written wrapped: a ligand on the far side of the box is
     the same pose as one beside the protein, and scores the same."""
@@ -202,6 +207,7 @@ def test_a_wrapped_frame_is_imaged_before_it_is_scored(protein):
     assert both.terms["sa"][0] < -0.5  # and it is a contact, not two strangers
 
 
+@pytest.mark.slow
 def test_stride_and_frames_blocks(protein):
     _, s = protein
     two, ligand = _dimer(s, 80.0)
@@ -222,6 +228,7 @@ def _run(where, system, frames, outcome="target_reached"):
     (where / "status.json").write_text(json.dumps({"outcome": outcome}), encoding="utf-8")
 
 
+@pytest.mark.slow
 def test_the_command_scores_runs_and_structures_and_skips_detached(tmp_path, protein, capsys):
     _, s = protein
     xyz = np.asarray(s.positions)

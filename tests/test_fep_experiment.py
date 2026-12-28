@@ -52,6 +52,7 @@ def test_statistics():
     assert "R2" not in two and two["RMSE"]["low"] is None
 
 
+@pytest.mark.slow
 def test_plot(tmp_path):
     pytest.importorskip("matplotlib")
     exp = [-12.0, -10.5, -9.0, -8.0]
@@ -69,6 +70,7 @@ def test_plot(tmp_path):
         assert b"/TrueType" in data or b"/CIDFontType2" in data
 
 
+@pytest.mark.slow
 def test_plot_with_predictions_and_the_script_that_redraws_it(tmp_path):
     import subprocess
     import sys
@@ -102,6 +104,7 @@ def test_plot_with_predictions_and_the_script_that_redraws_it(tmp_path):
     )
 
 
+@pytest.mark.slow
 def test_the_null_model_and_axes_alike(tmp_path):
     import json
 

@@ -670,6 +670,7 @@ def _amber_tools() -> bool:
     return True
 
 
+@pytest.mark.slow
 def test_minimize_holds_the_rest():
     # a protonated peptide the force fields match whole (no AmberTools needed)
     g = DATA / "gmx_amber"
@@ -696,6 +697,7 @@ def test_minimize_holds_the_rest():
     assert session.undo()["version"] == 2 and np.allclose(session.system.positions, before)
 
 
+@pytest.mark.slow
 def test_minimizing_a_file_whose_residues_are_in_pieces():
     """Preparation tools write the hydrogens they add at the end of the file, which
     leaves a residue's atoms in two pieces; OpenMM refuses such a topology.  boonza md
@@ -777,6 +779,7 @@ def _cip(s, a):
         return None
 
 
+@pytest.mark.slow
 def test_choosing_another_ligand_redraws_for_it():
     """The default representations name the ligand and its pocket in their selections,
     so choosing a different one left them drawing the ligand before it: the page keeps
@@ -811,6 +814,7 @@ def test_choosing_another_ligand_redraws_for_it():
     assert "if (out.reps)" in choose and "app.applyReps" in choose
 
 
+@pytest.mark.slow
 def test_an_edited_residue_stays_part_of_its_chain():
     """The protein class goes by atom names, so renaming or deleting a backbone atom
     dropped a residue out of its chain: it became class 1, and double-click (same
@@ -921,6 +925,7 @@ def test_set_as_ligand_takes_the_selection_not_the_whole_molecule():
     assert len(session.system.select(out["ligand"]).ids) == len(residue)
 
 
+@pytest.mark.slow
 def test_each_solvent_is_a_different_field():
     """Reaction field (what it has always been), vacuum and Generalized Born: each one
     reaches a different energy, and only GB adds a solvation term."""
@@ -946,6 +951,7 @@ def test_each_solvent_is_a_different_field():
         viewer.Session(s.clone(), atoms="protein", cg=False).minimize("resid 2", solvent="tip3p")
 
 
+@pytest.mark.slow
 def test_dynamics_moves_further_than_minimizing_and_plays_back():
     g = DATA / "gmx_amber"
     s = boonza.load(g / "topol.top", coordinates=g / "conf.gro")
@@ -1155,6 +1161,7 @@ def test_hydrogens_and_groups_on_a_structure_without_hydrogens(served):
     assert abs(np.linalg.norm(pos[c] - pos[heavy]) - 1.52) < 0.05
 
 
+@pytest.mark.slow
 def test_mutations_and_caps_stay_ff19sb():
     from boonza import gaff, viparr
     from boonza.md.config import DEFAULT_FORCEFIELDS
@@ -1305,6 +1312,7 @@ def test_capping_what_is_picked_caps_that_piece_alone():
     assert cap_res > min(r for r in range(s.nresidues) if _residue_atom(s, r, "CA") >= 0)
 
 
+@pytest.mark.slow
 def test_two_residues_become_a_sulfono_gamma_aa_unit():
     """ALA-LEU-PHE-ALA: LEU and PHE become one SGA unit.  LEU's side chain stays
     where it was on the chiral carbon, PHE's rides the sulfonyl, the chain and the
@@ -1421,6 +1429,7 @@ def test_two_residues_become_a_sulfono_gamma_aa_unit():
         convert_sulfono(boonza.peptide("ALFA"), [0, 3])
 
 
+@pytest.mark.slow
 def test_a_run_becomes_sulfono_units_in_a_pattern():
     """Homogeneous: every pair; 1:1: an alpha kept before each unit; 2:1: two kept
     and the unit's carbon turned D.  The terminal OXT keeps its hydrogen, glycine
@@ -1481,6 +1490,7 @@ def test_a_run_becomes_sulfono_units_in_a_pattern():
         convert_sulfono_run(boonza.peptide("AA"), [0, 1], "inherit", "1:1")
 
 
+@pytest.mark.slow
 def test_a_chain_grows_at_either_end_and_atoms_become_a_residue():
     from boonza import gaff, viparr
     from boonza.md.config import DEFAULT_FORCEFIELDS
@@ -1674,6 +1684,7 @@ def _ca(s, r):
     return _residue_atom(s, r, "CA")
 
 
+@pytest.mark.slow
 def test_geometry_edits_redo_and_constraints(served):
     from boonza.viewer.edit import bond_angle
 
@@ -2037,6 +2048,7 @@ def _bonded(topo, a: int) -> set[int]:
     return {j if i == a else i for i, j in pairs if a in (i, j)}
 
 
+@pytest.mark.slow
 def test_caps_and_new_residues_make_flat_trans_amides():
     """ACE, NME and an added residue each make a peptide bond: trans, and flat with its
     N-H and C=O -- the hydrogen included, which was grown tetrahedrally and stood up
@@ -2265,6 +2277,7 @@ def test_clean_up_relaxes_a_molecule():
     assert abs(np.linalg.norm(p[0] - p[1]) - 1.51) < 0.05
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("path", ["1LYZ.pdb", "2TRX.pdb", "1FNA.pdb"])
 def test_hydrogens_from_the_templates_parameterize(path):
     """A crystal structure (no hydrogens, alternate locations, distorted geometry,
@@ -2294,6 +2307,7 @@ def test_hydrogens_from_the_templates_parameterize(path):
         assert out["alternates"] == 44
 
 
+@pytest.mark.slow
 def test_add_hydrogens_then_minimize_a_crystal_structure():
     session = viewer.Session(boonza.load(DATA / "1LYZ.pdb"))
     out = session.edit("protonate")
@@ -2325,6 +2339,7 @@ def test_a_placeholder_cell_is_no_cell(tmp_path):
     assert len(near) == len(s.select("within 3 of resid 1"))
 
 
+@pytest.mark.slow
 def test_download_upload_copy_into_and_hbonds(served):
     v = viewer.Viewer([])
     get, post = served(v)
@@ -2558,6 +2573,7 @@ def test_view_takes_a_pdb_id(monkeypatch, tmp_path):
     assert fetched == ["1hho"]
 
 
+@pytest.mark.slow
 def test_amber_charges_for_a_structure_without_them():
     """A PDB entry: hydrogens on a copy, ff19SB charges folded onto the heavy atoms."""
     from boonza.viewer.edit import amber_charges
@@ -3025,6 +3041,7 @@ def _with_a_ligand_residue():
     return session
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("mode", ["both", "all", "ligand", "pocket", "protein"])
 def test_each_minimize_mode_moves_what_it_says(mode):
     """Measured: what a mode frees moves further than what it holds.  On springs the
@@ -3059,6 +3076,7 @@ def test_each_minimize_mode_moves_what_it_says(mode):
         assert min(site, rest) > 1.5 * lig
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("what", ["minimize", "dynamics"])
 @pytest.mark.parametrize("mode", ["both", "ligand", "pocket"])
 def test_what_a_mode_does_not_free_is_frozen(what, mode):
@@ -3289,6 +3307,7 @@ def test_a_metal_bonded_to_its_residues_is_an_ion_not_the_ligand(tmp_path):
     assert skip in geometry
 
 
+@pytest.mark.slow
 def test_a_boxs_ions_are_not_drawn_and_a_bound_one_is(tmp_path):
     s = _with_metals(tmp_path)
     box = boonza.neutralize(boonza.solvate(s.clone("not water")), concentration=0.15, random_seed=3)
@@ -3362,6 +3381,7 @@ def test_a_ring_is_built_through_an_atom_and_fused_on_a_bond():
     assert smiles(session.system) == "c1ccc2cnccc2c1"
 
 
+@pytest.mark.slow
 def test_a_ring_on_a_peptide_is_not_a_search_without_end(monkeypatch):
     """A ring fused on finds the molecule's bond orders again, by a search (RDKit's
     xyz2mol) that on a peptide of a few hundred atoms has more arrangements of double
@@ -3443,6 +3463,7 @@ def _bare(tmp_path, ligands=(), cut=False):
     return boonza.load(path)
 
 
+@pytest.mark.slow
 def test_a_ligand_without_hydrogens_is_charged_as_at_ph7(tmp_path):
     """Acids lose a proton, aliphatic amines, amidines and guanidines gain one; anilines,
     amides, pyridines and phenols stay neutral; a free phosphate is HPO4 2-."""
@@ -3467,6 +3488,7 @@ def test_a_ligand_without_hydrogens_is_charged_as_at_ph7(tmp_path):
     assert int(np.asarray(s.atoms["formal_charge"])[protein].sum()) == 8
 
 
+@pytest.mark.slow
 def test_minimize_prepares_a_structure_straight_from_the_pdb(tmp_path):
     """No hydrogens and a backbone cut at CA: Minimize builds the missing N, C and O
     (each cut end a charged terminus), adds the hydrogens and minimizes; Undo takes
@@ -3710,6 +3732,7 @@ def test_an_error_about_atoms_names_them_and_their_model(served, monkeypatch):
     assert status == 400 and "atoms" not in out
 
 
+@pytest.mark.slow
 def test_arginine_is_a_guanidinium_wherever_it_is_built():
     """mutate and extend charge the nitrogen that has the double bond: the charge on the
     singly bonded one gave it three hydrogens and left the other one."""
@@ -4550,6 +4573,7 @@ def test_the_membrane_builder_lists_the_lipids_of_the_force_field_it_builds_in()
     assert '["aa", "All-atom (not yet)"]' in ui and 'o.disabled = v === "aa"' in ui
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("shape", ["bilayer", "vesicle", "tube"])
 def test_the_membrane_builder_builds_each_shape_around_copies_of_a_protein(shape, tmp_path):
     """Build | Membrane Builder: the protein model coarse-grained where it lies against
@@ -4628,6 +4652,7 @@ def test_the_command_line_does_not_cover_the_atom_information():
         assert "var(--cli-h, 0px)" in line, rule
 
 
+@pytest.mark.slow
 def test_a_peptide_like_ligand_has_a_ribbon(tmp_path):
     """A pseudopeptide or a peptide mimic that is one ligand residue, its atoms named
     anyhow, is traced all the same: its backbone is found from the bonds (a nitrogen,
@@ -4728,6 +4753,7 @@ def _gamma_aa(tmp_path, units: int = 4, pieces: bool = False):
     return boonza.load(tmp_path / "gamma.sdf"), Chem.MolToSmiles(Chem.MolFromSmiles(smiles))
 
 
+@pytest.mark.slow
 def test_a_gamma_aa_backbone_is_traced_and_superposed(tmp_path):
     """A gamma-AA unit's backbone is six atoms, N-C-C-N-C-C(=O), in the place of two
     amino acids: found from the bonds as any other unit is, so the oligomer has its
@@ -4797,6 +4823,7 @@ def test_a_gamma_aa_backbone_is_traced_and_superposed(tmp_path):
     )
 
 
+@pytest.mark.slow
 def test_a_helix_is_turned_about_its_axis(tmp_path, served):
     """Build | Turn About Helix Axis turns a molecule about the axis of its helix and
     slides it along it: the axis is read from the trace (the alpha carbons, or what
@@ -4867,6 +4894,7 @@ def test_a_helix_is_turned_about_its_axis(tmp_path, served):
     )
 
 
+@pytest.mark.slow
 def test_cealign_takes_the_chain_that_fits(tmp_path):
     """A short helix set by structure against a complex -- a long chain and a helical
     peptide -- goes onto the peptide, which it fits atom for atom, with no chain named:
@@ -5237,6 +5265,7 @@ def test_a_density_map_is_drawn_over_the_models(served, tmp_path):
         assert choice in ui, choice
 
 
+@pytest.mark.slow
 def test_binding_sites_are_found_on_the_trajectory_that_is_open(served, tmp_path):
     """Analyze | Binding Sites runs boonza.sites on the trajectory shown, where the
     command reads runs and writes a folder: the sites come back as a table, numbered in
@@ -5711,6 +5740,7 @@ def test_the_sequence_shows_a_ligand_and_copies_only_the_chain():
     assert ui.count("rest: restNow(),") == 2  # Minimize and Dynamics
 
 
+@pytest.mark.slow
 def test_a_built_membrane_is_run_where_it_was_built():
     from boonza.viewer.outputs import Viewer
 
@@ -5739,6 +5769,7 @@ def test_a_built_membrane_is_run_where_it_was_built():
         v.run_membrane(k, nanoseconds=0)
 
 
+@pytest.mark.slow
 def test_building_and_running_a_membrane_are_jobs_the_page_asks_after(served):
     """Either can take longer than the minute a browser gives one request, so each
     answers at once with a job and /api/job says how far it is, then what it made."""
@@ -5771,6 +5802,7 @@ def test_building_and_running_a_membrane_are_jobs_the_page_asks_after(served):
     assert code == 400 and "not a membrane built here" in state["error"]
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("shape", ["bilayer", "vesicle", "tube"])
 def test_a_built_membrane_is_where_its_guides_were(shape):
     """The files are in the box; the model is about the origin, where the protein was
@@ -5802,6 +5834,7 @@ def test_a_built_membrane_is_where_its_guides_were(shape):
             assert v.session(k).topology()["box_origin"] == list(origin)
 
 
+@pytest.mark.slow
 def test_a_membrane_of_the_lipidomes_lipids_is_built_and_run():
     """The 2025 lipidome is a resolution of its own, "martini3.lipidome": lipids the
     2021 release has no topology for are built and run like any other."""
@@ -5816,6 +5849,7 @@ def test_a_membrane_of_the_lipidomes_lipids_is_built_and_run():
     assert out["energy_after"] < 0
 
 
+@pytest.mark.slow
 def test_a_trilayer_is_built_and_run_from_the_membrane_builder():
     """The lipid droplet shape: flat like a bilayer, with a third list of what goes
     between the leaflets and how thick it is; built about the origin and run at the
@@ -5849,6 +5883,7 @@ def test_hydrogens_move_with_the_atoms_they_are_on():
     assert 'el[h] === "H" && el[heavy] !== "H" && on[heavy] && !on[h]' in body
 
 
+@pytest.mark.slow
 def test_a_run_draws_each_molecule_in_the_box():
     """A run leaves molecules wherever they wandered, out through the box's faces: drawn
     so, a membrane seems to leak.  boonza.Glue moves each, whole, by box lengths to
@@ -5873,6 +5908,7 @@ def test_a_run_draws_each_molecule_in_the_box():
     assert "xyz = boxed(xyz, np.diag(cell))" in src
 
 
+@pytest.mark.slow
 def test_the_membrane_report_has_each_leaflets_areas():
     """Beside the protein's area in a leaflet: the lipids', the leaflet's whole, and the
     area a lipid comes to, which is what says whether a leaflet is packed as asked."""
@@ -5913,6 +5949,7 @@ def test_the_viewer_builds_and_runs_a_membrane_with_the_librarys_engine():
     assert "elastic_kJ: +mb.ekJ || 700, elastic_nm: +mb.enm || 0.9" in ui
 
 
+@pytest.mark.slow
 def test_the_membrane_builder_takes_the_number_of_each_lipid():
     """Shares of a membrane of the size typed, or the lipids counted out: then the size is
     theirs, and the report has exactly what was asked for."""
@@ -5929,6 +5966,7 @@ def test_the_membrane_builder_takes_the_number_of_each_lipid():
     assert '"between", "separation", "numbers"' in server
 
 
+@pytest.mark.slow
 def test_one_protein_in_a_built_membrane_is_asked_no_distance():
     """The distance is between copies.  A single protein is not held from its own images,
     so the size typed stands, however small, and the panel shows the distance only when
@@ -5955,6 +5993,7 @@ def test_the_membrane_guides_say_which_way_is_up():
     assert "stroke(0, 0, 0, 0, 0, tip);" in body and "const top = levels[0][1]" in body
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("shape", ["bilayer", "tube"])
 def test_a_run_writes_the_membranes_folder_again(shape, tmp_path):
     """A membrane written to a folder when it was built is written there again when a
@@ -6004,6 +6043,7 @@ def test_a_long_job_shows_how_far_it_is_in_the_views_corner():
     assert '$("progress").hidden = true' in busy  # it goes when the whole of it is done
 
 
+@pytest.mark.slow
 def test_a_settling_run_minimizes_quickly_and_says_what_it_is_at():
     """To 1 kJ/mol/nm a 10 nm bilayer minimized for 38 s (minutes, with a protein) while
     the page said "starting"; to 10, 4 s, and the small steps after take up the rest.
@@ -6031,6 +6071,7 @@ def test_a_settling_run_minimizes_quickly_and_says_what_it_is_at():
     assert np.isfinite(out["energy_after"])
 
 
+@pytest.mark.slow
 def test_a_membrane_is_planned_before_it_is_built(tmp_path):
     """The size, and each leaflet's protein area, lipid area and lipids, are to be read
     before Build is clicked: the plan is the builder's own arithmetic, so it is what a
@@ -6095,6 +6136,7 @@ def test_a_membrane_is_planned_before_it_is_built(tmp_path):
     assert "showPlan();  // every field that is typed in comes through here" in ui
 
 
+@pytest.mark.slow
 def test_the_membrane_builder_says_what_it_leaves_out(tmp_path):
     """Only the protein is coarse-grained: a bound lipid or a ligand in its model is not
     in the membrane that is built, and nothing said so -- a holo structure was run as

@@ -388,6 +388,7 @@ def test_the_beads_run_in_openmm(tmp_path):
     assert (tmp_path / "out" / "cg.gro").exists()
 
 
+@pytest.mark.slow
 def test_the_command_line(tmp_path, capsys):
     out = tmp_path / "cg"
     assert main(["martinize", str(DATA / "1HHO.pdb"), str(out), "--elastic"]) == 0
@@ -444,6 +445,7 @@ def test_solvate(solvated):
         solvate(wet)
 
 
+@pytest.mark.slow
 def test_solvated_beads_run(solvated, tmp_path):
     pytest.importorskip("openmm")
     import openmm as mm
@@ -465,6 +467,7 @@ def test_solvated_beads_run(solvated, tmp_path):
     assert np.isfinite(sim.context.getState(getEnergy=True).getPotentialEnergy()._value)
 
 
+@pytest.mark.slow
 def test_a_martini2_protein_runs_on_its_own_parameters(tmp_path):
     """Martini 2.2 as it ships, solvated, minimized and stepped.
 
@@ -608,6 +611,7 @@ def test_bilayer(toy_lipids, tmp_path):
     assert f"TLP {upper['TLP']}\nSTR {upper['STR']}\nTLP {per_leaflet}\nW " in text
 
 
+@pytest.mark.slow
 def test_bilayer_around_a_protein(toy_lipids, tmp_path):
     """Lipids on the protein are left out, and the box's height takes in the
     protein; with ``protein_origin`` its z = 0 is the midplane."""
@@ -633,6 +637,7 @@ def test_bilayer_around_a_protein(toy_lipids, tmp_path):
     assert z0 == pytest.approx(np.full(p.nbeads, np.diag(shifted.cell)[2] / 2))
 
 
+@pytest.mark.slow
 def test_a_membrane_build_is_one_numbering_in_every_file(tmp_path):
     """The protein keeps its own residue numbers and chain; the lipids, water and
     ions are numbered past its highest, in chains of their own (the leaflet, SOL,
@@ -698,6 +703,7 @@ def _helix_across():
     return p
 
 
+@pytest.mark.slow
 def test_a_bilayer_keeps_its_shares_around_copies_of_a_protein(toy_lipids):
     """Copies of the protein go on a grid, a distance apart that counts the periodic
     images too; a membrane given no size is as large as they need, and one too small is
@@ -739,6 +745,7 @@ def test_a_bilayer_keeps_its_shares_around_copies_of_a_protein(toy_lipids):
         bilayer([toy_lipids], {"TLP": 1}, size=30.0, water=10.0, protein=p, protein_distance=40.0)
 
 
+@pytest.mark.slow
 def test_a_protein_wider_on_one_side_leaves_that_leaflet_fewer_lipids(toy_lipids):
     """The area a protein covers is measured in each leaflet's slab, and a pore it
     encloses is its own.  A protein that is all in the upper leaflet costs only that one
@@ -757,6 +764,7 @@ def test_a_protein_wider_on_one_side_leaves_that_leaflet_fewer_lipids(toy_lipids
     assert sum(upper["lipids"].values()) < sum(lower["lipids"].values()) == lower["sites"]
 
 
+@pytest.mark.slow
 def test_a_vesicle_and_a_tube(toy_lipids, tmp_path):
     """The same lipids on a sphere and on a cylinder: heads outward in the outer leaflet
     and inward in the inner one, more lipids outside than inside, water on both sides of
@@ -819,6 +827,7 @@ def test_bilayer_runs(toy_lipids, tmp_path):
     assert np.isfinite(e["total"])
 
 
+@pytest.mark.slow
 def test_a_bilayer_is_built_by_boonza_md(toy_lipids, tmp_path):
     """`boonza bilayer` built a membrane and stopped there; `boonza md
     --solvate membrane` builds the same one and runs it, so everything the
@@ -840,6 +849,7 @@ def test_a_bilayer_is_built_by_boonza_md(toy_lipids, tmp_path):
     assert "solvent.itp" in {p.name for p in (tmp_path / "martini" / "topol").iterdir()}
 
 
+@pytest.mark.slow
 def test_a_rectangular_bilayer_keeps_both_edges(toy_lipids, tmp_path):
     """--size-nm takes x and y, as the removed command's --size did."""
     from boonza.md.config import parse_arguments
@@ -884,6 +894,7 @@ def test_the_parameters_come_with_boonza(tmp_path):
         parameters("martini_v2.itp")
 
 
+@pytest.mark.slow
 def test_martinizing_needs_no_parameter_file(tmp_path):
     """system() with nothing given is system() pointed at the file it carries."""
     from boonza.martini import NONBONDED, parameters
@@ -949,6 +960,7 @@ def test_the_two_martinis_are_not_mixed(tmp_path):
         bilayer(itps, {"DPPC": 1}, size=60.0, martini=4)
 
 
+@pytest.mark.slow
 def test_a_mae_carries_martinis_virtual_site_but_not_its_angles(tmp_path):
     """The .mae format holds a 4-point virtual site (ffio_virtuals funct lc4),
     which a tryptophan bead needs; Martini's two angle forms have no funct there,
@@ -1059,6 +1071,7 @@ def test_a_cofactor_out_in_the_open_is_warned_about():
         martinize(s, "protein or resname HEM", cofactors=True)
 
 
+@pytest.mark.slow
 def test_a_cofactor_is_banded_densely_because_sparsely_it_comes_apart():
     """How many bands a cofactor needs, which measurement settled rather than
     reasoning: three points fix a rigid body, and these bands are soft.
@@ -1279,6 +1292,7 @@ def test_martini2_reads_a_proton_rather_than_a_name(resname, proton, tmp_path):
     assert side_chain(martinize(held, forcefield="martini22")) == 0.0
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(
     "ion,anum,bead,charge,bonded",
     [("ZN", 30, "ZnX", 1.0, True), ("CA", 20, "CaX", 2.0, False), ("MG", 12, "MgX", 2.0, False)],
@@ -1320,6 +1334,7 @@ def test_sirah_keeps_an_ion_free_unless_it_is_what_holds_a_fold(ion, anum, bead,
             assert touching(built.table(kind)) == 0  # nothing derived runs through it
 
 
+@pytest.mark.slow
 def test_sirah_tells_60a_from_60():
     """A residue is known by where it sits in the chain, not by its number.
 
@@ -1366,6 +1381,7 @@ def test_sirah_tells_60a_from_60():
         assert all(names[int(a)] in ("GN", "GC", "GO") for a in t.atoms)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("model", ["martini22", "martini3001", "sirah"])
 def test_a_built_system_keeps_the_numbering_it_was_given(model):
     """A GROMACS topology numbers its residues from 1 in each molecule and has
@@ -1402,6 +1418,7 @@ def test_a_built_system_keeps_the_numbering_it_was_given(model):
     assert len(set(got)) == len(got)  # and no two residues under one number
 
 
+@pytest.mark.slow
 def test_a_trilayer_is_two_monolayers_around_neutral_lipids():
     """A lipid droplet's surface: the leaflets apart, and what is between them filled
     with as many molecules as the volume holds, none of them in the water."""
@@ -1430,6 +1447,7 @@ def test_a_trilayer_is_two_monolayers_around_neutral_lipids():
         bilayer(files, {"POPC": 1}, size=60.0, between={"TO": 1}, separation=10.0)
 
 
+@pytest.mark.slow
 def test_a_lipid_on_the_protein_is_moved_aside_not_left_out(toy_lipids):
     """Each leaflet holds what the area the protein leaves it holds: its sites, less the
     protein's share of the box.  ``overlap="remove"`` loses the ring around the protein
@@ -1470,6 +1488,7 @@ def test_a_lipid_on_the_protein_is_moved_aside_not_left_out(toy_lipids):
         bilayer([toy_lipids], {"TLP": 1}, size=60.0, overlap="grow")
 
 
+@pytest.mark.slow
 def test_a_bilayer_of_lipids_counted_out(toy_lipids):
     """``numbers``: the leaflets are given as how many of each lipid, every one of which
     is placed, and the box is what the larger leaflet and the protein in it cover."""
@@ -1494,6 +1513,7 @@ def test_a_bilayer_of_lipids_counted_out(toy_lipids):
         bilayer([toy_lipids], {"TLP": 7.5}, numbers=True)
 
 
+@pytest.mark.slow
 def test_a_lipid_bound_to_the_protein_is_built_in_where_it_is():
     """A lipid already in the protein's binding site is given by its beads, in the
     protein's coordinates: it keeps its place against the protein, is a lipid like any
@@ -1534,6 +1554,7 @@ def test_a_lipid_bound_to_the_protein_is_built_in_where_it_is():
         mt.membrane(files, "vesicle", {"POPC": 1}, protein=cg, bound={"POPC": [beside]})
 
 
+@pytest.mark.slow
 def test_a_topology_written_on_another_machine_finds_boonzas_files_here(tmp_path):
     """A Martini topology names boonza's parameter files by where boonza is installed.
     Set up on a laptop and run on a cluster, those paths do not exist: the files are

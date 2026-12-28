@@ -72,6 +72,7 @@ def test_the_rates_come_back(box):
     assert r.consistent and r.events > 30
 
 
+@pytest.mark.slow
 def test_many_copies_and_one_site_is_the_site_that_is_counted(box):
     """Twenty copies compete for a site that holds one.  It is full most of the time,
     though each copy is in it a twentieth of that: the affinity is the site's

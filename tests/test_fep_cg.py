@@ -88,6 +88,7 @@ def test_the_pair_table_is_merged_by_bead_type_name(crambin):
     assert len(table.old_index) == s.natoms
 
 
+@pytest.mark.slow
 def test_a_state_hybridized_with_itself_is_itself(crambin):
     """A null perturbation: the hybrid's energy is the system's at every lambda.
 
@@ -132,6 +133,7 @@ def test_a_hybrid_without_the_table_is_refused(crambin):
         build(sys_a, sys_b, xyz, xyz, {0: 0}, {i: i for i in range(1, n)})
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("spec,unique_old,unique_new", [
     ("A:7:PHE", 0, 2),   # isoleucine grows a ring
     ("A:21:ALA", 2, 0),  # threonine loses its side chain
@@ -163,6 +165,7 @@ def test_the_mutation_is_mapped_onto_the_beads(crambin, spec, unique_old, unique
         assert pa[i] == pb[j]
 
 
+@pytest.mark.slow
 def test_a_leg_is_exact_at_both_of_its_ends(crambin):
     """At lambda 0 the hybrid interacts as state A does and at lambda 1 as state B,
     at one and the same geometry: B's own beads reach nothing at lambda 0, A's reach
@@ -201,6 +204,7 @@ CHARGED = (("A:17:ALA", -1, "NaW"), ("A:23:ALA", +1, "ClW"),
            ("A:10:ALA,A:17:ALA", -2, "NaW"))  # fmt: skip
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(("spec", "dq", "ion"), CHARGED)
 def test_a_charge_changing_edge_turns_waters_into_ions(crambin, spec, dq, ion):
     """One bead of a water far from the solute becomes the ion and the other three
@@ -241,6 +245,7 @@ def test_a_charge_changing_edge_turns_waters_into_ions(crambin, spec, dq, ion):
         assert i + offset not in leg.hybrid.environment
 
 
+@pytest.mark.slow
 def test_the_dummy_type_is_zero_against_everything(crambin):
     """A bead is turned off by its type, there being no epsilon of its own to zero,
     so that type's row and column of the merged table must be exactly zero."""
@@ -258,6 +263,7 @@ def test_the_dummy_type_is_zero_against_everything(crambin):
     assert (table.new_index == k).sum() == len(leg.dummies)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(("spec", "dq", "_ion"), CHARGED)
 def test_a_charge_changing_leg_is_exact_at_both_of_its_ends(crambin, spec, dq, _ion):
     """The ion and its dummies change nothing the hybrid should not: at lambda 0 it

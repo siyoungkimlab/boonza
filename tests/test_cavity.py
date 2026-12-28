@@ -27,6 +27,7 @@ def _system(model):
         return boonza.martinize(s, "protein", forcefield=ff).system()
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("model", ["martini2", "martini3", "sirah"])
 def test_pairs_match_boonza(model):
     """Every pair of types in a parameterized protein has the sigma boonza gave it."""
@@ -55,6 +56,7 @@ def test_pairs_match_boonza(model):
     assert checked > 40
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("model", ["martini2", "martini3", "sirah"])
 def test_beads_typed_like_boonza(model):
     s = boonza.load(str(DATA / "1TEN.pdb"))
@@ -81,6 +83,7 @@ def test_rays_match_direct_search(model):
     )
 
 
+@pytest.mark.slow
 def test_structure_cli(tmp_path):
     out = tmp_path / "sites"
     assert main(["structure", str(DATA / "1MBN.pdb"), "--model", "martini3", "-o", str(out)]) == 0
@@ -94,6 +97,7 @@ def test_structure_cli(tmp_path):
     assert "scene overview, store" in view
 
 
+@pytest.mark.slow
 def test_named_presets(tmp_path):
     """volume200 is the one preset and every command's default; a presets file is used by its
     path, and its preset by the command line."""
@@ -117,6 +121,7 @@ def test_named_presets(tmp_path):
                  "--preset", "no-such-presets"]) == 1  # fmt: skip
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("model", ["martini2", "martini3", "sirah"])
 def test_structure_cli_finds_the_heme_pocket(model, tmp_path):
     """Myoglobin without its heme: the heme pocket is among the first sites, and --ligand
@@ -157,6 +162,7 @@ def _run(tmp_path, pdb, selection="protein"):
     return run
 
 
+@pytest.mark.slow
 def test_traj_cli(tmp_path):
     """Myoglobin's beads through three frames: sites grouped into pockets, then regrouped
     from the saved sites."""
@@ -199,6 +205,7 @@ def test_traj_cli(tmp_path):
     ]
 
 
+@pytest.mark.slow
 def test_a_run_records_the_settings_it_was_made_under(tmp_path):
     """cavity/settings.json: the preset's values (outside and enclosure named, not buried
     among the untuned thresholds) and the pocket-level choices, both as the run used them."""
@@ -230,6 +237,7 @@ def test_a_run_records_the_settings_it_was_made_under(tmp_path):
     assert (pockets["rank"], pockets["representative"]) == ("p_q90_open", "largest")
 
 
+@pytest.mark.slow
 def test_a_cache_from_before_the_thresholds_were_named_is_still_reused(tmp_path):
     """Naming outside and enclosure reshaped the sites.pkl key.  A cache written under the
     old shape must still match, or every run would search its frames again: the stored key
@@ -309,6 +317,7 @@ def test_pocket_counts_every_site():
     assert s["p_max"] == pytest.approx(1 / (1 + np.exp(-2.0)))
 
 
+@pytest.mark.slow
 def test_traj_cli_without_sites(tmp_path):
     """A protein with no site in any frame (1TEN's first 28 residues) gives an empty
     table, not an error."""
@@ -319,6 +328,7 @@ def test_traj_cli_without_sites(tmp_path):
     assert list(csv.DictReader(open(out / "pockets.csv", encoding="utf-8"))) == []
 
 
+@pytest.mark.slow
 def test_traj_cli_with_holo(tmp_path):
     """--holo carries a holo ligand onto the run; every pocket is measured against it, and the
     heme pocket of myoglobin is among the right ones."""
@@ -356,6 +366,7 @@ def test_traj_cli_with_holo(tmp_path):
     assert ("show", "beads") in done and done[-1] == ("center", "pocket 1")
 
 
+@pytest.mark.slow
 def test_grid_keeps_its_ray_step(tmp_path):
     """A grid saves and loads its ray step; enclosure at 10 A reads hits in that step."""
     from boonza.cavity import sites as S
@@ -461,6 +472,7 @@ def test_the_old_name_still_loads():
     assert e.value.code == 0
 
 
+@pytest.mark.slow
 def test_frames_are_drawn_from_a_view_only_atom_for_atom():
     """cavity traj draws its frames with the run's view.dms only when that is the
     system atom for atom; one in another order (a Go run's, copied before the run
@@ -501,6 +513,7 @@ def _all_atom_run(tmp_path, pdb):
     return run
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("model", ["martini2", "martini3", "sirah"])
 def test_an_all_atom_run_is_mapped_onto_beads_frame_by_frame(model, tmp_path, capsys):
     """`cavity traj` on an all-atom run: fitted on its alpha carbons, every frame
@@ -539,6 +552,7 @@ def test_an_all_atom_run_is_mapped_onto_beads_frame_by_frame(model, tmp_path, ca
     assert len(pp.protein_ids(system)) == len(ids)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("model", ["martini2", "martini3", "sirah"])
 def test_a_cofactor_in_the_receptor_fills_its_pocket(model):
     """Myoglobin's heme is no protein, so by default its room is a pocket; asked to be
@@ -566,6 +580,7 @@ def test_a_cofactor_in_the_receptor_fills_its_pocket(model):
     assert empty > 0.5 and filled == 0.0
 
 
+@pytest.mark.slow
 def test_the_receptor_of_a_run(tmp_path, capsys):
     """--receptor: an all-atom run maps its cofactor with the protein; a coarse-grained
     run names it among its beads, which the protein keyword does not find; and the
@@ -625,6 +640,7 @@ def _probes(offset=(0.0, 0.0, 0.0), sequences=("Y", "S", "P"), side_chains=("K",
     return out
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("model", ["martini2", "martini3", "sirah"])
 def test_all_atom_probes_are_mapped_onto_the_beads_a_swim_gives_them(model):
     """An all-atom swim's probes become the probes a coarse-grained swim of the model
@@ -659,6 +675,7 @@ def test_all_atom_probes_are_mapped_onto_the_beads_a_swim_gives_them(model):
     assert first == len(m) and np.isfinite(m(xyz[pids])).all()
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("model", ["martini2", "martini3", "sirah"])
 def test_a_side_chain_probe_on_its_amino_acid_has_its_side_chain_beads(model):
     """Put a side-chain probe's atoms where its amino acid's side chain is, and its
@@ -686,6 +703,7 @@ def test_a_side_chain_probe_on_its_amino_acid_has_its_side_chain_beads(model):
         assert np.abs(m(xyz[pids]) - whole[keep]).max() < 1e-3, q
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("model", ["martini2", "martini3", "sirah"])
 def test_cavity_traj_searches_an_all_atom_swim_with_its_probes_as_beads(model, tmp_path,
                                                                          capsys):  # fmt: skip

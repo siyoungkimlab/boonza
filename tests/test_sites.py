@@ -49,6 +49,7 @@ def swimming():
     return s, [run(seed) for seed in (1, 2, 3, 4)]
 
 
+@pytest.mark.slow
 def test_sites_are_found_where_they_were_put(swimming):
     s, runs = swimming
     found = boonza.sites(s, runs, pocket_protein="protein")
@@ -65,6 +66,7 @@ def test_sites_are_found_where_they_were_put(swimming):
     assert len(found.labels) == 4 * 150 * 3
 
 
+@pytest.mark.slow
 def test_bulk_is_bulk_and_not_a_pocket(swimming):
     """Bulk gathers by chance here and there; what it never does is make a pocket.
 
@@ -93,12 +95,14 @@ def test_bulk_is_bulk_and_not_a_pocket(swimming):
     assert all(x.volume == 0.0 for x in loose)  # they are gatherings, not pockets
 
 
+@pytest.mark.slow
 def test_enrichment_is_a_threshold_over_bulk(swimming):
     s, runs = swimming
     assert len(boonza.sites(s, runs, enrichment=200.0)) <= len(boonza.sites(s, runs))
     assert len(boonza.sites(s, runs, enrichment=2.0)) >= len(boonza.sites(s, runs))
 
 
+@pytest.mark.slow
 def test_what_the_occupancy_map_is_made_of(swimming):
     """``radius`` says what a molecule is to the map a pocket is cut from: a point,
     a set of points, or a volume.  One point per molecule per frame, one per bead,
@@ -115,6 +119,7 @@ def test_what_the_occupancy_map_is_made_of(swimming):
     assert sizes["sigma"] > 5 * sizes["beads"]
 
 
+@pytest.mark.slow
 def test_a_site_hands_its_frames_to_the_pose_level(swimming):
     """Phase 2 says where, phase 1 says how: the composition has to line up."""
     s, runs = swimming
@@ -132,6 +137,7 @@ def test_a_site_hands_its_frames_to_the_pose_level(swimming):
     assert p[0].population > 0.5  # the copy sat still in that site, so one pose dominates
 
 
+@pytest.mark.slow
 def test_a_sites_pocket_comes_from_its_frames(swimming):
     """An atom earns its place by being there for the ligand, not by being close once."""
     s, runs = swimming
@@ -151,6 +157,7 @@ def test_a_sites_pocket_comes_from_its_frames(swimming):
     assert len(p) == 1 and p[0].population > 0.9
 
 
+@pytest.mark.slow
 def test_the_sites_command(tmp_path, swimming, capsys):
     import json
 
@@ -176,6 +183,7 @@ def test_the_sites_command(tmp_path, swimming, capsys):
     assert doc["bulk"] > 0
 
 
+@pytest.mark.slow
 def test_the_density_map_agrees_with_the_clusters(tmp_path, swimming):
     """The grid is a second opinion: it finds the sites without clustering at all."""
     s, runs = swimming
@@ -306,6 +314,7 @@ def buried():
     return s, np.array(frames)
 
 
+@pytest.mark.slow
 def test_the_sites_command_puts_the_scores_in_one_table(tmp_path, buried, capsys):
     """--features is a second pass over the frames, so it is taken before the table
     rather than after it: one table carries how often a site was held, its pocket
@@ -345,6 +354,7 @@ def test_the_sites_command_puts_the_scores_in_one_table(tmp_path, buried, capsys
     assert "--features adds" in plain
 
 
+@pytest.mark.slow
 def test_the_sites_command_says_how_to_look_at_a_run(tmp_path, swimming, capsys):
     """One directory, named once, and a line per viewer with the session command
     on it.  view.dms is what to open, whatever the model wrote it."""
@@ -435,6 +445,7 @@ def test_a_hole_in_a_pocket_is_filled_but_a_channel_is_not():
     assert set(_fill_enclosed(np.array(sorted(shell)), dims, walled).tolist()) == set(shell)
 
 
+@pytest.mark.slow
 def test_a_pocket_map_is_a_mask_of_the_volume_reported(tmp_path, buried, capsys):
     """An isosurface of enrichment inside a pocket shows the cells the probes
     visited most, which looks like scatter; the question a pocket map answers is
@@ -533,6 +544,7 @@ def test_a_column_with_nothing_in_it_keeps_its_width():
         assert len(_cell(float("inf"), spec)) == wide
 
 
+@pytest.mark.slow
 def test_a_virtual_site_is_part_of_its_molecule_not_a_copy_of_its_own():
     """Martini 3's tryptophan carries a virtual site, one bead of its ring, placed
     from the others rather than bonded to them.  No bond holds it, so counting
@@ -603,6 +615,7 @@ def test_sites_are_ranked_by_dwell_unless_asked_by_their_pocket(buried):
     assert b(two)[0] == -two.occupancy
 
 
+@pytest.mark.slow
 def test_how_far_the_protein_moved_is_reported(tmp_path, swimming, capsys):
     """Every site and every pocket is measured in the reference's frame, so a run
     whose protein changes shape measures them against a shape it has left behind.
@@ -644,6 +657,7 @@ def test_how_far_the_protein_moved_is_reported(tmp_path, swimming, capsys):
     assert "no longer has" not in printed
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(("version", "forcefield", "radii"), [
     (2, "martini22", [2.15, 2.35]),       # Martini 2's small bead is 0.43 nm, the rest 0.47
     (3, "martini3001", [1.7, 2.05, 2.35]),  # Martini 3's are 0.34, 0.41 and 0.47
@@ -669,6 +683,7 @@ def test_a_bead_is_as_wide_as_its_own_pair(version, forcefield, radii):
     assert np.allclose(particle_radii(cg, ids, "rmin"), sigma * RMIN)
 
 
+@pytest.mark.slow
 def test_what_counts_as_a_pocket_can_be_asked_for(swimming, tmp_path):
     """``buried`` and ``min_volume`` decide what is a pocket rather than a dent,
     and so how long a list a run comes back with -- which is what a hit has to be
@@ -729,6 +744,7 @@ def test_a_site_hands_back_the_cells_of_its_pocket():
     assert np.allclose(site.pocket_center(), [3.0, 3.0, 3.0])
 
 
+@pytest.mark.slow
 def test_which_edge_a_pocket_is_measured_from_is_asked_for(swimming):
     """``shell`` is off by default, because it is not free.
 
@@ -769,6 +785,7 @@ def test_which_edge_a_pocket_is_measured_from_is_asked_for(swimming):
     assert cells["surface"] != cells["center"]
 
 
+@pytest.mark.slow
 def test_a_near_edge_can_be_asked_for_not_at_all(swimming):
     """``shell="none"`` keeps every enriched cell near the protein, however close.
 
@@ -874,6 +891,7 @@ def test_a_window_needs_to_know_the_interval():
         _window_of(200, 1.0, 150, 100, None)  # the window is backwards
 
 
+@pytest.mark.slow
 def test_sites_reads_part_of_a_run(tmp_path, swimming, capsys):
     """``--until-ns`` reads the frames it asked for and no others.
 
@@ -1044,6 +1062,7 @@ def test_a_site_with_no_peak_measures_from_its_centre():
     assert dpa(site, ligand) == pytest.approx(dca(site, ligand))
 
 
+@pytest.mark.slow
 def test_the_table_and_the_csv_carry_both_measures(tmp_path, capsys):
     """`--holo` prints a row per site and writes one too, and both carry DPA
     beside DCA.  The printed table reads what the scoring holds, so a measure
@@ -1137,6 +1156,7 @@ def test_the_table_and_the_csv_carry_both_measures(tmp_path, capsys):
                                                                             abs=1e-3)  # fmt: skip
 
 
+@pytest.mark.slow
 def test_the_output_records_what_it_was_asked_for(tmp_path):
     """Two sites.csv files written with different gates are the same columns
     with different numbers in them, so the settings go in beside the sites."""
@@ -1177,6 +1197,7 @@ def test_the_output_records_what_it_was_asked_for(tmp_path):
     assert asked["boonza"] == boonza.__version__
 
 
+@pytest.mark.slow
 def test_a_receptor_of_several_chains_is_put_together_before_it_is_fitted(swimming, tmp_path):
     """A trajectory keeps each molecule in the box, so a receptor of two chains is written
     with one of them a box away in some frames.  Fitted as written, the protein is not
@@ -1271,6 +1292,7 @@ def test_a_receptor_of_several_chains_is_put_together_before_it_is_fitted(swimmi
     assert len(doc["sites"]) == 2 and doc["settings"]["rank"] == "occupied"
 
 
+@pytest.mark.slow
 def test_an_all_atom_swim_of_peptide_probes_is_read_by_its_chain(tmp_path, capsys):
     """A capped probe (ACE-K-NME) is protein to the default ligand selection, and
     its alpha carbon one the default fit would align on.  A swim's ligands are

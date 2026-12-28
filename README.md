@@ -316,8 +316,12 @@ the wrong atom.
 ## Tests
 
 ```bash
-pytest
+pytest         # the fast tests: under a minute
+pytest --slow  # every test, with those that build or run whole systems
 ```
+
+A test that builds or runs a whole system, or takes more than a second, is marked
+`@pytest.mark.slow`, and runs only when `--slow` asks for it.
 
 Tests compare against msys when it is available.  By default they run
 `/opt/homebrew/bin/python3.10` with the msys build in `~/msys/build` and read

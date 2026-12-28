@@ -32,6 +32,7 @@ def screened():
     return s, np.array(frames), [int(f) for f in frag]
 
 
+@pytest.mark.slow
 def test_a_molecule_is_typed_not_just_counted(screened):
     s, _frames, frag = screened
     per_copy = boonza.ligand_features(s, "not polymer")
@@ -44,6 +45,7 @@ def test_a_molecule_is_typed_not_just_counted(screened):
             assert fam in FAMILIES and len(atoms)
 
 
+@pytest.mark.slow
 def test_the_maps_say_what_is_wanted_where(screened):
     s, frames, _frag = screened
     maps = boonza.feature_maps(s, frames, ligand="not polymer")
@@ -62,6 +64,7 @@ def test_the_maps_say_what_is_wanted_where(screened):
     assert not boonza.wanted(spots, [50.0, 0.0, 0.0], within=5.0)
 
 
+@pytest.mark.slow
 def test_hotspots_are_written_where_a_viewer_can_read_them(tmp_path, screened):
     s, frames, _frag = screened
     spots = boonza.hotspots(boonza.feature_maps(s, frames, ligand="not polymer"), enrichment=10.0)

@@ -35,6 +35,7 @@ def unlike():
     return s, np.array(frames), [int(f) for f in frag], [len(c) for c in copies]
 
 
+@pytest.mark.slow
 def test_molecules_of_different_size_are_comparable(unlike):
     """The thing a pose cannot do: the two have no atom-to-atom correspondence."""
     s, frames, frag, sizes = unlike
@@ -60,6 +61,7 @@ def test_molecules_of_different_size_are_comparable(unlike):
     assert len(here & gone) < 0.75 * len(here)  # and somewhere else is not
 
 
+@pytest.mark.slow
 def test_what_similarity_refuses(unlike):
     s, frames, frag, _ = unlike
     a = boonza.interaction_fingerprints(s, frames[:5], ligand=f"fragid {frag[0]} and noh")
@@ -91,6 +93,7 @@ def test_softening_is_what_stops_flicker(unlike):
     assert wobble < hard  # the softened value varies less frame to frame
 
 
+@pytest.mark.slow
 def test_a_sites_ligands_can_be_compared(swimming):  # noqa: F811
     s, runs = swimming
     found = boonza.sites(s, runs)
