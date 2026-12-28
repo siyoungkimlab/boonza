@@ -241,6 +241,37 @@ with one (read a block at a time), else its own positions; or a trajectory, a
 so a frame's own choice works: the glycerols of the molecules between a membrane's
 leaflets, when the leaflets hold enough of them to join into one.
 
+## Leaflet depth
+
+```python
+up, lo = "chain UPPER and name PO4", "chain LOWER and name PO4"
+depth = boonza.leaflet_depth(s, "resname TO and name GL1 GL2 GL3", upper=up, lower=lo)
+inside = (depth > 0.3) & (depth < 0.7)  # (frames, molecules): between the leaflets
+```
+
+`leaflet_depth` says where each molecule a selection picks sits in a membrane: 0
+at the lower leaflet's surface, 1 at the upper one's, 0.5 halfway, below 0 or
+above 1 out in the water. The molecule stands at the centre of its atoms in the
+selection, as in `clusters`, and `upper` and `lower` pick the atoms marking the
+two surfaces -- each leaflet's phosphates. A surface's height at a molecule is the
+mean of its atoms within `reach` (20 Å) in the plane of the membrane, through the
+box's edges, so a membrane that bends or swells around a lens is followed; where a
+surface has none within reach the depth is NaN. Frames are read as for `clusters`:
+a depth per molecule for one frame, a (frames, molecules) array for frames.
+
+With `clusters` it finds a lipid droplet nucleating in a membrane: the oil between
+the leaflets, and the lenses it gathers into.
+
+```python
+glycerol = s.select("resname TO and name GL1 GL2 GL3").ids
+molecule = np.unique(s.atoms["residue"][glycerol], return_inverse=True)[1]
+for frame in s.trajectory:
+    depth = boonza.leaflet_depth(s, glycerol, frame, upper=up, lower=lo)
+    inside = (depth > 0.3) & (depth < 0.7)
+    lenses = boonza.clusters(s, glycerol[inside[molecule]], frame, cutoff=12.0, minimum=10)
+    print(frame.time, inside.mean(), lenses.clustered / len(depth))
+```
+
 ## Representative poses
 
 ```python
