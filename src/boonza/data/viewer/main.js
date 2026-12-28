@@ -1130,6 +1130,7 @@ function rebuild() {
       const c = new Float32Array(p.length).fill(0.6);
       c.set(base.lines.color);
       base.lines = { position: p, color: c };
+      takeIn(extra);
     }
   }
   // the membrane guides go in as their own see-through layers, after the opaque ones
@@ -1365,9 +1366,21 @@ function drawnXYZ(only = null) {
     }
   }
   if (!out.length && !only) for (const m of shownModels()) out.push(...m.pos);
+  // a ticked box is framed with the atoms, as it is drawn with them
+  if (!only && state.cell) for (const m of shownModels()) out.push(...cellLines(m.box, m.topo?.box_origin));
   // a map and nothing else: the view frames its grid
   if (!out.length && !only) for (const m of state.maps) if (m.shown && !m.closed) out.push(...corners(m.counts, m.origin, m.delta));
   return out;
+}
+
+// The clipping planes and the fog reach as far as the scene's radius around the view's
+// center, and the atoms set it.  A box reaches further -- a slab's is mostly vacuum, its
+// far face 20 nm past the atoms -- and was clipped away, so a ticked Box drew nothing;
+// while it is drawn, the radius takes in its corners too.  The view itself stays put.
+function takeIn(flat) {
+  const c = camera.center;
+  for (let k = 0; k < flat.length; k += 3)
+    camera.radius = Math.max(camera.radius, Math.hypot(flat[k] - c[0], flat[k + 1] - c[1], flat[k + 2] - c[2]));
 }
 
 function sphereOf(flat) {

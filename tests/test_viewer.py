@@ -891,6 +891,23 @@ def test_a_bond_between_two_representations_is_drawn():
     assert "are in two models" in apply and "long for a bond" in apply
 
 
+def test_a_ticked_box_is_drawn_however_far_it_reaches():
+    """The clipping planes and the fog reach as far as the scene's radius, which the
+    atoms set.  A slab's box is mostly vacuum and reached past them, so a ticked Box drew
+    nothing: while it is drawn the radius takes in its corners, and framing the view
+    (Fit, Reset) takes them in too."""
+    main = (Path(boonza.__file__).parent / "data/viewer/main.js").read_text(encoding="utf-8")
+
+    def body(start):
+        text = main[main.index(start) :]
+        return text[: text.index("\n}\n")]
+
+    assert "takeIn(extra)" in body("function rebuild()")
+    assert "if (!only && state.cell)" in body("function drawnXYZ(")
+    assert "cellLines(m.box, m.topo?.box_origin)" in body("function drawnXYZ(")
+    assert "camera.radius = Math.max(camera.radius," in body("function takeIn(")
+
+
 def test_set_as_ligand_takes_the_selection_not_the_whole_molecule():
     """A protein chain is one fragment, so selecting the molecule of a residue is its
     whole chain: choosing one residue as the ligand turned the chain into the ligand,
