@@ -128,6 +128,31 @@ def test_a_bulk_center_is_not_glued():
     assert fix._groups == []
 
 
+def test_a_bulk_center_is_put_in_the_middle_of_the_box():
+    """A slab named as the center -- many molecules, filling x and y, lying across the
+    box's z = 0 face -- is put in the middle of the box along z, every molecule whole and
+    in the box, as gmx trjconv -pbc mol -center does; along x and y, which it fills, it is
+    only wrapped.  Before, every molecule was a center and held where it was."""
+    s = water_box(100)
+    cell = np.diag([30.0, 30.0, 40.0])
+    s.cell = cell
+    rng = np.random.default_rng(0)
+    pos = s.positions.copy()
+    for k, f in enumerate(s.fragments()):
+        i, j = divmod(k, 10)
+        at = np.array([3.0 * i + 1.0, 3.0 * j + 1.0, rng.uniform(-3.0, 3.0)])
+        at += cell.diagonal() * rng.integers(-1, 2, 3)  # and scattered over the images
+        pos[f.ids] += at - pos[f.ids][0]
+    fixed, _ = Glue(s, center="all")(pos, cell)
+    np.testing.assert_allclose(_bond_lengths(s, fixed), _bond_lengths(s, pos), atol=1e-9)
+    mol = np.array([fixed[f.ids].mean(0) for f in s.fragments()])
+    assert ((mol >= 0) & (mol < cell.diagonal())).all()
+    assert abs(mol[:, 2].mean() - 20.0) < 1.0 and np.ptp(mol[:, 2]) < 8.0
+    # x and y: wrapped, not moved
+    before = np.array([pos[f.ids].mean(0) for f in s.fragments()])
+    np.testing.assert_allclose(mol[:, :2], before[:, :2] % 30.0, atol=1e-9)
+
+
 def test_optimal_shifts_weights_keep_the_heavy_points_together():
     """Two chains either side of the boundary, and ligands filling the rest of the
     box: counted equally the ligands decide the cut, and it falls between the chains."""

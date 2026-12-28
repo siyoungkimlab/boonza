@@ -8,7 +8,9 @@ A port of msys pfx and viswizard's glue, extended to triclinic cells:
    algorithm, as in msys, each molecule counting by its number of selected
    atoms), and are treated as one unit from then on;
 3. wrap every other unit into the box around the ``center`` atoms (or into
-   the primary cell when there is no center);
+   the primary cell when there is no center); a center of many molecules (a
+   slab, a membrane, a droplet) is put in the middle of the box instead, every
+   unit wrapped around it, as ``gmx trjconv -pbc mol -center`` does;
 4. fit: superpose the ``fit`` atoms onto a reference (the first frame by
    default); the box vectors rotate with the atoms.
 
@@ -103,7 +105,9 @@ class Glue:
 
     ``glue``: selection or list of selections (strings or atom indices); the
     molecules touching each one are kept together.  ``center``: atoms whose
-    center the box is wrapped around.  ``fit``: atoms superposed onto
+    center the box is wrapped around; when they are more than ``CENTER_GLUE_MAX``
+    molecules their periodic center is put in the middle of the box, along each
+    axis they do not fill.  ``fit``: atoms superposed onto
     ``reference`` (positions of all atoms or of the fit atoms; the first
     processed frame when None).  ``whole``: atoms to make whole ("all", a
     selection, or None to skip).  ``weights``: "mass" or None for fitting.
@@ -111,6 +115,9 @@ class Glue:
 
     #: a center of more molecules than this is bulk, and is wrapped, not glued
     CENTER_GLUE_MAX = 64
+    #: a bulk center whose atoms spread this evenly along an axis (the length of their
+    #: mean unit vector round it) fills that axis: it has no center there to put anywhere
+    FILLED = 0.1
 
     def __init__(self, system, glue=None, center=None, fit=None, reference=None,
                  whole="all", wrap: bool = True, weights=None):  # fmt: skip
@@ -140,10 +147,12 @@ class Glue:
         # and its mean, taken across periodic images, points nowhere.  Above the cap
         # the selection is a bulk one (water, "all"), where gluing means nothing and
         # the optimal shifts would cost more than the wrap they feed.
+        self._bulk = False
         if self._center is not None and not sels:
             nfrag = len(np.unique(frag[self._center]))
             if 1 < nfrag <= self.CENTER_GLUE_MAX:
                 sels = [self._center]
+            self._bulk = nfrag > self.CENTER_GLUE_MAX
         for sel in sels:
             ids = self._ids(sel)
             if len(ids) == 0:
@@ -162,7 +171,7 @@ class Glue:
         self._unit_size = np.bincount(self._unit, minlength=self._nunits)
 
         self._fixed_units = np.zeros(self._nunits, bool)
-        if self._center is not None:
+        if self._center is not None and not self._bulk:  # a bulk center moves as the rest
             self._fixed_units[self._unit[self._center]] = True
         self._fit = None if fit is None else self._ids(fit)
         self._weights = None
@@ -207,12 +216,16 @@ class Glue:
                     np.bincount(self._unit, pos[:, d], self._nunits) for d in range(3)
                 ]) / self._unit_size[:, None]  # fmt: skip
                 frac = centers @ inv
-                if self._center is not None:
+                if self._bulk:
+                    middle = self._bulk_center(pos[self._center] @ inv)
+                    shift = -np.floor(frac - middle + 0.5)
+                    pos += (shift @ box)[self._unit] + (0.5 - middle) @ box
+                elif self._center is not None:
                     shift = -np.rint(frac - pos[self._center].mean(0) @ inv)
                     shift[self._fixed_units] = 0
+                    pos += (shift @ box)[self._unit]
                 else:
-                    shift = -np.floor(frac)
-                pos += (shift @ box)[self._unit]
+                    pos += (-np.floor(frac) @ box)[self._unit]
         if self._fit is not None:
             current = pos[self._fit]
             if self._ref is None:
@@ -224,6 +237,15 @@ class Glue:
             w = np.ones(len(diff)) if self._weights is None else self._weights
             self.rmsd = float(np.sqrt((w * (diff * diff).sum(1)).sum() / w.sum()))
         return pos, box
+
+    def _bulk_center(self, frac):
+        """The periodic center of many atoms (fractional): along each axis the angle of
+        their mean unit vector round it, or the middle of the box, so no shift, where
+        they fill the axis -- a slab's x and y, every axis of a liquid."""
+        angle = 2 * np.pi * frac
+        c, s = np.cos(angle).mean(0), np.sin(angle).mean(0)
+        middle = (np.arctan2(s, c) / (2 * np.pi)) % 1.0
+        return np.where(np.hypot(c, s) < self.FILLED, 0.5, middle)
 
     def frames(self, traj, chunk: int = 256):
         """Fix every frame of a Trajectory (or a Frames block), yielding Frames blocks."""
