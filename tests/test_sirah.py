@@ -676,6 +676,7 @@ def test_sirah_viewing_can_keep_its_own_names(crambin_all_atom):
 # ---- probes swimming in SIRAH -------------------------------------------------------
 
 
+@pytest.mark.slow
 def test_the_sirah_probe_library():
     """The same 105 dipeptides as Martini's, mapped onto SIRAH beads, so a
     surface mapped in one model reads against the other."""
@@ -696,6 +697,7 @@ def test_the_sirah_probe_library():
     assert probe("EK") is not probe("EK")  # a copy each time, for the caller to move
 
 
+@pytest.mark.slow
 def test_a_probe_is_built_from_conventional_names():
     """SIRAH maps beads onto named atoms -- serine's HG, tryptophan's HE1 -- so
     every probe maps only because the builder names them as a force field does."""
@@ -706,6 +708,7 @@ def test_a_probe_is_built_from_conventional_names():
         assert len(beads) > 6, sequence  # a backbone bead each, and side chains
 
 
+@pytest.mark.slow
 def test_a_prepared_sirah_swim(tmp_path):
     """`boonza swim --model sirah`: one directory per group, its probes in a box
     of WT4 water, and settings `boonza md` accepts."""
@@ -762,6 +765,7 @@ def test_a_sirah_swim_is_neutral_and_runs(crambin_all_atom, tmp_path):
     assert np.isfinite(boonza.openmm_energies(s, **OPENMM_OPTIONS)["total"])
 
 
+@pytest.mark.slow
 def test_a_sirah_swim_writes_the_beads_to_open(tmp_path):
     """No view file either: cg.dms is the system and the thing to look at, and a
     run started from it carries nothing to copy in."""
@@ -787,6 +791,7 @@ def test_sirahs_solvent_is_not_a_target_of_the_probes():
     assert {"WT4", "NaW", "ClW", "W", "ION"} <= set(SOLVENT_NAMES)
 
 
+@pytest.mark.slow
 def test_a_built_system_runs_without_its_topology(crambin_all_atom, tmp_path):
     """cg.dms carries every parameter the topology gave it, so a run needs
     neither the topology nor the force field files beside it."""
@@ -810,6 +815,7 @@ def test_a_built_system_runs_without_its_topology(crambin_all_atom, tmp_path):
     assert np.isfinite(boonza.openmm_energies(s, **OPENMM_OPTIONS)["total"])
 
 
+@pytest.mark.slow
 def test_the_file_for_viewing_is_not_a_file_to_run(tmp_path):
     """A Martini view has had its elastic network taken out, which its cts say,
     so running it would quietly let the fold go."""
@@ -1029,6 +1035,7 @@ def test_bead_atoms_pairs_every_bead_with_the_atom_it_sits_on():
                                atol=1e-3)  # fmt: skip
 
 
+@pytest.mark.slow
 def test_backmap_with_the_reference_follows_the_beads():
     from boonza.sirah import BackmapError, backmap, bead_atoms, sirahize
 
@@ -1086,6 +1093,7 @@ def test_backmap_puts_a_cap_with_its_neighbor_and_leaves_out_what_has_no_beads()
     np.testing.assert_allclose(np.asarray(out.positions)[ace], expected, atol=1e-6)
 
 
+@pytest.mark.slow
 def test_backmap_without_a_reference_builds_the_protein():
     from boonza.sirah import BackmapError, backmap, from_beads, sirahize
 
@@ -1183,6 +1191,7 @@ def test_backmap_makes_a_wrapped_frame_whole():
     assert np.abs(spread(cut) - spread(aa)).max() > side / 3
 
 
+@pytest.mark.slow
 def test_backmap_without_a_reference_builds_dna():
     from boonza import viparr
     from boonza.sirah import backmap, from_beads, read_table, sirahize
@@ -1215,6 +1224,7 @@ def test_backmap_without_a_reference_builds_dna():
     assert np.sqrt((off**2).mean()) < 0.4  # 0.16 A
 
 
+@pytest.mark.slow
 def test_backmap_builds_swim_probes_the_reference_does_not_have():
     from boonza.sirah import backmap, bead_atoms, sirahize
     from boonza.sirah.probes import probe
@@ -1339,6 +1349,7 @@ def test_backmap_leaves_a_probes_ring_whole_so_proline_stays_proline():
     assert {names[a] for a in kept} & ring == ring
 
 
+@pytest.mark.slow
 def test_backmap_leaves_a_dipeptide_probe_whole():
     """``probe_side_chains`` is for lone amino acids.  A dipeptide's two side chains
     are one molecule, and cutting it would make two that no longer record having been
@@ -1366,6 +1377,7 @@ def test_backmap_says_when_there_are_no_probes_to_cut_down():
     assert any("no probes here to cut down" in line for line in said)
 
 
+@pytest.mark.slow
 def test_backmap_keeps_hands_and_trans_bonds_against_the_beads():
     from boonza.sirah import backmap, sirahize
 
@@ -1387,6 +1399,7 @@ def test_backmap_keeps_hands_and_trans_bonds_against_the_beads():
     assert np.nanmin(np.abs(boonza.backbone_dihedrals(out)[2][0])) > 150
 
 
+@pytest.mark.slow
 def test_backmap_is_one_entry_for_every_model(tmp_path, capsys):
     from boonza.cli import main
     from boonza.sirah import sirahize
@@ -1414,6 +1427,7 @@ def test_backmap_is_one_entry_for_every_model(tmp_path, capsys):
     assert "Martini beads cannot be turned back" in capsys.readouterr().err
 
 
+@pytest.mark.slow
 def test_a_sirah_side_chain_probe_leaves_its_backbone_out(crambin_all_atom):
     """SingleAminoAcidSideChain18 in SIRAH: no GN, GC or GO, the bonded terms that
     reached them gone, the side chain's charge -- the backbone's +0.4 and -0.4

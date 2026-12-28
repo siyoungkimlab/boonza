@@ -50,8 +50,15 @@ distance and angle functions confirm. boonza finds them.
 ## Running the tests
 
 ```bash
-pytest
+pytest         # the fast tests: under a minute
+pytest --slow  # every test, with those that build or run whole systems
 ```
+
+A test that builds or runs a whole system, or takes more than a second, is marked
+`@pytest.mark.slow`, and runs only when `--slow` asks for it. Continuous
+integration runs the fast tests on every push, and every test when it is asked to:
+a run of the workflow started by hand with `slow` ticked, or a pull request
+labelled `slow`.
 
 Reference programs are optional. Tests that need a missing one are skipped.
 Their locations are set with environment variables:

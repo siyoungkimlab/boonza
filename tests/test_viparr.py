@@ -340,6 +340,7 @@ def test_bundled_zips_survive_forked_workers():
     assert len(set(got)) == 1 and got[0][0] > 0 and got[0][1] > 0
 
 
+@pytest.mark.slow
 def test_d_residues_get_the_mirrored_cmap():
     ff = _public("aa.charmm.c36m")
     pep = boonza.peptide("AVLSKEF", conformation="helix")
@@ -377,6 +378,7 @@ def _dihedrals(e):
     return e.get("dihedral_trig", 0.0) + e.get("dihedral_trig_constant", 0.0)
 
 
+@pytest.mark.slow
 def test_ff19sb_matches_openmm_amber19():
     ff = _public("aa.amber.ff19SB")
     ff.rules.es_scale = [0.0, 0.0, 1 / 1.2]  # the file rounds 1/1.2 to 0.8333
@@ -392,6 +394,7 @@ def test_ff19sb_matches_openmm_amber19():
     assert b["nonbonded"] == pytest.approx(a["nonbonded"], abs=0.01)
 
 
+@pytest.mark.slow
 def test_c36m_matches_openmm_charmm36_2024():
     ff = _public("aa.charmm.c36m")
     ref = _openmm_protein("charmm36_2024.xml")

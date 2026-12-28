@@ -219,6 +219,7 @@ def _parent_of(s, parents=None):
     return (None if t is None else t.name), source, heavy
 
 
+@pytest.mark.slow
 def test_parent_of_a_modified_residue():
     s = _mse()
     names = s.atoms["name"]
@@ -618,6 +619,7 @@ def _units_of(smiles: str, mode: str = "protein"):
     return s, b._units(0)
 
 
+@pytest.mark.slow
 def test_amino_acids_inside_a_ligand_are_found():
     """A ligand that is part peptide is one residue, with no peptide bonds to cut at:
     its amino acids are found by their bonds.  A whole template found atom for atom is
@@ -754,6 +756,7 @@ def test_gaff2_atoms_split_where_protein_types_are_coarser():
     assert len(out.table("torsiontorsion_cmap")) == 2
 
 
+@pytest.mark.slow
 def test_a_peptide_sized_smiles_embeds_with_its_chirality():
     """from_smiles builds a pseudopeptide too large for ETKDG's own start (it used to
     stop at "could not embed"), and each CA has the handedness the SMILES gives it:

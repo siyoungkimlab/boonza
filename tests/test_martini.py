@@ -204,6 +204,7 @@ def test_a_quartic_angle(tmp_path):
         assert e["angle_quartic"] == pytest.approx(1.5 - 4.0 * d**2 + 0.5 * d**4, abs=1e-4)
 
 
+@pytest.mark.slow
 def test_the_lipidomes_bmp_with_its_quartic_angle_is_built(tmp_path):
     from boonza.martini import LIPIDOME_LIPIDS, bilayer, parameters
 
@@ -542,6 +543,7 @@ def test_martini_2_membrane_and_solvent_against_gromacs(tmp_path):
     assert e["total"] == pytest.approx(-67283.4, abs=0.1)
 
 
+@pytest.mark.slow
 def test_every_lipid_of_the_lipidome_has_a_force_field_boonza_reads(tmp_path):
     """One of each in one topology: no bond, angle or dihedral type among some 690
     lipids that boonza has no table for (3,3'-BMP's quartic angle was one)."""
@@ -560,6 +562,7 @@ def test_every_lipid_of_the_lipidome_has_a_force_field_boonza_reads(tmp_path):
     assert len(names) > 600 and s.natoms > 8000 and "angle_quartic" in s.tables
 
 
+@pytest.mark.slow
 def test_lysops_is_one_arm_of_bmp_under_the_head_of_ps():
     """boonza's own 18:1 lysoPS (OPS): no term of its own but the names of the
     lipidome's, the glycerol and tail of 3,3'-BMP and the head of DOPS."""
@@ -580,6 +583,7 @@ def test_lysops_is_one_arm_of_bmp_under_the_head_of_ps():
     assert float(np.asarray(s.atoms["charge"]).sum()) == pytest.approx(0, abs=1e-6)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("version", [2, 3])
 def test_both_tails_of_a_lipid_end_at_the_midplane(version):
     """POPC's second tail hangs from a bead a level above the first one's and has as
@@ -626,6 +630,7 @@ def test_where_lipids_go_is_no_force_fields():
         assert leaf[0][1][:, 2].min() == pytest.approx(20.0 + core)
 
 
+@pytest.mark.slow
 def test_the_saturated_lysops_has_the_palmitoyl_tail_of_dpps():
     """PPS, 16:0 lysoPS: OPS with the tail the lipidome gives a 16-carbon chain -- a
     small bead and three regular ones, saturated, with DPPS's own bonds and angles."""

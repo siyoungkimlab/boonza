@@ -272,6 +272,7 @@ def test_consensus_merges_by_place_and_ranks_three_ways():
     assert not common.cryptic and rare.cryptic
 
 
+@pytest.mark.slow
 def test_burial_of_points_is_the_occupancy_burial():
     """sites.burial at a grid's cell centres is Occupancy.burial, on a real protein in beads."""
     from boonza.sites import Occupancy, burial
@@ -331,6 +332,7 @@ def test_holo_ligand_follows_the_protein(tmp_path, fit):
     assert np.abs(np.asarray(moved.positions)[moved_lig] - want).max() < 0.01
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(
     ("model", "found"), [("sirah", "sirah"), ("martini3", "martini"), ("aa", "aa")]
 )

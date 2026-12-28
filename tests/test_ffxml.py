@@ -45,6 +45,7 @@ def _openmm(xmls, pdb="1TEN.pdb", water=None, **kw):
     return boonza.from_openmm(model.topology, omm, model.positions)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(("xmls", "pdb"), [
     (["amber14-all.xml"], "1TEN.pdb"),
     (["amber19-all.xml"], "1TEN.pdb"),  # residue-specific CMAP; lipid21's 1-4 scale script
@@ -56,6 +57,7 @@ def test_proteins_match_createsystem(xmls, pdb):
     assert not boonza.diff(ours, ref)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(("xmls", "box"), [
     (["amber14-all.xml", "amber14/tip4pew.xml"], "tip4pew"),  # a virtual site per water
     (["amber19-all.xml", "amber19/opc.xml"], "tip4pew"),
@@ -138,6 +140,7 @@ def test_canonical_forms_are_energy_equivalent():
     assert boonza.diff(a, c, canonical=True)
 
 
+@pytest.mark.slow
 def test_viparr_and_openmm_compared_table_by_table():
     """Method 2: the same structure through viparr ff19SB and OpenMM's amber19 XML."""
     p = app.PDBFile(str(DATA / "1TEN.pdb"))
@@ -173,6 +176,7 @@ def test_viparr_and_openmm_compared_table_by_table():
     assert abs(a["total"] - b["total"]) < 0.05
 
 
+@pytest.mark.slow
 def test_charmm_script_impropers_ignore_the_structures_names():
     """CHARMM36's script keys impropers by the matched templates' atom names."""
     from boonza._columns import STR

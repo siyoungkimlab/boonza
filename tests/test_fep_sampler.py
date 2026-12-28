@@ -23,6 +23,7 @@ def _well():
     return s
 
 
+@pytest.mark.slow
 def test_replica_exchange_recovers_a_known_free_energy(tmp_path):
     states = [{"lam": x} for x in np.linspace(0, 1, 6)]
     rex = ReplicaExchange(_well(), states, temperature=T, timestep=0.002, steps=50,

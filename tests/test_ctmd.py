@@ -267,6 +267,7 @@ def test_bedroc_is_one_for_a_perfect_ranking_and_zero_for_its_reverse():
 # --- the whole thing --------------------------------------------------------------------
 
 
+@pytest.mark.slow
 def test_ctmd_runs_the_filter_and_the_replicas(tmp_path):
     # a tripeptide in water, already parameterized: residue 3 is pushed away from the
     # other two, which exercises everything without a force field to build

@@ -95,6 +95,7 @@ def test_a_residue_mapped_onto_itself_changes_nothing(method):
         assert _hybrid_energy(h, x) == pytest.approx(e, rel=1e-6, abs=1e-4)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("method", ["NoCutoff", "PME"])
 def test_the_end_states_are_the_two_systems_and_their_dummies(method):
     a, sa, xa = _system("AAA", method)
@@ -124,6 +125,7 @@ def _cmap_forces(system):
             if type(f).__name__ in ("CMAPTorsionForce", "CustomCVForce")}  # fmt: skip
 
 
+@pytest.mark.slow
 def test_cmap_on_the_changing_residue_moves_from_one_map_to_the_other():
     """ff19SB has a CMAP per residue type, and a ligand that is part peptide carries
     them on its own atoms: that used to stop at "a CMAP term touches the ligand".

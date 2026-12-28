@@ -76,6 +76,7 @@ def charmm_peptide():
     return model.topology, system, model.positions
 
 
+@pytest.mark.slow
 def test_charmm36_roundtrip(charmm_peptide, tmp_path):
     top, system, positions = charmm_peptide
     s, ref = _roundtrip(top, system, positions)
@@ -95,6 +96,7 @@ def test_charmm36_roundtrip(charmm_peptide, tmp_path):
                                 "term_topology", "extra_exclusions"})  # fmt: skip
 
 
+@pytest.mark.slow
 def test_topology_only(charmm_peptide):
     top, _, positions = charmm_peptide
     s = from_openmm(top, positions=positions)

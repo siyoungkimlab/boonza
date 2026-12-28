@@ -71,6 +71,7 @@ def test_heavy_atom_only_molecule_gets_implicit_hydrogens():
     pytest.skip("no heavy-atom-only entry")
 
 
+@pytest.mark.slow
 def test_peptide_roundtrip_and_residues():
     pep = _peptide()
     s = from_rdkit(pep)

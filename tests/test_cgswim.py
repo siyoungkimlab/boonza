@@ -32,6 +32,7 @@ def test_the_probe_library():
     assert "RE" in seqs and "ER" not in seqs  # XY and YX are one probe
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(("sequence", "charge"), [
     ("EK", 0.0), ("RR", 2.0), ("EE", -2.0), ("HH", 0.0), ("WY", 0.0), ("RE", 0.0),
 ])  # fmt: skip
@@ -88,6 +89,7 @@ def test_probes_are_placed_clear_of_everything():
         assert (min_dist2(mine, others, 5.0, cell=np.diag(box)) >= 25.0 - 1e-6).all()
 
 
+@pytest.mark.slow
 def test_a_prepared_simulation(tmp_path):
     """One directory per group: the built topology, settings `boonza md` accepts,
     and the probes written down for the analysis."""
@@ -131,6 +133,7 @@ def test_a_prepared_simulation(tmp_path):
     ) == 2
 
 
+@pytest.mark.slow
 def test_the_built_system_is_neutral_and_runs(tmp_path):
     """The protein, its probes and water in one box, with the ions the charges ask for."""
     from boonza.martini import OPENMM_OPTIONS, martinize
@@ -152,6 +155,7 @@ def test_the_built_system_is_neutral_and_runs(tmp_path):
     assert np.isfinite(boonza.openmm_energies(s, **OPENMM_OPTIONS)["total"])
 
 
+@pytest.mark.slow
 def test_the_analysis_knows_a_coarse_grained_run(tmp_path):
     """`boonza sites` aligns on BB beads and takes the probes from the run."""
     from boonza.cli import DEFAULT_ALIGN, _cg_selections, _coarse_grained
@@ -183,6 +187,7 @@ def test_the_analysis_knows_a_coarse_grained_run(tmp_path):
     assert unchanged.alignsel == DEFAULT_ALIGN and unchanged.ligandsel == DEFAULT_LIGAND
 
 
+@pytest.mark.slow
 def test_a_calcium_ion_leaves_a_coarse_grained_run_coarse_grained():
     """A calcium kept as a cofactor is an atom named CA, but no alpha carbon:
     read as one, the run was all-atom and aligned on protein CAs it has none of."""
@@ -213,6 +218,7 @@ def _martinized(name="1MBN.pdb", **kw):
     return m, m.system()
 
 
+@pytest.mark.slow
 def test_coarse_grained_backbone_torsions():
     """BB-BB-BB-BB over four residues in a row, the torsion Martini's own
     helix term acts on; the chain's last three residues start no torsion."""
@@ -229,6 +235,7 @@ def test_coarse_grained_backbone_torsions():
     assert of == [residue, residue + 1, residue + 2, residue + 3]
 
 
+@pytest.mark.slow
 def test_restraining_a_coarse_grained_backbone():
     """`bb` holds every torsion, `ss` only the helices and sheets, which needs
     the secondary structure boonza writes when it builds the system."""
@@ -255,6 +262,7 @@ def test_restraining_a_coarse_grained_backbone():
         add_dihedral_restraints(system, s, "ss", 20.0)
 
 
+@pytest.mark.slow
 def test_the_secondary_structure_is_written_beside_the_topology(tmp_path):
     from boonza.md.prepare import build_martini_system, secondary_beside
 
@@ -267,6 +275,7 @@ def test_the_secondary_structure_is_written_beside_the_topology(tmp_path):
     assert secondary_beside(tmp_path / "topol.top") is None
 
 
+@pytest.mark.slow
 def test_probes_swim_free_of_the_backbone_restraints(tmp_path):
     args = parse_arguments([str(DATA / "1TEN.pdb"), "--model", "martini3",
                             "--dihedral-restraint", "bb",
@@ -301,6 +310,7 @@ def _probe_run(tmp_path, frames=6):
     return s, np.array(positions), int(np.asarray(s.residues["resid"])[target])
 
 
+@pytest.mark.slow
 def test_probe_contacts(tmp_path):
     """Each residue's share of frames touching each probe."""
     from boonza.probemap import probe_contacts
@@ -326,6 +336,7 @@ def test_probe_contacts(tmp_path):
     assert len(text) == len(m.residues) + 1
 
 
+@pytest.mark.slow
 def test_the_probes_command(tmp_path, capsys):
     """It reads the probes of each run and writes the table."""
     from boonza.cli import main as cli_main
@@ -344,6 +355,7 @@ def test_the_probes_command(tmp_path, capsys):
     assert (tmp_path / "out.csv").is_file()
 
 
+@pytest.mark.slow
 def test_feature_maps_run_on_beads(tmp_path, capsys):
     """`--features` types beads by what they stand for, so it works on a
     coarse-grained run rather than quietly finding nothing."""
@@ -361,6 +373,7 @@ def test_feature_maps_run_on_beads(tmp_path, capsys):
     assert "hotspots" in capsys.readouterr().out
 
 
+@pytest.mark.slow
 def test_poses_ask_which_probe(tmp_path, capsys):
     """A coarse-grained pocket is BB beads, and the probe has to be named."""
     from boonza.cli import main as cli_main
@@ -382,6 +395,7 @@ def _named(system, atoms):
     return [str(np.asarray(system.atoms["name"])[a]) for a in atoms]
 
 
+@pytest.mark.slow
 def test_beads_are_typed_by_what_they_stand_for():
     """No element to read, but the bead is a known piece of a known residue."""
     from boonza.pharmacophore import ligand_features
@@ -399,6 +413,7 @@ def test_beads_are_typed_by_what_they_stand_for():
     assert ("Donor", ("SC1",)) in found  # Gln's amide both donates and accepts
 
 
+@pytest.mark.slow
 def test_histidine_tells_its_nitrogens_apart():
     """Martini gives ND1-H and NE2 their own beads, so the donor and the
     acceptor are separate features, not one bead that is both."""
@@ -411,6 +426,7 @@ def test_histidine_tells_its_nitrogens_apart():
     assert ("Aromatic", ("SC1", "SC2", "SC3")) in found
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(("sequence", "bead", "families"), [
     ("SS", "SC1", {"Donor", "Acceptor"}),   # hydroxyls donate and accept
     ("TT", "SC1", {"Donor", "Acceptor"}),
@@ -427,6 +443,7 @@ def test_which_families_a_side_chain_bead_carries(sequence, bead, families):
     assert found == families
 
 
+@pytest.mark.slow
 def test_the_backbone_is_left_out_unless_asked():
     """Every probe carries the same backbone; typing it would mark everywhere a
     probe went."""
@@ -448,6 +465,7 @@ def test_all_atom_ligands_still_go_to_rdkit():
     assert {"Aromatic", "Donor", "Acceptor"} <= families
 
 
+@pytest.mark.slow
 def test_feature_maps_of_a_coarse_grained_run(tmp_path):
     from boonza.pharmacophore import feature_maps
 
@@ -554,6 +572,7 @@ def _bonds_of(directory):
     return [ln for ln in section.splitlines() if ln.strip()]
 
 
+@pytest.mark.slow
 def test_the_network_reaches_the_built_topology(tmp_path):
     """Not only the setting: the rubber bands are in the topology that runs."""
     from boonza.md.prepare import build_martini_system
@@ -568,6 +587,7 @@ def test_the_network_reaches_the_built_topology(tmp_path):
     assert counts["on"] > counts["off"] + 300  # 1TEN gets 354 rubber bands
 
 
+@pytest.mark.slow
 def test_a_coarse_grained_swim_follows_the_same_setting(tmp_path):
     """swim used to carry its own --no-elastic; boonza md's now serves both."""
     from boonza.md.swim import main
@@ -582,6 +602,7 @@ def test_a_coarse_grained_swim_follows_the_same_setting(tmp_path):
     ) + 300  # fmt: skip
 
 
+@pytest.mark.slow
 def test_a_sirah_swim_springs_the_protein_and_leaves_the_probes_free(tmp_path):
     """SIRAH has no rubber bands to build, so the swim asks the run for springs
     between the protein's alpha carbons.  The probes carry GC beads of their
@@ -631,6 +652,7 @@ def test_a_sirah_run_of_its_own_holds_every_alpha_carbon(tmp_path):
     assert from_file.elastic_network_selection is None  # but the file is the record
 
 
+@pytest.mark.slow
 def test_the_built_system_keeps_its_chains_and_positions():
     """`Martinized.system()` reads the topology back for its parameters, but a
     .gro has no chain column and rounds to 0.01 A, so the positions and chains
@@ -658,6 +680,7 @@ def test_the_built_system_keeps_its_chains_and_positions():
     assert len(wet.select("resname W ION").ids) > 100
 
 
+@pytest.mark.slow
 def test_the_written_system_is_what_the_run_reads(tmp_path):
     """cg.dms is what a run started from a built simulation reads, so it has to
     carry the chains an early-stop target is named by, and the positions."""
@@ -738,6 +761,7 @@ def _receptor_and_peptide(conformation="helix", touching: float = 3.2):
     return both
 
 
+@pytest.mark.slow
 def test_the_network_never_joins_two_molecules():
     """A band lives in a molecule's own topology, so a peptide bound to a
     receptor is never tethered to it and can always leave."""
@@ -753,6 +777,7 @@ def test_the_network_never_joins_two_molecules():
     assert not [1 for i, j in pairs if names[of_atom[i]] != names[of_atom[j]]]
 
 
+@pytest.mark.slow
 def test_holding_the_receptor_and_leaving_the_peptide_free():
     """A folded peptide picks up a network of its own, which freezes its shape;
     elastic_selection keeps the receptor rigid and leaves it out."""
@@ -769,6 +794,7 @@ def test_holding_the_receptor_and_leaving_the_peptide_free():
     assert extended[1] == 0  # an extended peptide has no pair close enough anyway
 
 
+@pytest.mark.slow
 def test_elastic_selection_says_when_it_cannot_work():
     from boonza.martini import martinize
 
@@ -779,6 +805,7 @@ def test_elastic_selection_says_when_it_cannot_work():
         martinize(both, "protein", elastic=True, elastic_selection="chain Z")
 
 
+@pytest.mark.slow
 def test_a_run_holds_only_what_it_is_told_to(tmp_path):
     """The same through `boonza md`'s settings, into the topology it writes."""
     from boonza.md.prepare import build_martini_system
@@ -803,6 +830,7 @@ def _bonds_of_itp(path):
     return [ln for ln in section.splitlines() if ln.strip()]
 
 
+@pytest.mark.slow
 def test_a_clash_between_chains_is_not_taken_for_a_bond():
     """Heavy atoms too close to be unbonded are taken as bonded, as martinize2
     does.  Between a receptor and its ligand that is a clash, and letting it
@@ -826,6 +854,7 @@ def test_a_clash_between_chains_is_not_taken_for_a_bond():
     _check_links_across_chains(two, [(0, 0, 1, 0)], known={(0, 0, 1, 0)})  # the file says so
 
 
+@pytest.mark.slow
 def test_authored_connectivity_keeps_a_clash_a_contact():
     """A predictor writes its own bonds, so a close contact it does not list as
     a bond is not one.
@@ -883,6 +912,7 @@ def test_trusted_connectivity_is_asked_for_not_detected():
     assert not _inter_residue_bonds(two, "none", trust_connectivity=True)  # only when asked
 
 
+@pytest.mark.slow
 def test_a_ligand_is_not_quietly_left_behind(tmp_path):
     """Martini maps proteins and has nothing for a ligand beside one, so a
     complex would come out as the protein alone: a run of something other than
@@ -911,6 +941,7 @@ def test_a_ligand_is_not_quietly_left_behind(tmp_path):
     assert "LIG" not in {str(n) for n in s.residues["name"]}
 
 
+@pytest.mark.slow
 def test_a_residue_too_small_to_map_is_only_a_note(tmp_path):
     """1TEN opens with an arginine of two atoms, which is a fragment of the
     structure rather than a molecule of its own: it is said, not refused."""
@@ -923,6 +954,7 @@ def test_a_residue_too_small_to_map_is_only_a_note(tmp_path):
     assert any("too little of a residue to map" in line and "ARG1" in line for line in said)
 
 
+@pytest.mark.slow
 def test_a_view_of_the_system_without_its_rubber_bands(tmp_path):
     """The elastic network is bonds like any other, so a viewer draws it and a
     protein comes out a hairball.  view.dms and view.mae leave it out, keeping
@@ -975,6 +1007,7 @@ def test_a_view_of_the_system_without_its_rubber_bands(tmp_path):
     assert bare.nbonds == viewing.nbonds
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("elastic", [[], ["--no-elastic"]])
 def test_a_martini_run_writes_what_a_viewer_wants(tmp_path, elastic):
     """Written whether or not there is a network to leave out, and with the beads
@@ -1096,6 +1129,7 @@ def test_a_coarse_grained_swim_maps_the_martini_it_is_asked_for(tmp_path):
     assert sorted(np.unique(np.round(radii, 4)).tolist()) == [2.15, 2.35]
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("model", ["martini3", "sirah"])
 def test_an_all_atom_structure_is_still_mapped(model, tmp_path):
     """A structure has no force field on it, so it is coarse-grained as before;
@@ -1113,6 +1147,7 @@ def test_an_all_atom_structure_is_still_mapped(model, tmp_path):
     assert not len(s.select("hydrogen").ids)
 
 
+@pytest.mark.slow
 def test_a_parameterized_structure_is_mapped_too(tmp_path):
     """Heavy atoms with a force field on them are still a structure to map: it is
     the model's own beads that say a file is one boonza built."""
@@ -1131,6 +1166,7 @@ def test_a_parameterized_structure_is_mapped_too(tmp_path):
     assert len(s.select("name BB").ids) > 40
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("model", ["martini3", "sirah"])
 def test_the_gromacs_form_is_written_only_when_it_is_asked_for(model, tmp_path):
     """A run reads cg.dms, which carries the parameters; --gromacs adds the same
@@ -1153,6 +1189,7 @@ def test_the_gromacs_form_is_written_only_when_it_is_asked_for(model, tmp_path):
         assert Path(settings.input_structure).name == "cg.dms"
 
 
+@pytest.mark.slow
 def test_a_snapshot_is_not_a_system_to_run(tmp_path):
     """final.dms holds a run's coordinates and bonds, not its parameters, so it
     says so rather than being coarse-grained a second time."""
@@ -1167,6 +1204,7 @@ def test_a_snapshot_is_not_a_system_to_run(tmp_path):
         build_martini_system(args, tmp_path, log=lambda *_: None)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("model", ["martini3", "sirah"])
 def test_the_probes_have_a_chain_of_their_own(model, tmp_path):
     """Chain LIG, free of the protein's, as an all-atom swim names its ligand
@@ -1221,6 +1259,7 @@ def test_both_coarse_grained_models_write_frames_as_often():
                            ).production_report_interval_ns == 1.0  # fmt: skip
 
 
+@pytest.mark.slow
 def test_a_martini_run_needs_no_tables_to_be_typed(tmp_path):
     """Its bead names say what each one stands for, so an analysis reads the
     structure alone however many features it is asked for."""
@@ -1257,6 +1296,7 @@ def test_copies_from_a_concentration():
     assert copies_for(450, 2 * edge, 105) == 8 * copies_for(450, edge, 105)
 
 
+@pytest.mark.slow
 def test_a_swim_takes_a_concentration_instead_of_copies(tmp_path):
     """--conc-mM says what the box should hold; the copies follow, the same for
     every type, and each simulation writes down what it came to."""
@@ -1314,6 +1354,7 @@ def test_the_single_amino_acid_library():
     assert len(set(letters)) == 18
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("model", ["martini3", "sirah"])
 def test_a_single_amino_acid_probe_carries_a_whole_charge(model):
     """Its charge is its side chain's, and nothing is left dangling: +1 for arginine
@@ -1331,6 +1372,7 @@ def test_a_single_amino_acid_probe_carries_a_whole_charge(model):
         assert {str(n) for n in s.residues["name"]} == {letter}  # its own name, to select by
 
 
+@pytest.mark.slow
 def test_a_single_residue_probe_carries_less_dipole_than_a_dipeptide():
     """Which is the reason for the library: in SIRAH a dipeptide's two neutral
     termini sit a residue apart and make 11 to 12 Debye of it, where one residue's
@@ -1348,6 +1390,7 @@ def test_a_single_residue_probe_carries_less_dipole_than_a_dipeptide():
         assert dipole(one) < 0.65 * dipole(two)
 
 
+@pytest.mark.slow
 def test_a_swim_swims_the_library_it_is_asked_for(tmp_path):
     """The eighteen single residues dealt out instead of the 105 dipeptides."""
     import json
@@ -1389,6 +1432,7 @@ def test_a_coarse_grained_swim_takes_a_library_by_name(tmp_path):
     assert code == 1  # a library names its own probes
 
 
+@pytest.mark.slow
 def test_a_probe_cannot_take_a_name_the_force_field_already_uses():
     """Martini's water is a molecule called W, and the second definition of a name
     silently loses to the first: a tryptophan probe named W would be built as one
@@ -1414,6 +1458,7 @@ def test_a_probe_cannot_take_a_name_the_force_field_already_uses():
         system.system(None)
 
 
+@pytest.mark.slow
 def test_both_ways_round_is_a_library_of_its_own():
     """SIRAH can tell a probe from its reverse: its chain ends are bead types of
     their own, so EK carries the glutamate at the positive end of the backbone's
@@ -1454,6 +1499,7 @@ def test_both_ways_round_is_a_library_of_its_own():
     assert dipole(sirah_probe, "EK") < 0.8 * dipole(sirah_probe, "KE")  # 31.7 D against 44.0
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("model", ["martini2", "martini3"])
 def test_a_single_amino_acid_probe_is_typed_for_the_feature_maps(model):
     """A probe named by one letter is still the residue that letter stands for.
@@ -1488,6 +1534,7 @@ def test_a_single_amino_acid_probe_is_typed_for_the_feature_maps(model):
         assert family in typed[letter], f"{letter} should carry {family}: {typed[letter]}"
 
 
+@pytest.mark.slow
 def test_the_rubber_bands_take_a_stiffness_and_a_reach(tmp_path):
     """Martini keeps its network in the topology, so --elastic-kJ and
     --elastic-nm have to reach martinize rather than the run: a softer band is a
@@ -1522,6 +1569,7 @@ def test_the_rubber_bands_take_a_stiffness_and_a_reach(tmp_path):
     assert held_at(near, 700.0) < held_at(plain, 700.0)
 
 
+@pytest.mark.slow
 def test_the_bead_radius_tables_say_what_the_force_fields_do(tmp_path):
     """The tables under data/cg_radii are derived, so they can drift from the
     force fields they came from.  Regenerate them and compare, which also keeps
@@ -1552,6 +1600,7 @@ def test_the_bead_radius_tables_say_what_the_force_fields_do(tmp_path):
         assert rows(kept / name) == rows(tmp_path / name), f"{name} is out of date"
 
 
+@pytest.mark.slow
 def test_a_bead_is_as_wide_as_its_table_says():
     """And the tables agree with what a built system carries, which is where
     the number is actually read from: a bead's own size is the nonbonded pair
@@ -1577,6 +1626,7 @@ def test_a_bead_is_as_wide_as_its_table_says():
         assert abs(table[kind] - wide) < 1e-3, f"{kind}: {table[kind]} vs {wide}"
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("model,bead", [("martini2", "C1"), ("martini3", "TC3")])
 def test_a_cofactor_is_held_as_inert_beads_by_both_commands(model, bead, tmp_path):
     """What Martini has no residue for -- a heme, a structural zinc -- is held as
@@ -1666,6 +1716,7 @@ def test_a_chain_in_two_pieces_still_builds_a_topology():
     assert [a.index for a in top.atoms()] == list(range(s.natoms))
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("model", ["martini2", "martini3", "sirah"])
 def test_a_view_file_keeps_no_band_of_any_kind(model, tmp_path):
     """Whatever holds a thing, rather than saying what it is, is left out of the
@@ -1720,6 +1771,7 @@ def test_a_view_file_keeps_no_band_of_any_kind(model, tmp_path):
                 if {int(b.first.id), int(b.second.id)} & ids]  # fmt: skip
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("model", ["martini22", "martini3001", "sirah"])
 def test_how_hard_and_how_far_a_cofactor_is_held_can_be_asked_for(model):
     """Three knobs over the bands, and a shape that is not one of them.
@@ -1810,6 +1862,7 @@ def test_both_commands_ask_for_the_cofactor_bands_the_same_way(model, monkeypatc
         assert {k: seen.get(k) for k in want} == want
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("model", ["martini22", "martini3001", "sirah"])
 def test_a_cofactor_that_bonds_to_nothing_is_still_held(model):
     """A ligand is bound, not bonded, and the bands have to reach it anyway.
@@ -1840,6 +1893,7 @@ def test_a_cofactor_that_bonds_to_nothing_is_still_held(model):
     assert _bands_to_the_protein(built, "LIG") > 0
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("model", ["martini22", "martini3001"])
 def test_a_free_ion_is_left_the_free_thing_it_is(model):
     """Folding a cofactor in is for one that is bound.  A magnesium out in the
@@ -1861,6 +1915,7 @@ def test_a_free_ion_is_left_the_free_thing_it_is(model):
     assert [len(mol.nodes) for mol in m.molecules][-1] == 1  # still a molecule of its own
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("model", ["martini22", "martini3001", "sirah"])
 def test_an_ion_in_the_chain_does_not_cost_the_ligand_its_bands(model):
     """What makes a molecule a cofactor's is that it holds no protein.
@@ -1894,6 +1949,7 @@ def test_an_ion_in_the_chain_does_not_cost_the_ligand_its_bands(model):
     assert _bands_to_the_protein(built, "LIG") > 0
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("model", ["martini22", "martini3001", "sirah"])
 def test_a_cofactor_reaches_the_side_chains_only_when_asked(model):
     """A ligand touches side chains, and banding them holds it better.
@@ -1961,6 +2017,7 @@ def _bands_to_the_protein(built, resname):
                if 0 < sum(1 for x in a if x in ids) < len(a))  # fmt: skip
 
 
+@pytest.mark.slow
 def test_a_view_copied_into_a_run_is_gathered_like_its_system(tmp_path):
     """A run reads a built system with each residue's atoms put together (a Go
     model's virtual sites come after the protein), so the view copied beside it is
@@ -1996,6 +2053,7 @@ def test_a_view_copied_into_a_run_is_gathered_like_its_system(tmp_path):
 SIDE_CHAIN_CHARGE = {"R": 1, "K": 1, "D": -1, "E": -1}
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("forcefield", ["martini3001", "martini22"])
 def test_a_side_chain_probe_is_its_side_chain_beads(forcefield):
     """SingleAminoAcidSideChain18: each amino acid's side-chain beads alone, what
@@ -2023,6 +2081,7 @@ def test_a_side_chain_probe_is_its_side_chain_beads(forcefield):
         probe("EK", forcefield, side_chain=True)
 
 
+@pytest.mark.slow
 def test_a_coarse_grained_swim_of_side_chains(tmp_path):
     """--ligands SingleAminoAcidSideChain18: the probes are side chains, written
     down as such, and the box is built and holds together."""

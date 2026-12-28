@@ -5,6 +5,8 @@ His361-Asn368, Asp381-Gly383, and an activation loop that ends at the APE of 407
 
 from pathlib import Path
 
+import pytest
+
 import boonza
 from boonza import kinase_regions as kr
 from boonza.kinase_regions import REGIONS, find_kinases, kinase_regions
@@ -43,6 +45,7 @@ def test_a_kinase_that_is_not_a_reference_is_read_from_its_relatives(monkeypatch
     assert {key: got[key] for key in ABL_REGIONS} == ABL_REGIONS
 
 
+@pytest.mark.slow
 def test_every_reference_has_the_residues_it_is_annotated_with():
     for name, gly, k, e, gk, seq in kr._REFERENCES:
         assert seq[k] == "K" and seq[e] == "E" and gly < k < e < gk < len(seq) - 8, name

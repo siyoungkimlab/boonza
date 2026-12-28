@@ -325,6 +325,7 @@ def test_a_swim_carries_the_go_model(tmp_path):
     assert sum(1 for n in whole.molecules[1].nodes if n.get("go_site")) == 0
 
 
+@pytest.mark.slow
 def test_a_bilayer_carries_the_go_model():
     """So does a membrane build, which puts lipids and water around the
     protein and must leave its wells where they were."""
@@ -459,6 +460,7 @@ def test_a_map_for_another_structure_is_refused(tmp_path):
 # the system, and its energy
 
 
+@pytest.mark.slow
 def test_the_system_carries_every_well(built):
     """The wells reach OpenMM as pair overrides between the site types, and each
     site is placed on the bead it stands for."""
@@ -487,6 +489,7 @@ def test_the_system_carries_every_well(built):
         assert epsilon == pytest.approx(wells[pair][2], abs=1e-8)
 
 
+@pytest.mark.slow
 def test_a_coincident_site_is_excluded_from_its_bead(built):
     """A site sitting on its bead is at r = 0 from it, where OpenMM's
     Lennard-Jones is 1/0 and the energy comes back NaN.  Neither tool's
@@ -508,6 +511,7 @@ def test_a_coincident_site_is_excluded_from_its_bead(built):
         assert exceptions[min(site, bead), max(site, bead)] == (0.0, 0.0)
 
 
+@pytest.mark.slow
 def test_a_coincident_site_is_excluded_after_a_file_round_trip(built, tmp_path):
     """The same pair, once a file has been read back and the residues gathered.
 
@@ -537,6 +541,7 @@ def test_a_coincident_site_is_excluded_after_a_file_round_trip(built, tmp_path):
         assert exceptions[min(site, bead), max(site, bead)] == (0.0, 0.0)
 
 
+@pytest.mark.slow
 def test_a_go_run_is_searched_in_its_beads(built, tmp_path):
     """A Go run read back for a pocket search: the beads, without the sites.
 
@@ -562,6 +567,7 @@ def test_a_go_run_is_searched_in_its_beads(built, tmp_path):
     assert len(beads.radius) == len(ids)
 
 
+@pytest.mark.slow
 def test_the_energy_is_gromacs(built, tmp_path):
     """GROMACS 2024.6 on boonza's own Go topology and coordinates, a 0-step md
     run under Martini's reaction field and shifted Lennard-Jones: bond 680.492,

@@ -308,6 +308,7 @@ def test_a_force_field_of_your_own():
     assert kinds("angle_harm", "theta0") == [(120.0, 3.0), (180.0, 3.0)]
 
 
+@pytest.mark.slow
 def test_a_tube_and_its_axial_barostat():
     """gm.tube: a bilayer rolled about z, the outer leaflet holding more; coupling="axial"
     changes the box along z alone."""
@@ -480,6 +481,7 @@ def test_seipin_is_what_was_simulated():
     assert len(s.table("pair_soft")) == 75 and len(s.table("exclusion")) == 2048 + 75
 
 
+@pytest.mark.slow
 def test_seipin_sits_in_a_membrane_and_in_a_vesicle():
     p = gm.seipin()
     bare = gm.bilayer({"PLS": 49, "TG": 1}, size=240.0)

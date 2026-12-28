@@ -81,3 +81,17 @@ def settled_peptide(sequence: str):
     rot, shift = boonza.align.kabsch(s.positions[ca], np.array(_PEPTIDE_FRAMES[sequence]))
     s.positions = s.positions @ rot.T + shift
     return s
+
+
+def pytest_addoption(parser):
+    parser.addoption("--slow", action="store_true",
+                     help="run the slow tests too, which build or run whole systems")  # fmt: skip
+
+
+def pytest_collection_modifyitems(config, items):
+    if config.getoption("--slow"):
+        return
+    slow = [item for item in items if "slow" in item.keywords]
+    if slow:
+        config.hook.pytest_deselected(items=slow)
+        items[:] = [item for item in items if "slow" not in item.keywords]

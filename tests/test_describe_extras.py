@@ -52,6 +52,7 @@ def test_pair_energies_sum_to_openmm_nonbonded():
     assert all(p["e_vdw"] == 0 and p["e_es"] == 0 for p in report.pairs if p["bonds"] in (1, 2))
 
 
+@pytest.mark.slow
 def test_report_to_pandas():
     pytest.importorskip("pandas")
     s = _small_protein()

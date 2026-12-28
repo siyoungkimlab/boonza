@@ -93,6 +93,7 @@ def lysozyme():
     return boonza.load(path), _mdtraj(path)
 
 
+@pytest.mark.slow
 def test_contacts_match_mdtraj(lysozyme):
     s, ref = lysozyme
     assert s.natoms == ref["natoms"]
@@ -218,6 +219,7 @@ def test_area_derivative_scales_molecules_under_constraints():
         area_derivative(ctx, molecules=False)
 
 
+@pytest.mark.slow
 def test_leaflet_depth_follows_the_two_surfaces():
     from boonza.martini import bilayer, parameters
 

@@ -13,6 +13,7 @@ SCRIPTS = sorted(p for p in (ROOT / "examples").iterdir()
                  if p.suffix in (".py", ".sh") and p.name[:2].isdigit())  # fmt: skip
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("script", SCRIPTS, ids=lambda p: p.stem)
 def test_example_runs(script):
     cmd = [sys.executable, str(script)] if script.suffix == ".py" else ["bash", str(script)]
