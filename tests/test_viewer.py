@@ -5851,18 +5851,24 @@ def test_hydrogens_move_with_the_atoms_they_are_on():
 
 def test_a_run_draws_each_molecule_in_the_box():
     """A run leaves molecules wherever they wandered, out through the box's faces: drawn
-    so, a membrane seems to leak.  Each is moved, whole, by box lengths to where its
-    center is in the box, whose corner need not be the origin."""
-    from boonza.martini import in_the_box as _in_the_box
+    so, a membrane seems to leak.  boonza.Glue moves each, whole, by box lengths to
+    where its center is in the box, whose corner need not be the origin."""
+    from boonza.martini import bilayer, parameters
 
-    xyz = np.array([[1.0, 1, 1], [3, 1, 1], [-4.0, 12, 5], [-2, 12, 5], [9.5, 0, 0], [11.5, 0, 0]])
-    molecule = np.array([0, 0, 7, 7, 9, 9])
-    out = _in_the_box(xyz, molecule, np.array([0.0, 0, 0]), np.array([10.0, 10, 10]))
-    assert out[:2].tolist() == xyz[:2].tolist()  # inside: left alone
-    assert out[2:4].tolist() == [[6, 2, 5], [8, 2, 5]]  # brought back whole
-    assert out[4:].tolist() == [[-0.5, 0, 0], [1.5, 0, 0]]  # by its center: not cut in two
-    centered = _in_the_box(xyz, molecule, np.array([-5.0, -5, -5]), np.array([10.0, 10, 10]))
-    assert centered[2:4].tolist() == [[-4, 2, -5], [-2, 2, -5]]
+    lipids = parameters("martini_v3.0.0_ffbonded_v2.itp", "martini_v3.0.0_phospholipids_PC_v2.itp")
+    s = bilayer(lipids, {"POPC": 8}, numbers=True, salt=0).system()
+    side = np.diag(s.cell)
+    frag = np.asarray(s.fragids)
+    wandered = (
+        s.positions + (np.random.default_rng(0).integers(-2, 3, (frag.max() + 1, 3)) * side)[frag]
+    )
+    bonds = np.column_stack([s.bonds["i"], s.bonds["j"]])
+    length = np.linalg.norm(s.positions[bonds[:, 0]] - s.positions[bonds[:, 1]], axis=1)
+    for corner in (np.zeros(3), -side / 2):
+        out = boonza.Glue(s)(wandered - corner, np.diag(side))[0] + corner
+        centre = np.stack([np.bincount(frag, out[:, k]) / np.bincount(frag) for k in range(3)], 1)
+        assert ((centre > corner - 1e-6) & (centre < corner + side + 1e-6)).all()  # in the box
+        assert np.allclose(np.linalg.norm(out[bonds[:, 0]] - out[bonds[:, 1]], axis=1), length)
     src = (Path(boonza.__file__).parent / "martini/md.py").read_text(encoding="utf-8")
     assert "xyz = boxed(xyz, np.diag(cell))" in src
 
@@ -6002,14 +6008,13 @@ def test_a_settling_run_minimizes_quickly_and_says_what_it_is_at():
     """To 1 kJ/mol/nm a 10 nm bilayer minimized for 38 s (minutes, with a protein) while
     the page said "starting"; to 10, 4 s, and the small steps after take up the rest.
     A production run's minimizer (boonza md's) is as it was."""
-    import inspect
 
     from boonza.martini import md
 
     assert md.SETTLE_MINIMIZE == (10.0, 5000)
-    sig = inspect.signature(md.equilibrate).parameters
-    assert sig["tolerance"].default == 1.0 and sig["iterations"].default == 20000
     data = Path(boonza.__file__).parent
+    run = (data / "md/run.py").read_text(encoding="utf-8")
+    assert "tolerance=1.0," in run and "iterations=20000" in run
     assert '"stage": job.get("stage")' in (data / "viewer/server.py").read_text(encoding="utf-8")
     assert "showProgress(s.progress || 0, began, null, s.stage)" in (
         data / "data/viewer/main.js").read_text(encoding="utf-8")  # fmt: skip

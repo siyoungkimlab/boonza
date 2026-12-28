@@ -618,6 +618,27 @@ of raising.
 
 Energy of each translated force in kcal/mol (and the total).
 
+### `boonza.omm.state(sim, system=None)`
+
+(positions Å, cell Å) of an OpenMM simulation (or context) now; with ``system``,
+put into it too.
+
+### `boonza.md.warm_up(simulation, temperature: 'float', timesteps, steps: 'int' = 1000, *, tolerance: 'float' = 10.0, iterations: 'int' = 5000, seed: 'int' = 1, stage=None) -> 'None'`
+
+Minimize, give velocities at ``temperature`` (K), and step up to the
+integrator's own step through ``timesteps`` (ps), ``steps`` steps at each.
+
+A large step straight from a minimum can blow up even where it is stable
+afterwards: OpenMM's minimizer stops higher than GROMACS's, and the first steps
+meet the strain it leaves.  So a coarse-grained system is walked up -- Martini
+through 2, 5 and 10 fs to its 20 (``boonza.martini.WARM_UP``), a GrimeMadsen
+system through a tenth and a third of its 50 (``boonza.grimemadsen.WARM_UP``).
+A step in ``timesteps`` not below the integrator's own is skipped, and the
+integrator is left at its own step.  It must have a step size to set (Langevin
+middle, Verlet, ...).  ``tolerance`` (kJ/mol/nm) and ``iterations`` are the
+minimizer's, ``seed`` the velocities'; ``stage`` is told "minimizing", then
+"warming up".
+
 ## MM/GBSA
 
 ### `boonza.gbsa(system, positions=None, *, ligand='not (polymer or water or ions) and noh', receptor=None, keep: 'str | None' = None, model: 'str' = 'GBn2', salt: 'float' = 0.0, dielectric: 'float' = 78.5, surface_tension: 'float' = 0.0072, stride: 'int' = 1, platform: 'str | None' = None, box=None) -> 'GBSA'`
@@ -1063,19 +1084,6 @@ side by side.  Constraints are then brought to their lengths, virtual
 sites put where their parents place them, and the molecule turned so its
 long axis is along z, head up.  Minimization does the rest.
 
-### `boonza.martini.equilibrate(simulation, temperature: 'float' = 298.0, timestep: 'float' = 0.02, steps: 'int' = 2000, seed: 'int' = 1, tolerance: 'float' = 1.0, iterations: 'int' = 20000, stage=None) -> 'None'`
-
-Minimize, give velocities at ``temperature`` (K), and step up to ``timestep`` (ps).
-
-A 20 fs step straight from a minimum can blow up even where 20 fs is
-stable afterwards: OpenMM's minimizer stops higher than GROMACS's, and
-the first large steps meet the strain it leaves.  So after a tight
-minimization (1 kJ/mol/nm) this runs ``steps`` steps at each of 2, 5 and
-10 fs before leaving the integrator at ``timestep``, as Martini
-tutorials do.  The integrator must have a step size to set (Langevin
-middle, Verlet, ...).  ``tolerance`` (kJ/mol/nm) and ``iterations`` are the
-minimizer's; ``stage`` is told "minimizing", then "warming up".
-
 ### `boonza.probe_contacts(system, runs, probes, cutoff: 'float' = 6.0, stride: 'int' = 1, periodic: 'bool' = True) -> 'ProbeMap'`
 
 How often each residue of ``system`` touches each of ``probes``.
@@ -1164,15 +1172,6 @@ a chosen area); ``"membrane"`` lets x and y change together against ``tension``
 above the membrane to press on it; ``"isotropic"`` scales the whole box against
 ``pressure`` (bar), for a bulk liquid; ``"axial"`` lets z alone change against
 ``pressure``, for a tube along z (0: free of stress along its axis).
-
-### `boonza.grimemadsen.start(sim, temperature: 'float' = 310.0, seed: 'int' = 0, tolerance: 'float' = 10.0, iterations: 'int' = 5000, warm_up: 'int' = 1000) -> 'None'`
-
-Minimize, give velocities, and step up to the simulation's own step by way of a
-tenth and a third of it, ``warm_up`` steps each: a lattice is not a membrane yet.
-
-### `boonza.grimemadsen.state(sim, system: 'System | None' = None)`
-
-(positions Å, cell Å) of a simulation now; with ``system``, put into it too.
 
 ### `boonza.grimemadsen.temperature_of(system: 'System') -> 'float'`
 

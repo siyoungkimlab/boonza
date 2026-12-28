@@ -605,7 +605,7 @@ It runs as the model has been run, which is what `--model gm` fills in:
 
 | | `gm` |
 |---|---|
-| `integration_fs` | 50, reached through a tenth and a third of it (`boonza.grimemadsen.start`) |
+| `integration_fs` | 50, reached through a tenth and a third of it (`boonza.md.warm_up` with `boonza.grimemadsen.WARM_UP`) |
 | `friction_per_ps` | 0.01, a thermostat time of 100 ps (every other model: 1/ps) |
 | `pressure` | 0 bar: nothing in the box presses |
 | `barostat = "membrane"` | x and y together, **z fixed**: there is nothing above a membrane to press on it |

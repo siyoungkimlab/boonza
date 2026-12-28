@@ -64,6 +64,9 @@ B = 7.0 / 3 / LENGTH  # kT/Å, b of the pairs that attract (the model's "1.0")
 SEPARATION = 30.0
 TEMPERATURE = 310.0  # K
 TIMESTEP = 0.050  # ps
+#: The steps (ps) a system is walked up through to it, a tenth and a third
+#: (boonza.md.warm_up): a lattice is not a membrane yet.
+WARM_UP = (0.1 * TIMESTEP, 0.3 * TIMESTEP)
 FRICTION = 0.01  # 1/ps: a Langevin thermostat with a time of 100 ps
 AREA_PER_LIPID = 64.0  # Å², what a leaflet is laid at before it finds its own
 #: The system properties :func:`build` records: the temperature its kT were turned into
@@ -883,31 +886,3 @@ def simulation(system: System, temperature: float = TEMPERATURE, timestep: float
     sim, _ = create_simulation(top, omm, integrator, platform, "mixed")
     sim.context.setPositions(pos)
     return sim
-
-
-def start(sim, temperature: float = TEMPERATURE, seed: int = 0, tolerance: float = 10.0,
-          iterations: int = 5000, warm_up: int = 1000) -> None:  # fmt: skip
-    """Minimize, give velocities, and step up to the simulation's own step by way of a
-    tenth and a third of it, ``warm_up`` steps each: a lattice is not a membrane yet."""
-    import openmm.unit as u
-
-    sim.minimizeEnergy(tolerance=tolerance, maxIterations=iterations)
-    sim.context.setVelocitiesToTemperature(temperature * u.kelvin, seed + 1)
-    dt = sim.integrator.getStepSize()
-    for part in (0.1, 0.3):
-        sim.integrator.setStepSize(dt * part)
-        sim.step(warm_up)
-    sim.integrator.setStepSize(dt)
-
-
-def state(sim, system: System | None = None):
-    """(positions Å, cell Å) of a simulation now; with ``system``, put into it too."""
-    import openmm.unit as u
-
-    st = sim.context.getState(getPositions=True)
-    xyz = st.getPositions(asNumpy=True).value_in_unit(u.angstrom)
-    cell = np.array(st.getPeriodicBoxVectors().value_in_unit(u.angstrom))
-    if system is not None:
-        system.positions = xyz
-        system.cell = cell
-    return xyz, cell

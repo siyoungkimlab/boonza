@@ -550,18 +550,20 @@ def run_workflow(args, log=print) -> None:
             simulation.minimizeEnergy()
             simulation.context.setVelocitiesToTemperature(args.temperature * unit.kelvin, args.seed)
         elif getattr(args, "model", "aa") == "gm":  # the model's own: a lattice is not a membrane
-            from ..grimemadsen import start
+            from ..grimemadsen import WARM_UP
+            from .warmup import warm_up
 
             log("Minimizing, then stepping up to "
                 f"{args.integration_fs:g} fs (a tenth and a third of it first)...")  # fmt: skip
-            start(simulation, temperature=args.temperature, seed=args.seed)
+            warm_up(simulation, args.temperature, WARM_UP, seed=args.seed + 1)
         else:  # a 20 fs step straight from a minimum blows up: walk it up first
-            from ..martini import equilibrate
+            from ..martini import WARM_UP
+            from .warmup import warm_up
 
             log("Minimizing, then stepping up to "
                 f"{args.integration_fs:g} fs (2, 5, 10 fs)...")  # fmt: skip
-            equilibrate(simulation, temperature=args.temperature,
-                        timestep=args.integration_fs / 1000.0, seed=args.seed or 1)  # fmt: skip
+            warm_up(simulation, args.temperature, WARM_UP, steps=2000, tolerance=1.0,
+                    iterations=20000, seed=args.seed or 1)  # fmt: skip
         simulation.reporters.append(
             app.DCDReporter(str(paths.equilibration_dcd), n["equilibration_report_interval_ns"])
         )

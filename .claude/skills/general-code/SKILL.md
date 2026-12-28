@@ -19,12 +19,13 @@ the next model writes its own. boonza has paid for that:
 * A membrane-depth measure (where a molecule sits between the leaflets) was
   written by hand in a run's own analysis script, and again for the GrimeMadsen
   diacylglycerol checks. It is `boonza.leaflet_depth`.
-* Still twice: the warm-up after minimizing (`martini.equilibrate`, 2-5-10 fs
-  before 20; `grimemadsen.start`, a tenth and a third of the step), the
-  disulfide finder (`sirah.build.disulfide_pairs`; a distance rule inside
-  `martini/build.py`), and two plain helpers in model modules
-  (`martini.in_the_box`, a periodic wrap; `grimemadsen.state`, a simulation's
-  positions and cell).
+* The warm-up after minimizing was written twice (`martini.equilibrate`, 2, 5
+  and 10 fs before 20; `grimemadsen.start`, a tenth and a third of the step); it
+  is `boonza.md.warm_up` now, each model keeping only its `WARM_UP` steps.
+  `martini.in_the_box` wrapped molecules into the box as `boonza.Glue` already
+  did, and is gone; `grimemadsen.state` is `boonza.omm.state`.
+* Still twice: the disulfide finder (`sirah.build.disulfide_pairs`; a distance
+  rule inside `martini/build.py`, which must keep martinize2's rules).
 
 ## Where things go
 
