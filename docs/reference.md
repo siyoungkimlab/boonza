@@ -524,14 +524,17 @@ It is a sequence -- ``found[0]`` is the largest cluster, ``found[1]`` the second
 are theirs in that order, ``unclustered`` the molecules (residue indices) that are
 in no cluster, and ``total`` all the molecules clustered.
 
-### `class boonza.analysis.Cluster(residues: 'np.ndarray', atoms: 'np.ndarray', xyz: 'np.ndarray', total: 'int') -> None`
+### `class boonza.analysis.Cluster(residues: 'np.ndarray', atoms: 'np.ndarray', xyz: 'np.ndarray', total: 'int', wraps: 'np.ndarray' = <factory>) -> None`
 
 Molecules that are together: which, where, and what shape they make.
 
 ``residues`` are the molecules (residue indices of the system) and ``atoms`` their
 beads, with ``xyz`` (Å) the beads' positions made whole, so that a cluster lying
 across the edge of the box is in one piece.  ``total`` is how many molecules of
-its kind the system has.
+its kind the system has.  ``wraps`` says along which of the box's three vectors
+the cluster reaches round to its own image -- an oil layer that spans a membrane's
+box wraps x and y, a lens wraps nothing -- and so has no edge there; its ``xyz``
+is then one turn of it unrolled, and its shape that turn's.
 
 ## RDKit
 

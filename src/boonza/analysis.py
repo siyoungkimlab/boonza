@@ -24,7 +24,7 @@ Lengths are in Å and areas in Å^2.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -536,12 +536,16 @@ class Cluster:
     ``residues`` are the molecules (residue indices of the system) and ``atoms`` their
     beads, with ``xyz`` (Å) the beads' positions made whole, so that a cluster lying
     across the edge of the box is in one piece.  ``total`` is how many molecules of
-    its kind the system has."""
+    its kind the system has.  ``wraps`` says along which of the box's three vectors
+    the cluster reaches round to its own image -- an oil layer that spans a membrane's
+    box wraps x and y, a lens wraps nothing -- and so has no edge there; its ``xyz``
+    is then one turn of it unrolled, and its shape that turn's."""
 
     residues: np.ndarray
     atoms: np.ndarray
     xyz: np.ndarray
     total: int
+    wraps: np.ndarray = field(default_factory=lambda: np.zeros(3, bool))
 
     @property
     def size(self) -> int:
@@ -735,6 +739,7 @@ def _clusters(system, ids, xyz, cell, cutoff: float, minimum: int, weights=None)
     if n == 0:
         return Clusters([], [], 0)
     periodic = bool(cell.any())
+    inverse = np.linalg.inv(cell) if periodic else None
     residue = np.asarray(system.atoms["residue"])
     every, starts, counts = np.unique(residue, return_index=True, return_counts=True)
     where = np.searchsorted(every, which)
@@ -747,13 +752,18 @@ def _clusters(system, ids, xyz, cell, cutoff: float, minimum: int, weights=None)
     for label in np.flatnonzero(np.bincount(labels) >= max(int(minimum), 1)):
         members = np.flatnonzero(labels == label)
         order, before = breadth_first_order(graph, members[0], directed=False)
-        whole = {int(order[0]): centre[order[0]]}
+        whole = centre.copy()
         for k in order[1:].tolist():  # each centre from the one it was reached from
-            whole[k] = whole[int(before[k])] + nearest(centre[k] - centre[before[k]])
+            whole[k] = whole[before[k]] + nearest(centre[k] - centre[before[k]])
+        wraps = np.zeros(3, bool)
+        if periodic:  # a pair the tree did not join, an image apart once made whole
+            a, b = i[labels[i] == label], j[labels[i] == label]
+            wraps = np.round((whole[b] - whole[a] - nearest(centre[b] - centre[a])) @ inverse)
+            wraps = wraps.any(0)
         atoms = np.concatenate([np.arange(starts[k], starts[k] + counts[k]) for k in members])
-        at = np.concatenate([np.repeat(whole[int(k)][None], counts[k], 0) for k in members])
+        at = np.concatenate([np.repeat(whole[k][None], counts[k], 0) for k in members])
         own = np.concatenate([np.repeat(centre[k][None], counts[k], 0) for k in members])
-        found.append(Cluster(which[members], atoms, at + nearest(xyz[atoms] - own), n))
+        found.append(Cluster(which[members], atoms, at + nearest(xyz[atoms] - own), n, wraps))
     found.sort(key=lambda c: -c.size)
     taken = np.concatenate([c.residues for c in found]) if found else np.zeros(0, np.int64)
     return Clusters(found, np.setdiff1d(which, taken), n)
