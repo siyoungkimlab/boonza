@@ -43,7 +43,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # Ubuntu alone: GitHub's macOS arm64 runners have been short of capacity
+        # since November 2026, and a job that gets none is cancelled after 15
+        # minutes with nothing run.  macOS is where the tests run by hand.
+        os: [ubuntu-latest]
         # the oldest supported Python and the newest
         python-version: ["3.11", "3.13"]
     steps:
