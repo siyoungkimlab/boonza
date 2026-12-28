@@ -52,8 +52,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import analysis
-from .analysis import MN_PER_M, Cluster, Clusters, area_derivative  # noqa: F401 - as before
+from .analysis import MN_PER_M, area_derivative  # noqa: F401 - gm.area_derivative, as before
 from .membrane import Lipid, lay, sphere_points
 from .system import System
 
@@ -912,24 +911,3 @@ def state(sim, system: System | None = None):
         system.positions = xyz
         system.cell = cell
     return xyz, cell
-
-
-# ---------------------------------------------------------------------------
-# measuring
-
-
-def clusters(system: System, positions=None, cell=None, name: str = "TG",
-             cutoff: float = 20.0, minimum: int = 2) -> Clusters:  # fmt: skip
-    """Every cluster of the ``name`` molecules by their first beads (a triglyceride's
-    glycerol), largest first, and the molecules in none: :func:`boonza.clusters` of
-    ``"resname TG and name G"``, for any molecule of the model, shares out of all of
-    them.
-
-        found = gm.clusters(s)
-        found[0].size, found[0].share     # the largest: molecules, and out of all TG
-        found.sizes                       # every cluster's size, largest first
-    """
-    residue = np.asarray(system.atoms["residue"])
-    _, first = np.unique(residue, return_index=True)
-    first = first[np.asarray(system.residues["name"])[residue[first]] == name]
-    return analysis.clusters(system, first, positions, cell, cutoff=cutoff, minimum=minimum)

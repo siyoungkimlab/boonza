@@ -50,7 +50,7 @@ SECTIONS = [
     ("GrimeMadsen lipids", ["grimemadsen.bilayer", "grimemadsen.vesicle", "grimemadsen.tube",
                             "grimemadsen.bulk", "grimemadsen.build", "grimemadsen.simulation",
                             "grimemadsen.start", "grimemadsen.state", "grimemadsen.temperature_of",
-                            "grimemadsen.clusters", "grimemadsen.model_for",
+                            "grimemadsen.model_for",
                             "grimemadsen.templates", "grimemadsen.forcefield",
                             "grimemadsen.Model.pair", "grimemadsen.Model.add_lipid",
                             "grimemadsen.seipin", "grimemadsen.Protein", "grimemadsen.henm",

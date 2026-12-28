@@ -639,35 +639,58 @@ class Clusters:
         return self.size(k) / self.total if self.total else 0.0
 
 
-def clusters(system, sel, positions=None, cell=None, *, cutoff: float,
-             minimum: int = 2) -> Clusters:  # fmt: skip
-    """Every cluster of the molecules ``sel`` picks, largest first, and those in none.
+def clusters(system, sel, positions=None, *, cutoff: float, minimum: int = 2, weights=None):
+    """Every cluster of the molecules ``sel`` picks, largest first, and those in none:
+    a :class:`Clusters` for a frame, a list of them for frames.
 
     Each molecule stands at the centre of its atoms in ``sel``, made whole across the
     box -- ``"resname TO and name GL1 GL2 GL3"`` is a Martini triolein's glycerol,
-    ``"resname TG and name G"`` a GrimeMadsen triglyceride's -- and two molecules are
-    together when those centres are within ``cutoff`` Å, across the box's edges too.
+    ``"resname TG and name G"`` a GrimeMadsen triglyceride's, ``"resname TO"`` with
+    ``weights="mass"`` a triolein's centre of mass -- and two molecules are together
+    when those centres are within ``cutoff`` Å, across the box's edges too.
+    ``weights``: as :func:`radius_of_gyration` takes them; None, the default, weighs
+    the atoms alike.
     A cluster is everything joined that way that has ``minimum`` molecules at least;
-    what is left is ``unclustered``.  ``sel`` is a selection, an AtomSel or atom
-    indices, so a frame's own choice (the molecules between a membrane's leaflets,
-    say) is a list of indices.  ``total``, and so every share, counts the molecules
-    ``sel`` picks.  ``positions`` and ``cell`` (Å) are a frame of a run, the system's
-    own by default.
+    what is left is ``unclustered``.  ``total``, and so every share, counts the
+    molecules ``sel`` picks.  ``sel`` is a selection, an AtomSel or atom indices, so
+    a frame's own choice (the molecules between a membrane's leaflets, say) is a list
+    of indices.  ``cutoff`` has no default: it is the model's.
 
-        found = boonza.clusters(s, "resname TO and name GL1 GL2 GL3", cutoff=12.0)
-        found[0].size, found[0].share     # the largest: molecules, and out of all picked
-        found[0].anisotropy               # its shape: 0 a ball, 1/4 a disc, 1 a line
-        found.sizes                       # every cluster's size, largest first
-        len(found.unclustered)            # the molecules in none
+    ``positions``: every frame of the system's trajectory when it was loaded with
+    one, else its own positions; or a trajectory, a Frames block or an (nframes,
+    natoms, 3) array, each frame with its box (the system's cell for an array); or
+    one Frame, or one (natoms, 3) array.  One frame gives its Clusters, frames a list.
+
+        s = boonza.load("solvated.dms", "trajectory.dcd")
+        each = boonza.clusters(s, "resname TO and name GL1 GL2 GL3", cutoff=12.0)
+        [c.share() for c in each]         # the largest cluster's share, frame by frame
+        found = each[-1]
+        found[0].size, found[0].anisotropy, found.sizes, len(found.unclustered)
     """
+    ids = _ids(system, sel)
+    w = _weights(system, ids, weights) if len(ids) else None
+    if positions is None:
+        positions = system.trajectory if system.trajectory is not None else system.positions
+    if hasattr(positions, "chunks"):  # a trajectory, read a block at a time
+        return [_clusters(system, ids, f.positions, f.box, cutoff, minimum, w)
+                for block in positions.chunks() for f in block]  # fmt: skip
+    one = hasattr(positions, "box") or np.ndim(getattr(positions, "positions", positions)) == 2
+    xyz, boxes = _frames(system, positions, system.cell)
+    found = [_clusters(system, ids, x, b, cutoff, minimum, w)
+             for x, b in zip(xyz, boxes, strict=True)]  # fmt: skip
+    return found[0] if one else found
+
+
+def _clusters(system, ids, xyz, cell, cutoff: float, minimum: int, weights=None) -> Clusters:
+    """:func:`clusters` of one frame: ``ids`` the atoms picked, ``cell`` its box or None,
+    ``weights`` theirs (None: alike)."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import breadth_first_order, connected_components
 
     from .spatial import pairs_within
 
-    ids = _ids(system, sel)
-    xyz = np.asarray(system.positions if positions is None else positions, float)
-    cell = np.asarray(system.cell if cell is None else cell, float)
+    xyz = np.asarray(xyz, float)
+    cell = np.zeros((3, 3)) if cell is None else np.asarray(cell, float)
     residue = np.asarray(system.atoms["residue"])
     which, index = np.unique(residue[ids], return_inverse=True)  # the molecules picked
     n = len(which)
@@ -679,11 +702,13 @@ def clusters(system, sel, positions=None, cell=None, *, cutoff: float,
     def nearest(d):  # a displacement, to the nearest image
         return d - np.round(d @ inverse) @ cell if periodic else d
 
-    _, first, picked = np.unique(index, return_index=True, return_counts=True)
+    _, first = np.unique(index, return_index=True)
+    w = np.ones(len(ids)) if weights is None else np.asarray(weights, float)
     anchor = xyz[ids[first]]
-    d = nearest(xyz[ids] - anchor[index])
+    d = nearest(xyz[ids] - anchor[index]) * w[:, None]
+    mass = np.bincount(index, w, n)
     centre = (
-        anchor + np.stack([np.bincount(index, d[:, k], n) for k in range(3)], 1) / picked[:, None]
+        anchor + np.stack([np.bincount(index, d[:, k], n) for k in range(3)], 1) / mass[:, None]
     )
     every, starts, counts = np.unique(residue, return_index=True, return_counts=True)
     where = np.searchsorted(every, which)

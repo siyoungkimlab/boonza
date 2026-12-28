@@ -177,11 +177,13 @@ at that one only: its default is 298 K where the builders' is 310 K, so build at
 
 ## Clusters
 
-`gm.clusters` finds every cluster of a kind of molecule (triglyceride by default),
+`boonza.clusters` ([Analysis](analysis.md#clusters)) finds every cluster of the
+molecules a selection picks -- here the triglyceride, by its glycerol bead `G` --
 largest first, and what is in none of them:
 
 ```python
-found = gm.clusters(s)  # or gm.clusters(s, positions=xyz, cell=cell)
+found = boonza.clusters(s, "resname TG and name G", cutoff=20.0)  # s's own positions
+each = boonza.clusters(s, "resname TG and name G", frames, cutoff=20.0)  # one per frame
 found[0].size, found[0].share  # the largest: molecules, and out of all TG
 found[1].size  # the second largest
 found.sizes  # every cluster's size, largest first
@@ -190,11 +192,9 @@ len(found.unclustered), found.unclustered_share  # the TG in no cluster
 found[0].anisotropy, found[0].radii  # its shape
 ```
 
-Two molecules are together when their first beads (a triglyceride's glycerol) are
-within `cutoff` (20 Å), through the box's edges too, and a cluster is everything
-joined that way with `minimum` molecules at least (2); the rest is `unclustered`.
-It is `boonza.clusters(s, "resname TG and name G", cutoff=20.0)`, which works for any
-model and any selection ([Analysis](analysis.md#clusters)).
+Two molecules are together when their glycerols are within `cutoff` (20 Å, two
+and a half beads), through the box's edges too, and a cluster is everything joined
+that way with `minimum` molecules at least (2); the rest is `unclustered`.
 The largest cluster's `share` is how far nucleation has gone, and `found.share(k)`
 gives it for the k-th largest without failing where there is none, which is what a
 plot against time wants.
