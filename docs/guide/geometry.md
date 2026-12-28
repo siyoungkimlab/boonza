@@ -46,7 +46,10 @@ Each frame goes through four steps:
 2. The molecules in each `glue` group move to the periodic images that bring
    them jointly closest.
 3. Everything else is wrapped into the box around `center`, or into the
-   primary cell.
+   primary cell. A `center` of more than 64 molecules (a slab, a membrane, a
+   droplet: `center="resname TG"`) is put in the middle of the box instead, every
+   molecule wrapped around it, as `gmx trjconv -pbc mol -center` does; along an
+   axis it fills, as a slab fills x and y, it is only wrapped.
 4. The `fit` atoms are superposed onto `reference`, the first frame by
    default. The box rotates with them, and `fix.rmsd` holds the fit's RMSD.
 

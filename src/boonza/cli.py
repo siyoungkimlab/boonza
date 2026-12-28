@@ -2191,7 +2191,9 @@ def _parser() -> argparse.ArgumentParser:
                    "lipid).  A modified residue of a chain is protein to nobody and "
                    "becomes the ligand on its own: name the real one, e.g. 'chain "
                    "P'")  # fmt: skip
-    q.add_argument("--center", help="wrap the box around these atoms")
+    q.add_argument("--center", help="wrap the box around these atoms; a slab or a "
+                   "membrane (many molecules) is put in the middle of the box, every "
+                   "molecule whole and wrapped around it")  # fmt: skip
     q.add_argument("--glue", help="keep the molecules touching these atoms together "
                    "across the box, however the frame wrapped them (e.g. 'protein'): "
                    "they move to the periodic images that bring them jointly "
