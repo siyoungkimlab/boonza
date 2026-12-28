@@ -15,6 +15,7 @@ and cell by default) and follows a reference implementation exactly:
 * ``pca``: MDAnalysis PCA (alignment to the first frame, same variances and components)
 * ``block_average``: Flyvbjerg-Petersen blocking, the standard error of a correlated series
 * ``area_derivative``: dU/dA at constant volume, whose average is a surface tension
+* ``clusters``: the molecules a selection picks, joined when near, as a droplet nucleates
 
 Lengths are in Å and areas in Å^2.
 """
@@ -525,3 +526,208 @@ def area_derivative(sim, epsilon: float = 1e-3, molecules: bool | None = None) -
     ctx.setPositions(pos)
     area = float(np.linalg.norm(np.cross(box[0], box[1]))) * 100.0  # Å²
     return (energy[0] - energy[1]) / (2 * epsilon * area)
+
+
+@dataclass(frozen=True, eq=False)
+class Cluster:
+    """Molecules that are together: which, where, and what shape they make.
+
+    ``residues`` are the molecules (residue indices of the system) and ``atoms`` their
+    beads, with ``xyz`` (Å) the beads' positions made whole, so that a cluster lying
+    across the edge of the box is in one piece.  ``total`` is how many molecules of
+    its kind the system has."""
+
+    residues: np.ndarray
+    atoms: np.ndarray
+    xyz: np.ndarray
+    total: int
+
+    @property
+    def size(self) -> int:
+        """How many molecules."""
+        return len(self.residues)
+
+    @property
+    def share(self) -> float:
+        """Its molecules out of all of their kind: the largest cluster's is how far
+        nucleation has gone."""
+        return self.size / self.total
+
+    @property
+    def center(self) -> np.ndarray:
+        return self.xyz.mean(0)
+
+    @property
+    def gyration(self) -> np.ndarray:
+        """The gyration tensor's three eigenvalues (Å²), largest first."""
+        d = self.xyz - self.center
+        return np.linalg.eigvalsh(d.T @ d / len(d))[::-1].clip(min=0.0)
+
+    @property
+    def radii(self) -> np.ndarray:
+        """Its extent along its three principal axes (Å), longest first: the root mean
+        square distance of its beads from the centre, along each."""
+        return np.sqrt(self.gyration)
+
+    @property
+    def radius_of_gyration(self) -> float:
+        return float(np.sqrt(self.gyration.sum()))
+
+    @property
+    def anisotropy(self) -> float:
+        """The relative shape anisotropy, kappa² = 1 - 3 (l1 l2 + l2 l3 + l3 l1) /
+        (l1 + l2 + l3)² of the gyration tensor's eigenvalues: 0 for a ball, 1/4 for a
+        flat disc, 1 for a line."""
+        a, b, c = self.gyration
+        return float(1 - 3 * (a * b + b * c + c * a) / (a + b + c) ** 2) if a > 0 else 0.0
+
+
+class Clusters:
+    """What :func:`clusters` finds: the clusters, largest first, and what is in none.
+
+    It is a sequence -- ``found[0]`` is the largest cluster, ``found[1]`` the second,
+    ``len(found)`` how many there are -- of :class:`Cluster`.  ``sizes`` and ``shares``
+    are theirs in that order, ``unclustered`` the molecules (residue indices) that are
+    in no cluster, and ``total`` all the molecules clustered."""
+
+    def __init__(self, found, unclustered, total: int):
+        self._found = tuple(found)
+        self.unclustered = np.asarray(unclustered, np.int64)
+        self.total = int(total)
+
+    def __len__(self) -> int:
+        return len(self._found)
+
+    def __getitem__(self, k):
+        return self._found[k]
+
+    def __iter__(self):
+        return iter(self._found)
+
+    def __repr__(self) -> str:
+        return (f"Clusters(sizes={self.sizes.tolist()}, unclustered={len(self.unclustered)}, "
+                f"total={self.total})")  # fmt: skip
+
+    @property
+    def sizes(self) -> np.ndarray:
+        """Molecules in each cluster, largest first."""
+        return np.array([c.size for c in self._found], np.int64)
+
+    @property
+    def shares(self) -> np.ndarray:
+        """Each cluster's molecules out of all of the kind."""
+        return self.sizes / self.total if self.total else np.zeros(0)
+
+    @property
+    def clustered(self) -> int:
+        """Molecules that are in some cluster."""
+        return int(self.sizes.sum())
+
+    @property
+    def unclustered_share(self) -> float:
+        """The molecules in no cluster out of all of the kind: what is still dissolved."""
+        return len(self.unclustered) / self.total if self.total else 0.0
+
+    def size(self, k: int) -> int:
+        """Molecules in the k-th largest cluster, 0 where there are fewer clusters: a
+        number to plot against time whatever a frame holds."""
+        return self._found[k].size if 0 <= k < len(self._found) else 0
+
+    def share(self, k: int = 0) -> float:
+        """The k-th largest cluster's share of the kind, 0 where there is none; the
+        largest's (k = 0) is how far nucleation has gone."""
+        return self.size(k) / self.total if self.total else 0.0
+
+
+def clusters(system, sel, positions=None, *, cutoff: float, minimum: int = 2, weights=None):
+    """Every cluster of the molecules ``sel`` picks, largest first, and those in none:
+    a :class:`Clusters` for a frame, a list of them for frames.
+
+    Each molecule stands at the centre of its atoms in ``sel``, made whole across the
+    box -- ``"resname TO and name GL1 GL2 GL3"`` is a Martini triolein's glycerol,
+    ``"resname TG and name G"`` a GrimeMadsen triglyceride's, ``"resname TO"`` with
+    ``weights="mass"`` a triolein's centre of mass -- and two molecules are together
+    when those centres are within ``cutoff`` Å, across the box's edges too.
+    ``weights``: as :func:`radius_of_gyration` takes them; None, the default, weighs
+    the atoms alike.
+    A cluster is everything joined that way that has ``minimum`` molecules at least;
+    what is left is ``unclustered``.  ``total``, and so every share, counts the
+    molecules ``sel`` picks.  ``sel`` is a selection, an AtomSel or atom indices, so
+    a frame's own choice (the molecules between a membrane's leaflets, say) is a list
+    of indices.  ``cutoff`` has no default: it is the model's.
+
+    ``positions``: every frame of the system's trajectory when it was loaded with
+    one, else its own positions; or a trajectory, a Frames block or an (nframes,
+    natoms, 3) array, each frame with its box (the system's cell for an array); or
+    one Frame, or one (natoms, 3) array.  One frame gives its Clusters, frames a list.
+
+        s = boonza.load("solvated.dms", "trajectory.dcd")
+        each = boonza.clusters(s, "resname TO and name GL1 GL2 GL3", cutoff=12.0)
+        [c.share() for c in each]         # the largest cluster's share, frame by frame
+        found = each[-1]
+        found[0].size, found[0].anisotropy, found.sizes, len(found.unclustered)
+    """
+    ids = _ids(system, sel)
+    w = _weights(system, ids, weights) if len(ids) else None
+    if positions is None:
+        positions = system.trajectory if system.trajectory is not None else system.positions
+    if hasattr(positions, "chunks"):  # a trajectory, read a block at a time
+        return [_clusters(system, ids, f.positions, f.box, cutoff, minimum, w)
+                for block in positions.chunks() for f in block]  # fmt: skip
+    one = hasattr(positions, "box") or np.ndim(getattr(positions, "positions", positions)) == 2
+    xyz, boxes = _frames(system, positions, system.cell)
+    found = [_clusters(system, ids, x, b, cutoff, minimum, w)
+             for x, b in zip(xyz, boxes, strict=True)]  # fmt: skip
+    return found[0] if one else found
+
+
+def _clusters(system, ids, xyz, cell, cutoff: float, minimum: int, weights=None) -> Clusters:
+    """:func:`clusters` of one frame: ``ids`` the atoms picked, ``cell`` its box or None,
+    ``weights`` theirs (None: alike)."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import breadth_first_order, connected_components
+
+    from .spatial import pairs_within
+
+    xyz = np.asarray(xyz, float)
+    cell = np.zeros((3, 3)) if cell is None else np.asarray(cell, float)
+    residue = np.asarray(system.atoms["residue"])
+    which, index = np.unique(residue[ids], return_inverse=True)  # the molecules picked
+    n = len(which)
+    if n == 0:
+        return Clusters([], [], 0)
+    periodic = bool(cell.any())
+    inverse = np.linalg.inv(cell) if periodic else None
+
+    def nearest(d):  # a displacement, to the nearest image
+        return d - np.round(d @ inverse) @ cell if periodic else d
+
+    _, first = np.unique(index, return_index=True)
+    w = np.ones(len(ids)) if weights is None else np.asarray(weights, float)
+    anchor = xyz[ids[first]]
+    d = nearest(xyz[ids] - anchor[index]) * w[:, None]
+    mass = np.bincount(index, w, n)
+    centre = (
+        anchor + np.stack([np.bincount(index, d[:, k], n) for k in range(3)], 1) / mass[:, None]
+    )
+    every, starts, counts = np.unique(residue, return_index=True, return_counts=True)
+    where = np.searchsorted(every, which)
+    starts, counts = starts[where], counts[where]  # each picked molecule's atoms
+
+    i, j, _ = pairs_within(centre, cutoff, cell=cell if periodic else None)
+    graph = coo_matrix((np.ones(len(i)), (i, j)), shape=(n, n)).tocsr()
+    _, labels = connected_components(graph, directed=False)
+    found = []
+    for label in np.flatnonzero(np.bincount(labels) >= max(int(minimum), 1)):
+        members = np.flatnonzero(labels == label)
+        order, before = breadth_first_order(graph, members[0], directed=False)
+        whole = {int(order[0]): centre[order[0]]}
+        for k in order[1:].tolist():  # each centre from the one it was reached from
+            whole[k] = whole[int(before[k])] + nearest(centre[k] - centre[before[k]])
+        atoms = np.concatenate([np.arange(starts[k], starts[k] + counts[k]) for k in members])
+        at = np.concatenate([np.repeat(whole[int(k)][None], counts[k], 0) for k in members])
+        own = np.concatenate([np.repeat(centre[k][None], counts[k], 0) for k in members])
+        found.append(Cluster(which[members], atoms, at + nearest(xyz[atoms] - own), n))
+    found.sort(key=lambda c: -c.size)
+    taken = np.concatenate([c.residues for c in found]) if found else np.zeros(0, np.int64)
+    return Clusters(found, np.setdiff1d(which, taken), n)

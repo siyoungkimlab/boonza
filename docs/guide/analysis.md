@@ -211,6 +211,36 @@ their parents, so they are put back; a molecule moved whole keeps them in place.
 `epsilon` is 1e-3: in single precision 1e-4 leaves 0.3 mN/m of rounding in a
 frame of that slab, and from 3e-3 the energy is no longer linear in it.
 
+## Clusters
+
+```python
+s = boonza.load("solvated.dms", "trajectory.dcd")
+each = boonza.clusters(s, "resname TO and name GL1 GL2 GL3", cutoff=12.0)  # every frame
+[c.share() for c in each]  # the largest cluster's share of all the TO, frame by frame
+found = each[-1]
+found[0].size, found[0].anisotropy, found.sizes, len(found.unclustered)
+lenses = boonza.clusters(s, glycerols_between, frame, cutoff=12.0, minimum=10)  # one frame
+lenses.clustered / n_to  # the share of all the TO that is in lenses
+```
+
+Each molecule the selection picks stands at the centre of its atoms in it, made
+whole across the box, and two molecules are together when those centres are within
+`cutoff` Å, through the box's edges too; a cluster is everything joined that way
+with `minimum` molecules at least (2). The centre weighs the atoms alike unless
+`weights="mass"` (or an array) asks for a centre of mass, as `radius_of_gyration`
+does: `boonza.clusters(s, "resname TO", cutoff=15.0, weights="mass")` clusters whole
+triolein by their centres of mass. The clusters come largest first, made whole,
+with their sizes, shares and shapes ([GrimeMadsen lipids](grimemadsen.md#clusters)
+lists them), and shares are out of the molecules picked. `cutoff` has no default,
+since it depends on the model.
+
+Frames come as for the functions above: the system's trajectory when it was loaded
+with one (read a block at a time), else its own positions; or a trajectory, a
+`Frames` block or an array, each frame with its box. One frame gives its
+`Clusters`, frames a list. The selection can be atom indices as well as a string,
+so a frame's own choice works: the glycerols of the molecules between a membrane's
+leaflets, when the leaflets hold enough of them to join into one.
+
 ## Representative poses
 
 ```python

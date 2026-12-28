@@ -7,6 +7,7 @@ import pytest
 
 import boonza
 from boonza import grimemadsen as gm
+from boonza.analysis import Cluster
 
 pytest.importorskip("openmm")
 
@@ -101,7 +102,7 @@ def test_diacylglycerol():
     n_pl, n_dg = (names == "PL").sum(), (names == "DG").sum()
     assert n_pl and n_dg and s.natoms == 4 * n_pl + 3 * n_dg
     assert len(s.table("angle_harm").values("fc")) == 2 * n_pl  # none of them DG's
-    assert gm.clusters(s, name="DG").total == n_dg
+    assert boonza.clusters(s, "resname DG and name G", cutoff=20.0).total == n_dg
 
 
 def test_a_cross_pair_only_pushes():
@@ -230,9 +231,11 @@ def test_a_bilayer_holds_and_has_a_tension_to_measure():
     z = xyz[:, 2].reshape(-1, 4)
     assert np.ptp(z) < 80.0  # still one membrane: no lipid has left it
     assert np.isfinite(gm.area_derivative(sim))
-    none = gm.clusters(s)  # no triglyceride here
+    none = boonza.clusters(s, "resname TG and name G", cutoff=20.0)  # no triglyceride here
     assert len(none) == 0 and none.total == 0 and none.share() == 0.0
-    t = gm.clusters(gm.bulk({"TG": 27}))  # and nothing but, there
+    t = boonza.clusters(
+        gm.bulk({"TG": 27}), "resname TG and name G", cutoff=20.0
+    )  # and nothing but, there
     assert t.sizes.tolist() == [27] and t.share() == 1.0 and len(t.unclustered) == 0
 
 
@@ -282,7 +285,10 @@ def test_a_force_field_of_your_own():
     # exclude=1: its 1-3 pairs meet; the phospholipid's do not
     excluded = {tuple(sorted(p)) for p in s.table("exclusion").atoms.tolist()}
     assert (xl[0], xl[2]) not in excluded and (xl[0], xl[1]) in excluded
-    assert gm.clusters(s, name="XL").total == (np.asarray(s.residues["name"]) == "XL").sum()
+    assert (
+        boonza.clusters(s, "resname XL", cutoff=20.0).total
+        == (np.asarray(s.residues["name"]) == "XL").sum()
+    )
     assert math.isfinite(boonza.openmm_energies(s)["nonbonded"])
     with pytest.raises(ValueError, match="has no PLS"):
         gm.bilayer({"PLS": 1}, model=ff)
@@ -332,13 +338,14 @@ def _lone(model, name, at):
 
 
 def test_clusters_are_all_of_them_largest_first_and_what_is_in_none():
-    """gm.clusters: every cluster with its size, share and shape, and the rest."""
+    """boonza.clusters of triglyceride glycerols: every cluster with its size, share and
+    shape, and the rest."""
     line = [[20.0 + 10.0 * k, 50.0, 50.0] for k in range(6)]  # six in a row, 10 Å apart
     disc = [[200.0 + 12.0 * i, 200.0 + 12.0 * j, 300.0] for i in range(3) for j in range(3)][:5]
     pair = [[395.0, 300.0, 100.0], [5.0, 300.0, 100.0]]  # together across the box's edge
     alone = [[100.0, 300.0, 300.0], [300.0, 100.0, 200.0], [300.0, 300.0, 50.0]]
     s = _lone("wen2025", "TG", [*alone[:1], *pair, *line, *disc, *alone[1:]])
-    found = gm.clusters(s, cutoff=15.0)
+    found = boonza.clusters(s, "resname TG and name G", cutoff=15.0)
     assert found.total == 16 and found.sizes.tolist() == [6, 5, 2] and len(found) == 3
     assert found[0].size == 6 and found[1].size == 5 and found.clustered == 13
     assert found.shares == pytest.approx([6 / 16, 5 / 16, 2 / 16]) and found.share() == 6 / 16
@@ -349,26 +356,52 @@ def test_clusters_are_all_of_them_largest_first_and_what_is_in_none():
     assert np.ptp(found[2].xyz[:, 0]) == pytest.approx(10.0)
     assert found[2].radii[0] < 25.0
     # only heads on a line are a line; with their tails the six are a slab on its edge
-    heads = gm.Cluster(found[0].residues, found[0].atoms[::4], found[0].xyz[::4], 16)
+    heads = Cluster(found[0].residues, found[0].atoms[::4], found[0].xyz[::4], 16)
     assert heads.anisotropy == pytest.approx(1.0) and heads.radii[1:] == pytest.approx([0, 0])
     assert heads.radius_of_gyration == pytest.approx(np.std(10.0 * np.arange(6)))
     assert found[0].radii[0] > found[0].radii[1] > found[0].radii[2] == pytest.approx(0.0)
     # a bigger cutoff joins more, a bigger minimum counts fewer as clusters
-    assert gm.clusters(s, cutoff=5.0).sizes.tolist() == []
-    assert gm.clusters(s, cutoff=15.0, minimum=5).sizes.tolist() == [6, 5]
-    assert len(gm.clusters(s, cutoff=15.0, minimum=5).unclustered) == 5
-    assert gm.clusters(s, cutoff=15.0, minimum=1).sizes.tolist() == [6, 5, 2, 1, 1, 1]
+    assert boonza.clusters(s, "resname TG and name G", cutoff=5.0).sizes.tolist() == []
+    assert boonza.clusters(s, "resname TG and name G", cutoff=15.0, minimum=5).sizes.tolist() == [
+        6,
+        5,
+    ]
+    assert len(boonza.clusters(s, "resname TG and name G", cutoff=15.0, minimum=5).unclustered) == 5
+    assert boonza.clusters(s, "resname TG and name G", cutoff=15.0, minimum=1).sizes.tolist() == [
+        6,
+        5,
+        2,
+        1,
+        1,
+        1,
+    ]
     # a frame of a run in place of the system's own positions
     moved = s.positions.copy()
     moved[:4] += np.array(pair[1]) + [0.0, 8.0, 0.0] - alone[0]  # a lone one, to beside the pair
-    assert gm.clusters(s, positions=moved, cutoff=15.0).sizes.tolist() == [6, 5, 3]
+    assert boonza.clusters(s, "resname TG and name G", moved, cutoff=15.0).sizes.tolist() == [
+        6,
+        5,
+        3,
+    ]
+    # frames give one Clusters each; a molecule stands at the centre of the atoms picked
+    both = boonza.clusters(s, "resname TG and name G", np.stack([s.positions, moved]), cutoff=15.0)
+    assert [c.sizes.tolist() for c in both] == [[6, 5, 2], [6, 5, 3]]
+    assert boonza.clusters(s, "resname TG", cutoff=15.0).sizes.tolist() == [6, 5, 2]  # lying alike
+    assert np.ptp(boonza.clusters(s, "resname TG", cutoff=15.0)[2].xyz[:, 0]) == pytest.approx(10.0)
+    some = boonza.clusters(
+        s, s.select("resname TG and name G").ids[1:6], cutoff=15.0
+    )  # pair, half line
+    assert some.sizes.tolist() == [3, 2] and some.total == 5 and some.unclustered.tolist() == []
+    heavy = boonza.clusters(s, "resname TG", cutoff=15.0, weights="mass")  # centres of mass
+    assert heavy.sizes.tolist() == [6, 5, 2]
+    assert boonza.clusters(s, np.zeros(0, int), cutoff=15.0).total == 0
 
 
 def test_anisotropy_tells_a_ball_a_disc_and_a_line():
     rng = np.random.default_rng(0)
     ball = rng.normal(size=(20000, 3))
     for scale, kappa2 in (([1, 1, 1], 0.0), ([1, 1, 0], 0.25), ([1, 0, 0], 1.0)):
-        c = gm.Cluster(np.arange(1), np.arange(len(ball)), ball * scale, 1)
+        c = Cluster(np.arange(1), np.arange(len(ball)), ball * scale, 1)
         assert c.anisotropy == pytest.approx(kappa2, abs=0.01)
 
 
