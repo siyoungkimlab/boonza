@@ -4,38 +4,8 @@ from __future__ import annotations
 
 from ..md.config import TEMPERATURE
 
-WARM_UP = (0.002, 0.005, 0.010)  # ps
-
-
-def equilibrate(simulation, temperature: float = TEMPERATURE, timestep: float = 0.020,
-                steps: int = 2000, seed: int = 1, tolerance: float = 1.0,
-                iterations: int = 20000, stage=None) -> None:  # fmt: skip
-    """Minimize, give velocities at ``temperature`` (K), and step up to ``timestep`` (ps).
-
-    A 20 fs step straight from a minimum can blow up even where 20 fs is
-    stable afterwards: OpenMM's minimizer stops higher than GROMACS's, and
-    the first large steps meet the strain it leaves.  So after a tight
-    minimization (1 kJ/mol/nm) this runs ``steps`` steps at each of 2, 5 and
-    10 fs before leaving the integrator at ``timestep``, as Martini
-    tutorials do.  The integrator must have a step size to set (Langevin
-    middle, Verlet, ...).  ``tolerance`` (kJ/mol/nm) and ``iterations`` are the
-    minimizer's; ``stage`` is told "minimizing", then "warming up".
-    """
-    import openmm.unit as u
-
-    ctx = simulation.context
-    ctx.computeVirtualSites()
-    if stage is not None:
-        stage("minimizing")
-    simulation.minimizeEnergy(tolerance=tolerance, maxIterations=iterations)
-    if stage is not None:
-        stage("warming up")
-    ctx.setVelocitiesToTemperature(temperature * u.kelvin, seed)
-    integrator = simulation.integrator
-    for dt in (d for d in WARM_UP if d < timestep):
-        integrator.setStepSize(dt * u.picosecond)
-        simulation.step(steps)
-    integrator.setStepSize(timestep * u.picosecond)
+#: The steps (ps) a run is walked up through to its 20 fs (boonza.md.warm_up).
+WARM_UP = (0.002, 0.005, 0.010)
 
 
 #: Steps between the barostat's tries at the box while a membrane just built settles.
@@ -53,23 +23,11 @@ SETTLE_COUPLINGS = ("membrane", "isotropic", None)
 SETTLE_MINIMIZE = (10.0, 5000)
 
 
-def in_the_box(xyz, molecule, corner, lengths):
-    """``xyz`` with each molecule moved, whole, by box lengths until its center is in
-    the box at ``corner``: ``molecule`` numbers the molecule of each atom."""
-    import numpy as np
-
-    _, index = np.unique(molecule, return_inverse=True)
-    count = np.bincount(index)
-    center = np.stack([np.bincount(index, xyz[:, d]) / count for d in range(3)], axis=1)
-    jump = np.floor((center - corner) / lengths) * lengths
-    return xyz - jump[index]
-
-
 def settle(system, nanoseconds: float = 1.0, temperature: float = TEMPERATURE,
            coupling="membrane", corner=None, keep=None, frames: int = 20, seed: int = 0,
            progress=None, stage=None) -> dict:  # fmt: skip
     """A short run of a built Martini ``system`` from where its beads are: minimized,
-    stepped up to 20 fs (:func:`equilibrate`) and run ``nanoseconds`` at
+    stepped up to 20 fs (:func:`boonza.md.warm_up`) and run ``nanoseconds`` at
     ``temperature`` K, at 1 bar under ``coupling`` (:data:`SETTLE_COUPLINGS`), the
     box tried every :data:`SETTLE_BAROSTAT` steps.  It is what lets a membrane off
     its lattice; a real run is ``boonza md``'s.
@@ -88,6 +46,8 @@ def settle(system, nanoseconds: float = 1.0, temperature: float = TEMPERATURE,
     import openmm.app as app
     import openmm.unit as u
 
+    from ..glue import Glue
+    from ..md.warmup import warm_up
     from ..omm import to_openmm
     from . import OPENMM_OPTIONS
 
@@ -113,26 +73,20 @@ def settle(system, nanoseconds: float = 1.0, temperature: float = TEMPERATURE,
     sim.context.setPositions(start / 10.0)
     before = (sim.context.getState(getEnergy=True).getPotentialEnergy()
               .value_in_unit(u.kilojoule_per_mole))  # fmt: skip
-    equilibrate(
-        sim,
-        temperature=temperature,
-        steps=500,
-        seed=int(seed) or 1,
-        tolerance=SETTLE_MINIMIZE[0],
-        iterations=SETTLE_MINIMIZE[1],
-        stage=stage,
-    )
+    warm_up(sim, temperature, WARM_UP, steps=500, seed=int(seed) or 1,
+            tolerance=SETTLE_MINIMIZE[0], iterations=SETTLE_MINIMIZE[1], stage=stage)  # fmt: skip
     if stage is not None:
         stage("running")
     steps = max(1, int(round(nanoseconds * 1000.0 / 0.020)))
     every = max(1, steps // max(1, int(frames)))
     was = np.diag(np.asarray(system.cell, float))
     corner = np.zeros(3) if corner is None else np.asarray(corner, float)
-    molecule = np.asarray(system.fragids)
     keep = np.arange(system.natoms) if keep is None else np.asarray(keep)
+    wrap = Glue(system)  # each molecule whole, its centre in the box
 
     def boxed(xyz, lengths):
-        return in_the_box(xyz, molecule, corner * lengths / was, lengths)
+        at = corner * lengths / was
+        return wrap(xyz - at, np.diag(lengths))[0] + at
 
     shots, energies, done = [(0, boxed(start, was)[keep])], [], 0
     while done < steps:

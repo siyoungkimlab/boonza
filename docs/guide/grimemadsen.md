@@ -10,12 +10,13 @@ gathering into a lens. It runs in OpenMM, and needs nothing else.
 ```python
 import boonza
 from boonza import grimemadsen as gm
+from boonza.md import warm_up
 
 s = gm.bilayer({"PL": 98, "TG": 2}, size=400.0)  # 40 nm square, 2% triglyceride
 sim = gm.simulation(s, coupling="membrane")  # x and y free of tension, z fixed
-gm.start(sim)  # minimize, velocities, and up to 50 fs
+warm_up(sim, gm.TEMPERATURE, gm.WARM_UP)  # minimize, velocities, and up to 50 fs
 sim.step(1_000_000)
-gm.state(sim, s)  # the positions and the box back into s
+boonza.omm.state(sim, s)  # the positions and the box back into s
 boonza.save(s, "membrane.dms")  # with its force field
 ```
 

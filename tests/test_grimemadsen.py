@@ -8,6 +8,7 @@ import pytest
 import boonza
 from boonza import grimemadsen as gm
 from boonza.analysis import Cluster
+from boonza.md import warm_up
 
 pytest.importorskip("openmm")
 
@@ -225,9 +226,9 @@ def test_what_is_built():
 def test_a_bilayer_holds_and_has_a_tension_to_measure():
     s = gm.bilayer({"PL": 1}, size=48.0)
     sim = gm.simulation(s, platform="CPU", seed=3)
-    gm.start(sim, warm_up=100)
+    warm_up(sim, gm.TEMPERATURE, gm.WARM_UP, steps=100)
     sim.step(400)
-    xyz, cell = gm.state(sim, s)
+    xyz, cell = boonza.omm.state(sim, s)
     z = xyz[:, 2].reshape(-1, 4)
     assert np.ptp(z) < 80.0  # still one membrane: no lipid has left it
     assert np.isfinite(gm.area_derivative(sim))
@@ -322,9 +323,9 @@ def test_a_tube_and_its_axial_barostat():
     with pytest.raises(ValueError, match="radius"):
         gm.tube({"PL": 1}, radius=20.0)
     sim = gm.simulation(s, coupling="axial", platform="CPU")
-    gm.start(sim, iterations=200, warm_up=20)
+    warm_up(sim, gm.TEMPERATURE, gm.WARM_UP, steps=20, iterations=200)
     sim.step(600)
-    _, cell = gm.state(sim)
+    _, cell = boonza.omm.state(sim)
     assert cell[0, 0] == lx and cell[1, 1] == ly and cell[2, 2] != lz
     with pytest.raises(ValueError, match="axial"):
         gm.simulation(s, coupling="z")
@@ -497,9 +498,9 @@ def test_seipin_sits_in_a_membrane_and_in_a_vesicle():
                  ["PI", "PT"])  # fmt: skip
     assert abs(s.positions[tm, 2].mean() - mid) < 5.0
     sim = gm.simulation(s, platform="CPU", seed=1)
-    gm.start(sim, iterations=300, warm_up=50)
+    warm_up(sim, gm.TEMPERATURE, gm.WARM_UP, steps=50, iterations=300)
     sim.step(300)
-    xyz, _ = gm.state(sim)
+    xyz, _ = boonza.omm.state(sim)
     ring = np.array([k == "CBE" for k in p.names])
     start, now = s.positions[protein][ring], xyz[protein][ring]
     moved = now - now.mean(0) - (start - start.mean(0))

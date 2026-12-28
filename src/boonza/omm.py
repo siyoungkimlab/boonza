@@ -798,6 +798,20 @@ def _add_cmap(s, omm, mm, add):
     add(f, "torsiontorsion_cmap")
 
 
+def state(sim, system=None):
+    """(positions Å, cell Å) of an OpenMM simulation (or context) now; with ``system``,
+    put into it too."""
+    import openmm.unit as u
+
+    st = getattr(sim, "context", sim).getState(getPositions=True)
+    xyz = st.getPositions(asNumpy=True).value_in_unit(u.angstrom)
+    cell = np.array(st.getPeriodicBoxVectors().value_in_unit(u.angstrom))
+    if system is not None:
+        system.positions = xyz
+        system.cell = cell
+    return xyz, cell
+
+
 def openmm_energies(system, positions=None, platform: str = "Reference", **kwargs) -> dict:
     """Energy of each translated force in kcal/mol (and the total)."""
     mm, _, unit = _omm()

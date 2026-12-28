@@ -14,8 +14,9 @@ import pytest
 
 import boonza
 from boonza.cli import main
-from boonza.martini import OPENMM_OPTIONS, convert_dssp_to_martini, equilibrate, martinize, solvate
+from boonza.martini import OPENMM_OPTIONS, WARM_UP, convert_dssp_to_martini, martinize, solvate
 from boonza.martini.links import match_order
+from boonza.md import warm_up
 
 DATA = Path(__file__).parent / "data"
 REF = DATA / "martini"
@@ -455,10 +456,10 @@ def test_solvated_beads_run(solvated, tmp_path):
     names = np.asarray(s.residues["name"])
     assert (names == "W").sum() == wet.solvent[0][1]
     top, system, pos = boonza.to_openmm(s, **OPENMM_OPTIONS)
-    integrator = mm.LangevinMiddleIntegrator(310, 1.0, 0.002)
+    integrator = mm.LangevinMiddleIntegrator(310, 1.0, 0.020)
     sim = app.Simulation(top, system, integrator, mm.Platform.getPlatformByName("CPU"))
     sim.context.setPositions(pos)
-    equilibrate(sim, steps=10)
+    warm_up(sim, 310, WARM_UP, steps=10, tolerance=1.0, iterations=20000)
     assert integrator.getStepSize().value_in_unit(mm.unit.picosecond) == pytest.approx(0.020)
     sim.step(10)
     assert np.isfinite(sim.context.getState(getEnergy=True).getPotentialEnergy()._value)
@@ -491,11 +492,11 @@ def test_a_martini2_protein_runs_on_its_own_parameters(tmp_path):
              for t in [tuple(int(a) for a in cg.table(name).term(k).atoms)]}  # fmt: skip
     assert rings  # the case is only a case if something is constrained
     top, system, pos = boonza.to_openmm(cg, **OPENMM_OPTIONS)
-    sim = app.Simulation(top, system, mm.LangevinMiddleIntegrator(300, 1.0, 0.002),
+    sim = app.Simulation(top, system, mm.LangevinMiddleIntegrator(300, 1.0, 0.020),
                          mm.Platform.getPlatformByName("CPU"))  # fmt: skip
     sim.context.setPositions(pos)
     sim.minimizeEnergy(maxIterations=50)
-    equilibrate(sim, steps=5)
+    warm_up(sim, 300, WARM_UP, steps=5)
     sim.step(5)
     state = sim.context.getState(getEnergy=True, getPositions=True)
     assert np.isfinite(state.getPotentialEnergy()._value)

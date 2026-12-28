@@ -821,20 +821,21 @@ an 11 Å cutoff and no dispersion correction. `boonza.martini.OPENMM_OPTIONS`
 holds all of these (see [RDKit and OpenMM](bridges.md#martini)). Martini
 runs with a 20 fs time step, but a 20 fs step straight from an energy
 minimum can blow up. OpenMM's minimizer stops higher than GROMACS's, and the
-first large steps meet the strain it leaves. `equilibrate` minimizes, then
-steps up through 2, 5 and 10 fs before 20:
+first large steps meet the strain it leaves. `boonza.md.warm_up` minimizes,
+then steps up through `boonza.martini.WARM_UP` -- 2, 5 and 10 fs -- before 20:
 
 ```python
 import openmm as mm
 import openmm.unit as u
 from openmm import app
-from boonza.martini import equilibrate
+from boonza.martini import WARM_UP
+from boonza.md import warm_up
 
 system.addForce(mm.MonteCarloBarostat(1 * u.bar, 310 * u.kelvin))
 integrator = mm.LangevinMiddleIntegrator(310 * u.kelvin, 1 / u.picosecond, 0.020 * u.picosecond)
 simulation = app.Simulation(topology, system, integrator)
 simulation.context.setPositions(positions)
-equilibrate(simulation, temperature=310)  # minimize, then 2, 5, 10 and 20 fs
+warm_up(simulation, 310, WARM_UP)  # minimize, then 2, 5 and 10 fs before 20
 simulation.step(50_000)  # 1 ns
 ```
 

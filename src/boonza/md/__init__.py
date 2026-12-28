@@ -16,6 +16,7 @@ from .config import (
 )
 from .prepare import build_system, describe_components
 from .run import RunPaths, run_workflow
+from .warmup import warm_up
 
 __all__ = [
     "DEFAULT_FORCEFIELDS",
@@ -25,5 +26,6 @@ __all__ = [
     "describe_components",
     "parse_arguments",
     "run_workflow",
+    "warm_up",
     "write_default_configuration",
 ]

@@ -152,8 +152,9 @@ _SIRAH = {**_CG, "cutoff_nm": 1.2, "elastic": True, "elastic_lower_nm": 0.05}
 #: a Langevin thermostat of 100 ps (0.01/ps, where every other model has 1/ps), and
 #: 0 bar, since nothing in the box presses.  A 50 fs step makes 0.01 ns only 200
 #: steps, so a checkpoint every 1 ns, and an equilibration of 1 ns each way after the
-#: model's own warm-up (boonza.grimemadsen.start).  It is periodic unless asked not to be:
-#: a vesicle has no images to need, and periodic = false runs it in vacuum (run._isolate).
+#: model's own warm-up (boonza.md.warm_up, grimemadsen.WARM_UP).  It is periodic unless
+#: asked not to be: a vesicle has no images to need, and periodic = false runs it in
+#: vacuum (run._isolate).
 _GM = {"integration_fs": 50.0, "friction_per_ps": 0.01, "periodic": True, "pressure": 0.0,
        "solvate": "none",
        "equilibration_ns": 1.0, "equilibration_report_interval_ns": 0.1,
