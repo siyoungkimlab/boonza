@@ -181,7 +181,9 @@ Per-frame periodic fixing; see the module docstring.
 
 ``glue``: selection or list of selections (strings or atom indices); the
 molecules touching each one are kept together.  ``center``: atoms whose
-center the box is wrapped around.  ``fit``: atoms superposed onto
+center the box is wrapped around; when they are more than ``CENTER_GLUE_MAX``
+molecules their periodic center is put in the middle of the box, along each
+axis they do not fill.  ``fit``: atoms superposed onto
 ``reference`` (positions of all atoms or of the fit atoms; the first
 processed frame when None).  ``whole``: atoms to make whole ("all", a
 selection, or None to skip).  ``weights``: "mass" or None for fitting.
@@ -1104,20 +1106,26 @@ Contacts as a fraction of frames, residues down and probes across.
 
 ## GrimeMadsen lipids
 
-### `boonza.grimemadsen.bilayer(upper: 'dict', lower: 'dict | None' = None, size=100.0, area_per_lipid: 'float' = 64.0, height: 'float | None' = None, model: 'str | Model | None' = None, temperature: 'float' = 310.0, angle: 'float | dict | None' = None, seed: 'int' = 0, protein: 'Protein | None' = None, clearance: 'float' = 6.0) -> 'System'`
+### `boonza.grimemadsen.bilayer(upper: 'dict', lower: 'dict | None' = None, size=None, area_per_lipid: 'float' = 64.0, height: 'float | None' = None, model: 'str | Model | None' = None, temperature: 'float' = 310.0, angle: 'float | dict | None' = None, seed: 'int' = 0, protein: 'Protein | None' = None, clearance: 'float' = 6.0, numbers: 'bool' = False) -> 'System'`
 
 A flat bilayer in the xy plane of a box with nothing else in it.
 
 ``upper``/``lower``: molecule name -> share in each leaflet (``lower`` is
 ``upper`` by default); ``TG`` may be one of them, and starts among the lipids as
-one of them.  The membrane is ``size`` Å square (or (x, y)), with the lipids of a
-leaflet on the lattice nearest ``area_per_lipid`` Å² each, and the box is
+one of them.  The membrane is ``size`` Å square (or (x, y); 100 by default), with
+the lipids of a leaflet on the lattice nearest ``area_per_lipid`` Å² each, and the box is
 ``height`` Å tall (the membrane's thickness and 100 Å by default: the model has
 no water, so the height only has to keep the membrane from its own image).
 
 ``protein`` (:func:`seipin`, or a :class:`Protein` of one's own) is put at the
 middle of the membrane, its -z side below, in place of every lipid that has a bead
 within ``clearance`` Å of one of its beads.
+
+``numbers``: ``upper`` and ``lower`` are then how many of each molecule a leaflet
+has, not shares, and ``size`` is left out, as for :func:`boonza.martini.bilayer`:
+the box is the square that the larger leaflet covers at ``area_per_lipid``, on a
+lattice of at least that many sites, and the smaller leaflet starts with room to
+spare.  ``gm.bilayer({"PL": 980, "TG": 20}, numbers=True)`` is a thousand a leaflet.
 
 ### `boonza.grimemadsen.vesicle(outer: 'dict', inner: 'dict | None' = None, radius: 'float' = 200.0, area_per_lipid: 'float' = 64.0, separation: 'float' = 30.0, padding: 'float' = 100.0, model: 'str | Model | None' = None, temperature: 'float' = 310.0, angle: 'float | dict | None' = None, seed: 'int' = 0, protein: 'Protein | None' = None, clearance: 'float' = 6.0) -> 'System'`
 

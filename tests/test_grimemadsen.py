@@ -416,6 +416,24 @@ def test_a_cluster_that_reaches_round_to_its_own_image_wraps_the_box():
     assert wraps(sheet) == [True, True, False]
 
 
+def test_a_bilayer_of_counted_molecules():
+    """numbers=True: upper and lower are counts, as for martini.bilayer -- each leaflet
+    gets exactly what it asks for, and the box is the square the larger one covers."""
+    s = gm.bilayer({"PL": 45, "TG": 5}, {"PL": 40}, numbers=True, temperature=298.0)
+    head = s.positions[s.select("resname PL and name H").ids, 2]
+    glycerol = s.positions[s.select("resname TG and name G").ids, 2]
+    mid = s.positions[s.select("resname PL").ids, 2].mean()
+    assert ((head > mid).sum(), (head < mid).sum()) == (45, 40)
+    assert ((glycerol > mid).sum(), (glycerol < mid).sum()) == (5, 0)
+    assert s.cell[0, 0] == s.cell[1, 1] == pytest.approx(np.sqrt(50 * gm.AREA_PER_LIPID))
+    with pytest.raises(ValueError, match="leave it out"):
+        gm.bilayer({"PL": 10}, numbers=True, size=60.0)
+    with pytest.raises(ValueError, match="whole"):
+        gm.bilayer({"PL": 9.5}, numbers=True)
+    with pytest.raises(ValueError, match="protein"):
+        gm.bilayer({"PL": 100}, numbers=True, protein=gm.seipin())
+
+
 def test_anisotropy_tells_a_ball_a_disc_and_a_line():
     rng = np.random.default_rng(0)
     ball = rng.normal(size=(20000, 3))
