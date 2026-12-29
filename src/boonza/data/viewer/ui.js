@@ -6924,7 +6924,12 @@ export function setupUI(app) {
         app.message(`${what}: drawn whole whatever the planes cut (the orange points in the side view)`);
       };
       const ligands = () => app.shownModels().map(m => [m, app.range(m.topo.natoms).filter(a => m.topo.atoms.class[a] === 1)]).filter(([, ids]) => ids.length);
+      // a residue kept or cut whole by where its centre is (the default), or each atom cut
+      // where a plane crosses it
+      const whole = el("input", { type: "checkbox", checked: app.renderer.byResidue });
+      whole.onchange = () => { app.renderer.byResidue = whole.checked; app.draw(); };
       body.append(cv, info,
+        row(el("label", { title: "off: each atom cut where a plane crosses it" }, whole, " clip whole residues")),
         row(button("No Clipping", reset), button("Slab on Selection", () => {
           // the planes around the selected atoms, 4 A clear of them each side
           const sel = app.selection();

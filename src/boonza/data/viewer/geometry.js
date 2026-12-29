@@ -52,9 +52,9 @@ export function buildScene(models) {
   const layerOf = (alpha, shine, noclip = false) => {
     const key = `${alpha}|${shine}|${noclip}`;
     if (!layers.has(key)) {
-      layers.set(key, { alpha, shine, noclip, s: { center: new Grow(), radius: new Grow(), color: new Grow() },
-                        c: { a: new Grow(), b: new Grow(), radius: new Grow(), color: new Grow() },
-                        l: { position: new Grow(), color: new Grow() },
+      layers.set(key, { alpha, shine, noclip, s: { center: new Grow(), radius: new Grow(), color: new Grow(), clip: new Grow() },
+                        c: { a: new Grow(), b: new Grow(), radius: new Grow(), color: new Grow(), clip: new Grow() },
+                        l: { position: new Grow(), color: new Grow(), clip: new Grow() },
                         m: { position: new Grow(), normal: new Grow(), color: new Grow(), index: new Grow(Uint32Array) } });
     }
     return layers.get(key);
@@ -67,10 +67,10 @@ export function buildScene(models) {
   }
   const out = [...layers.values()].sort((a, b) => b.alpha - a.alpha || a.noclip - b.noclip).map(({ alpha, shine, noclip, s, c, l, m }) => ({
     alpha, shine, noclip,
-    spheres: { center: s.center.array, radius: s.radius.array, color: s.color.array },
-    cylinders: { a: c.a.array, b: c.b.array, radius: c.radius.array, color: c.color.array },
+    spheres: { center: s.center.array, radius: s.radius.array, color: s.color.array, clip: s.clip.array },
+    cylinders: { a: c.a.array, b: c.b.array, radius: c.radius.array, color: c.color.array, clip: c.clip.array },
     mesh: { position: m.position.array, normal: m.normal.array, color: m.color.array, index: m.index.array },
-    lines: { position: l.position.array, color: l.color.array },
+    lines: { position: l.position.array, color: l.color.array, clip: l.clip.array },
   }));
   return { layers: out };
 }
@@ -93,6 +93,14 @@ function addModel({ topo, pos, ss, state, dashes }, s, c, l, m) {
   const C = a => sel[a] ? HIGHLIGHT : [rgb[3 * a], rgb[3 * a + 1], rgb[3 * a + 2]];
   const paint = (out, a) => sel[a] ? out.push3(HIGHLIGHT[0], HIGHLIGHT[1], HIGHLIGHT[2])
     : out.push3(rgb[3 * a], rgb[3 * a + 1], rgb[3 * a + 2]);
+  // each residue's centre, where everything an atom of it draws is clipped (by residue)
+  const nres = topo.residues.trace.length, centre = new Float32Array(3 * nres), many = new Float32Array(nres);
+  for (let a = 0; a < n; a++) {
+    const r = A.residue[a];
+    centre[3 * r] += pos[3 * a]; centre[3 * r + 1] += pos[3 * a + 1]; centre[3 * r + 2] += pos[3 * a + 2]; many[r]++;
+  }
+  for (let r = 0; r < nres; r++) if (many[r]) for (let d = 0; d < 3; d++) centre[3 * r + d] /= many[r];
+  const K = a => { const r = A.residue[a]; return [centre[3 * r], centre[3 * r + 1], centre[3 * r + 2]]; };
 
   // bonds: a line where either end is drawn as lines, a stick where both are sticks
   const bonded = new Uint8Array(n);
@@ -116,11 +124,11 @@ function addModel({ topo, pos, ss, state, dashes }, s, c, l, m) {
       const mid = pv.map((x, d) => (x + ph[d]) / 2);
       bonded[vis] = 1;
       if (style[vis] === LINE || style[vis] === BALLLINE) {
-        segment(l, c, pv, mid, C(vis), topo.cg ? LINE_RADIUS.beads : LINE_RADIUS.atoms);
+        segment(l, c, pv, mid, C(vis), topo.cg ? LINE_RADIUS.beads : LINE_RADIUS.atoms, K(vis));
       } else {
         const r0 = style[vis] === BALLSTICK ? size.bond : size.stick;
         c.a.push(...pv); c.b.push(...mid);
-        c.radius.push(r0); c.color.push(...C(vis));
+        c.radius.push(r0); c.color.push(...C(vis)); c.clip.push(...K(vis));
       }
       continue;
     }
@@ -134,8 +142,8 @@ function addModel({ topo, pos, ss, state, dashes }, s, c, l, m) {
       const r = line ? (topo.cg ? LINE_RADIUS.beads : LINE_RADIUS.atoms) : r0;
       const x0 = pos[3 * i], y0 = pos[3 * i + 1], z0 = pos[3 * i + 2], x1 = pos[3 * j], y1 = pos[3 * j + 1], z1 = pos[3 * j + 2];
       const x = (x0 + x1) / 2, y = (y0 + y1) / 2, z = (z0 + z1) / 2;
-      c.a.push3(x0, y0, z0); c.b.push3(x, y, z); c.radius.push(r); paint(c.color, i);
-      c.a.push3(x, y, z); c.b.push3(x1, y1, z1); c.radius.push(r); paint(c.color, j);
+      c.a.push3(x0, y0, z0); c.b.push3(x, y, z); c.radius.push(r); paint(c.color, i); c.clip.push(...K(i));
+      c.a.push3(x, y, z); c.b.push3(x1, y1, z1); c.radius.push(r); paint(c.color, j); c.clip.push(...K(j));
       continue;
     }
     const pi = P(i), pj = P(j);
@@ -149,12 +157,12 @@ function addModel({ topo, pos, ss, state, dashes }, s, c, l, m) {
       const mid = a0.map((x, d) => (x + b0[d]) / 2);
       if (line) {
         const lr = (topo.cg ? LINE_RADIUS.beads : LINE_RADIUS.atoms) * (order === 1 ? 1 : 0.7);
-        segment(l, c, a0, mid, C(i), lr);
-        segment(l, c, mid, b0, C(j), lr);
+        segment(l, c, a0, mid, C(i), lr, K(i));
+        segment(l, c, mid, b0, C(j), lr, K(j));
       } else {
         const r = r0 * (order === 1 ? 1 : scale);
         c.a.push(...a0, ...mid); c.b.push(...mid, ...b0);
-        c.radius.push(r, r); c.color.push(...C(i), ...C(j));
+        c.radius.push(r, r); c.color.push(...C(i), ...C(j)); c.clip.push(...K(i), ...K(j));
       }
     }
   }
@@ -169,7 +177,7 @@ function addModel({ topo, pos, ss, state, dashes }, s, c, l, m) {
   for (let a = 0; a < n; a++) {
     if (!show[a]) {
       // a hidden atom shows only when selected: a pink ball, or its ribbon turns pink
-      if (sel[a] && !traced[a]) { s.center.push(...P(a)); s.radius.push(size.picked); s.color.push(...HIGHLIGHT); }
+      if (sel[a] && !traced[a]) { s.center.push(...P(a)); s.radius.push(size.picked); s.color.push(...HIGHLIGHT); s.clip.push(...K(a)); }
       continue;
     }
     const st = style[a];
@@ -180,14 +188,14 @@ function addModel({ topo, pos, ss, state, dashes }, s, c, l, m) {
     else if (DETAIL > 1 && bonded[a]) r = topo.cg ? LINE_RADIUS.beads : LINE_RADIUS.atoms;  // a picture's line joints
     if (sel[a]) r = Math.max(r, size.picked);  // a selected atom shows as a pink ball
     if (r > 0) {
-      s.center.push3(pos[3 * a], pos[3 * a + 1], pos[3 * a + 2]); s.radius.push(r); paint(s.color, a);
+      s.center.push3(pos[3 * a], pos[3 * a + 1], pos[3 * a + 2]); s.radius.push(r); paint(s.color, a); s.clip.push(...K(a));
     } else if (!bonded[a]) {
       const p = P(a);
       for (let d = 0; d < 3; d++) {
         const u = [0, 0, 0];
         u[d] = size.cross;
         segment(l, c, [p[0] - u[0], p[1] - u[1], p[2] - u[2]], [p[0] + u[0], p[1] + u[1], p[2] + u[2]], C(a),
-                (topo.cg ? LINE_RADIUS.beads : LINE_RADIUS.atoms));
+                (topo.cg ? LINE_RADIUS.beads : LINE_RADIUS.atoms), K(a));
       }
     }
   }
@@ -208,14 +216,14 @@ function addModel({ topo, pos, ss, state, dashes }, s, c, l, m) {
   if (any) {
     const shape = topo.cg ? CG_SHAPE : state.ribbonStyle === "tube" ? TUBE : SHAPE;
     cartoon(topo, pos, traced, ss, color, m, shape);
-    bases(topo, pos, traced, color, c, m);
+    bases(topo, pos, traced, color, c, m, K);
   }
 }
 
 // a nucleotide's base in its ribbon: a filled slab of each ring, outlined, and a rod
 // from the backbone through the sugar to it, in the residue's colour
 const RINGS = { six: ["N1", "C2", "N3", "C4", "C5", "C6"], five: ["C4", "C5", "N7", "C8", "N9"] };
-function bases(topo, pos, traced, color, c, m) {
+function bases(topo, pos, traced, color, c, m, K) {
   const R = topo.residues, A = topo.atoms;
   const P = a => [pos[3 * a], pos[3 * a + 1], pos[3 * a + 2]];
   for (let r = 0; r < R.trace.length; r++) {
@@ -227,7 +235,7 @@ function bases(topo, pos, traced, color, c, m) {
     const rings = [RINGS.six, ...(named.N9 !== undefined ? [RINGS.five] : [])]
       .map(ring => ring.map(n => named[n])).filter(ring => ring.every(a => a !== undefined));
     if (!rings.length) continue;  // no base atoms (beads, a backbone alone)
-    const rod = (a, b, radius) => { c.a.push(...a); c.b.push(...b); c.radius.push(radius); c.color.push(...col); };
+    const rod = (a, b, radius) => { c.a.push(...a); c.b.push(...b); c.radius.push(radius); c.color.push(...col); c.clip.push(...K(t)); };
     // backbone to sugar to the base's glycosidic nitrogen (purines N9, pyrimidines N1)
     const sugar = named["C1'"], glyco = named.N9 ?? named.N1;
     if (sugar !== undefined && glyco !== undefined) { rod(P(t), P(sugar), 0.32); rod(P(sugar), P(glyco), 0.32); }
@@ -251,11 +259,14 @@ function bases(topo, pos, traced, color, c, m) {
   }
 }
 
-// a line segment of one color: a GL line, or (a picture) a thin cylinder
-function segment(l, c, p, q, color, r) {
-  if (DETAIL > 1) { c.a.push(...p); c.b.push(...q); c.radius.push(r); c.color.push(...color); return; }
+// a line segment of one color: a GL line, or (a picture) a thin cylinder; clipped (by
+// residue) where ``at`` is, its residue's centre, or else where it is itself
+function segment(l, c, p, q, color, r, at = null) {
+  const mid = at || p.map((x, d) => (x + q[d]) / 2);
+  if (DETAIL > 1) { c.a.push(...p); c.b.push(...q); c.radius.push(r); c.color.push(...color); c.clip.push(...mid); return; }
   l.position.push(...p, ...q);
   l.color.push(...color, ...color);
+  if (at) l.clip.push(...at, ...at); else l.clip.push(...p, ...q);
 }
 
 // the side a multiple bond's strands spread to: toward a neighbor of either end

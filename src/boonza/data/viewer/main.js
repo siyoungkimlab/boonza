@@ -1398,13 +1398,16 @@ function boxSticks(layer, ends) {
     longest = Math.max(longest, Math.hypot(ends[k + 3] - ends[k], ends[k + 4] - ends[k + 1], ends[k + 5] - ends[k + 2]));
   const r = Math.min(Math.max(longest / 250, 0.25), 2), bg = renderer.background || [0, 0, 0];
   const ink = bg[0] + bg[1] + bg[2] > 1.5 ? 0.3 : 0.85;
+  const clip = [];  // an edge is clipped (by residue) where its middle is
   for (let k = 0; k < 6 * n; k += 6) {
     a.push(ends[k], ends[k + 1], ends[k + 2]); b.push(ends[k + 3], ends[k + 4], ends[k + 5]);
     radius.push(r); color.push(ink, ink, ink);
+    clip.push((ends[k] + ends[k + 3]) / 2, (ends[k + 1] + ends[k + 4]) / 2, (ends[k + 2] + ends[k + 5]) / 2);
   }
   const more = (old, add) => { const out = new Float32Array(old.length + add.length); out.set(old); out.set(add, old.length); return out; };
   const c = layer.cylinders;
-  layer.cylinders = { a: more(c.a, a), b: more(c.b, b), radius: more(c.radius, radius), color: more(c.color, color) };
+  layer.cylinders = { a: more(c.a, a), b: more(c.b, b), radius: more(c.radius, radius), color: more(c.color, color),
+                      ...(c.clip ? { clip: more(c.clip, clip) } : {}) };
 }
 
 // The clipping planes and the fog reach as far as the scene's radius around the view's
@@ -1806,7 +1809,7 @@ function pageState() {
               ortho: camera.ortho, zclip: camera.zclip, pivot: camera.pivot },
     theme: document.body.className, current: state.current, frame: state.frame, smooth: smoothing(),
     hydrogens: state.hydrogens, contacts: state.contacts, labelMode: state.labelMode, masks: state.masks,
-    fog: renderer.fog, cell: !!state.cell, axes: !!state.axes, membrane: state.membrane, views: state.views,
+    fog: renderer.fog, clipAtoms: !renderer.byResidue, cell: !!state.cell, axes: !!state.axes, membrane: state.membrane, views: state.views,
     meters: state.meters.map(x => ({ m: x.model.index, atoms: x.atoms })), models,
     // each open map's level and look, by its index (the grids are in the session file)
     maps: Object.fromEntries(state.maps.filter(m => !m.closed).map(m =>
@@ -1880,6 +1883,7 @@ async function restorePage(page) {
                          views: page.views || [] });
   app.onViews?.();
   if (page.fog) Object.assign(renderer.fog, page.fog);
+  renderer.byResidue = !page.clipAtoms;
   if (page.theme) app.setTheme?.(page.theme);
   const c = page.camera;
   if (c) Object.assign(camera, { rot: c.rot, center: c.center, distance: c.distance, radius: c.radius,
