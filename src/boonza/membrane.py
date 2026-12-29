@@ -5,8 +5,8 @@ coordinates, the end of its tails at z = 0 and its head up); a leaflet is lattic
 sites, the normal at each and the shares of its lipids; a protein is its particles'
 coordinates.  What a model brings is its own -- the templates, its water and ions,
 its topology and the lengths that are a particle's size -- and it is brought by
-boonza.martini.membrane today, by another model's builder when there is one, so the
-placement, the areas and the shapes are written once.
+boonza.martini.membrane and boonza.grimemadsen, so the placement, the areas, the
+shapes and what each shape is asked for are written once.
 """
 
 from __future__ import annotations
@@ -26,6 +26,88 @@ GOLDEN = np.pi * (3 - np.sqrt(5))  # the golden angle: points spread evenly by i
 ASIDE = 1.5
 APART = 4.0
 SHAPES = ("bilayer", "trilayer", "vesicle", "tube")
+
+
+def membrane(builders, shape: str, upper: dict, lower: dict | None, size, numbers: bool,
+             between: dict | None, separation: float, radius: float, length: float,
+             common: dict):  # fmt: skip
+    """A model's membrane of ``shape`` (:data:`SHAPES`), from its ``builders``: its
+    ``bilayer``, ``vesicle`` and ``tube`` by name.  What each shape takes is checked
+    here, once for every model: ``size`` and ``numbers`` are a flat membrane's,
+    ``between``/``separation`` a trilayer's, ``radius`` a vesicle's and a tube's and
+    ``length`` a tube's, and so is ``spacing`` in ``common``, the rest of which goes to
+    the builder as it is."""
+    if shape not in SHAPES:
+        raise ValueError(f"a membrane is one of {', '.join(SHAPES)}, not {shape!r}")
+    flat = shape in ("bilayer", "trilayer")
+    if numbers and not flat:
+        raise ValueError(f"a {shape} is the size of its radius: its lipids are given as shares, "
+                         "not numbers")  # fmt: skip
+    if between and shape != "trilayer":
+        raise ValueError("lipids between the leaflets make a trilayer: shape = 'trilayer'")
+    if shape == "trilayer":
+        if not between:
+            raise ValueError("a trilayer has neutral lipids between its leaflets: "
+                             "give them, e.g. TO (triolein)")  # fmt: skip
+        common = {**common, "between": between, "separation": float(separation)}
+    if common.get("spacing") is not None and flat:
+        raise ValueError("'spacing' shares a vesicle's or a tube's lipids between its "
+                         "leaflets: a flat membrane's are as many as its area holds")  # fmt: skip
+    if common.get("bound") and not flat:
+        raise ValueError(f"lipids bound to the protein are built into a flat membrane, not a "
+                         f"{shape}")  # fmt: skip
+    if flat:
+        if numbers:  # the lipids are counted out, and the size follows from them
+            common, size = {**common, "numbers": True}, None
+        return builders["bilayer"](upper, lower or None, size=size, **common)
+    if shape == "vesicle":
+        return builders["vesicle"](upper, lower or None, radius=float(radius), **common)
+    return builders["tube"](upper, lower or None, radius=float(radius), length=float(length),
+                            **common)  # fmt: skip
+
+
+def check_between(between: dict | None, separation: float) -> dict:
+    """``between`` as a bilayer takes it, checked against the ``separation`` it fills."""
+    between = between or {}
+    if not between and separation:
+        raise ValueError("'separation' is what 'between' fills: give both, or neither")
+    if between and separation <= 0:
+        raise ValueError("'between' fills the 'separation' between the leaflets: give it, in Å")
+    return between
+
+
+def between_layers(templates, between: dict, volume, lx, ly, mid, separation, core, gap):
+    """Layers of the molecules that fill ``separation`` Å between two leaflets, as
+    :func:`lay` takes leaflets: as many molecules as that volume holds, on lattices
+    stacked through it, the layers pointing up and down in turn.  The model's: ``volume``
+    gives a molecule's Å^3 from its template, ``core`` is :func:`lay`'s and ``gap`` is
+    the room left between one layer and the next."""
+    share = np.array([float(v) for v in between.values()])
+    if (share < 0).any() or share.sum() <= 0:
+        raise ValueError("'between' gives each molecule's share, e.g. {'TO': 1}")
+    share = share / share.sum()
+    each = float(share @ [volume(templates[n]) for n in between])
+    tall = max(float(templates[n].xyz[:, 2].max()) for n in between)
+    if separation < tall:
+        raise ValueError(f"{separation / 10:.1f} nm between the leaflets is less than a "
+                         f"molecule there is long ({tall / 10:.1f} nm): the leaflets need "
+                         "that much between them at least")  # fmt: skip
+    layers = max(1, round(separation / (tall + gap)))
+    thick = separation / layers
+    per_layer = lx * ly * thick / each
+    nx = max(1, round(lx / np.sqrt(lx * ly / per_layer)))
+    ny = max(1, round(per_layer / nx))
+    gx, gy = lx / nx, ly / ny
+    leaves = []
+    for k in range(layers):
+        up = k % 2 == 0
+        low = mid - separation / 2 + k * thick + (thick - tall) / 2  # of the molecules
+        z = low - core if up else low + tall + core
+        sites = np.array([((i + 0.5 + 0.5 * (k % 2)) * gx, (j + 0.25 + 0.5 * (i % 2)) * gy, z)
+                          for i in range(nx) for j in range(ny)])  # fmt: skip
+        normal = np.tile([0.0, 0.0, 1.0 if up else -1.0], (len(sites), 1))
+        leaves.append((sites, normal, between))
+    return leaves
 
 
 @dataclass

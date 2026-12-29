@@ -133,13 +133,25 @@ gm.vesicle({"PLS": 98, "TG": 2}, radius=200.0)  # 40 nm across
 gm.tube({"PL": 1}, radius=150.0, length=200.0)  # a tube along z, 30 nm across
 gm.bilayer({"PL": 90, "DG": 10})  # 10% diacylglycerol
 gm.bilayer({"PL": 980, "TG": 20}, numbers=True)  # counted: a thousand a leaflet
+gm.bilayer({"PL": 200}, numbers=True, between={"TG": 1}, separation=80.0)  # a trilayer
+gm.membrane("vesicle", {"PL": 1}, radius=200.0, spacing=40.0)  # by shape, as Martini's
 gm.bulk({"TG": 512})  # a periodic box of liquid
 gm.build([("PL", xyz4), ("TG", other4)], cell=cell)  # your own coordinates
 ```
 
 Lipids go on a lattice, heads out, as many as `area_per_lipid` allows; a
-vesicle's leaflets are counted on the sphere through the middle of each, so the
-outer one holds more. The box has nothing else in it.
+vesicle's or a tube's leaflets are counted on the surface through the middle of
+each, `spacing` Å apart (`gm.SPACING`, 30, by default), so the outer one holds
+more, and more of it moves lipids from the inner leaflet to the outer. The box
+has nothing else in it.
+
+`between` and `separation` make a trilayer, the model of a lipid droplet's
+surface: the two leaflets `separation` Å apart and the space between them filled
+with the molecules named, as many as it holds at `gm.BEAD_VOLUME` (400 Å³) a bead,
+so 8 nm of triolein under 200 lipids a leaflet is about 630 TG. The box grows by
+`separation`. `gm.membrane(shape, upper, lower, ...)` builds any of the four shapes
+(`bilayer`, `trilayer`, `vesicle`, `tube`) with the arguments of
+`boonza.martini.membrane`, checked the same way: the two share that code.
 
 ## Running
 

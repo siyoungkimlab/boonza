@@ -6,6 +6,7 @@ is flat (:func:`bilayer`), a sphere (:func:`vesicle`) or a cylinder
 from __future__ import annotations
 
 import copy
+import functools
 import os
 from pathlib import Path
 
@@ -26,7 +27,10 @@ from ..membrane import (  # noqa: F401
 )
 from ..membrane import apart as _apart
 from ..membrane import areas as _areas
+from ..membrane import between_layers as _between_layers
+from ..membrane import check_between as _check_between
 from ..membrane import lay as _lay
+from ..membrane import membrane as _membrane
 from ..membrane import sphere_points as _sphere_points
 from ..membrane import turn as _turn
 from .build import Martinized
@@ -356,38 +360,6 @@ def _volume(template) -> float:
     return sum(BEAD_VOLUME.get(t[0], BEAD_VOLUME["R"]) for t in template.types)
 
 
-def _between(templates, between: dict, lx, ly, mid, separation):
-    """Layers of the molecules that fill ``separation`` Å between two leaflets, as
-    :func:`_lay` takes leaflets: as many molecules as that volume holds, on lattices
-    stacked through it, the layers pointing up and down in turn."""
-    share = np.array([float(v) for v in between.values()])
-    if (share < 0).any() or share.sum() <= 0:
-        raise ValueError("'between' gives each molecule's share, e.g. {'TO': 1}")
-    share = share / share.sum()
-    volume = float(share @ [_volume(templates[n]) for n in between])
-    tall = max(float(templates[n].xyz[:, 2].max()) for n in between)
-    if separation < tall:
-        raise ValueError(f"{separation / 10:.1f} nm between the leaflets is less than a "
-                         f"molecule there is long ({tall / 10:.1f} nm): the leaflets need "
-                         "that much between them at least")  # fmt: skip
-    layers = max(1, round(separation / (tall + 4.7)))
-    thick = separation / layers
-    per_layer = lx * ly * thick / volume
-    nx = max(1, round(lx / np.sqrt(lx * ly / per_layer)))
-    ny = max(1, round(per_layer / nx))
-    gx, gy = lx / nx, ly / ny
-    leaves = []
-    for k in range(layers):
-        up = k % 2 == 0
-        low = mid - separation / 2 + k * thick + (thick - tall) / 2  # of the molecules
-        z = low - CORE if up else low + tall + CORE
-        sites = np.array([((i + 0.5 + 0.5 * (k % 2)) * gx, (j + 0.25 + 0.5 * (i % 2)) * gy, z)
-                          for i in range(nx) for j in range(ny)])  # fmt: skip
-        normal = np.tile([0.0, 0.0, 1.0 if up else -1.0], (len(sites), 1))
-        leaves.append((sites, normal, between))
-    return leaves
-
-
 def _flat(local, upper, lower, size, numbers, area_per_lipid, copies, protein_distance,
           reach, lift, overlap) -> dict:  # fmt: skip
     """What a flat membrane comes to before a lipid is placed: its x and y, the lattice,
@@ -449,7 +421,8 @@ def _shared(shares: dict, n: int) -> dict:
 def plan(lipid_itps, shape: str, upper: dict, lower: dict | None = None, *, size=None,
          numbers: bool = False, between: dict | None = None, separation: float = 60.0,
          radius: float = 80.0, length: float = 100.0, area_per_lipid: float = 60.0,
-         points=None, copies: int = 1, protein_distance: float | None = None) -> dict:  # fmt: skip
+         points=None, copies: int = 1, protein_distance: float | None = None,
+         spacing: float | None = None) -> dict:  # fmt: skip
     """What :func:`membrane` would build, without building it: the size, and for each
     leaflet the area the protein covers in it, the area left to the lipids, how many
     lipids that holds and of which kinds.  It is the builder's own arithmetic
@@ -459,7 +432,8 @@ def plan(lipid_itps, shape: str, upper: dict, lower: dict | None = None, *, size
 
     ``points``: the protein's particles (Å) as they will be built -- a coarse-grained
     protein's beads -- in the membrane's frame, z = 0 its midplane (a vesicle's or a
-    tube's surface), one copy.  Areas are Å^2, lengths Å.
+    tube's surface), one copy.  ``spacing``: a vesicle's or a tube's, as they take it.
+    Areas are Å^2, lengths Å.
     """
     if shape not in SHAPES:
         raise ValueError(f"a membrane is one of {', '.join(SHAPES)}, not {shape!r}")
@@ -489,7 +463,7 @@ def plan(lipid_itps, shape: str, upper: dict, lower: dict | None = None, *, size
             raise ValueError(f"a {shape} of these lipids needs a radius of "
                              f"{(reach + LUMEN) / 10:.1f} nm at least")  # fmt: skip
         areas = _areas(local, reach)
-        middle = reach / 2
+        middle = (reach if spacing is None else float(spacing)) / 2
         if shape == "vesicle":
             surfaces = [4 * np.pi * (radius + s * middle) ** 2 for s in (1, -1)]
             sites = [max(1, round(a / area_per_lipid)) for a in surfaces]
@@ -609,14 +583,10 @@ def bilayer(lipid_itps, upper: dict, lower: dict | None = None, size=None,
     topology includes; it does not change how the bilayer is built, which
     reads every bead and bond from ``lipid_itps``.
     """
-    between = between or {}
+    between = _check_between(between, separation)
     bound = {k: [np.asarray(x, float) for x in v] for k, v in (bound or {}).items() if len(v)}
     if bound and protein is None:
         raise ValueError("'bound' lipids are bound to the protein: give it")
-    if not between and separation:
-        raise ValueError("'separation' is what 'between' fills: give both, or neither")
-    if between and separation <= 0:
-        raise ValueError("'between' fills the 'separation' between the leaflets: give it, in Å")
     lower, templates, reach = _start(lipid_itps, upper, lower, protein, martini, copies,
                                      (*between, *bound))  # fmt: skip
     lift = separation / 2
@@ -665,7 +635,8 @@ def bilayer(lipid_itps, upper: dict, lower: dict | None = None, size=None,
 
     leaves = [leaf(per_row_x, per_row_y, 1, upper), leaf(per_row_x, per_row_y, -1, lower)]
     limits = flat["limits"]
-    filling = _between(templates, between, lx, ly, mid, separation) if between else []
+    filling = (_between_layers(templates, between, _volume, lx, ly, mid, separation, CORE, BEAD)
+               if between else [])  # fmt: skip
     shape = {"shape": "bilayer", "size": [float(lx), float(ly)], "overlap": overlap,
              "numbers": bool(numbers)}  # fmt: skip
     if limits is not None:
@@ -694,7 +665,8 @@ def vesicle(lipid_itps, outer: dict, inner: dict | None = None, radius: float = 
             protein: Martinized | None = None, protein_origin: bool = False,
             protein_shift: float = 0.0, martini: int = 3,
             lipid_clash: float = 4.5, seed: int = 0, copies: int = 1,
-            protein_distance: float | None = None) -> Martinized:  # fmt: skip
+            protein_distance: float | None = None,
+            spacing: float | None = None) -> Martinized:  # fmt: skip
     """A Martini vesicle in a cube of water: a bilayer closed on itself.
 
     ``radius`` (Å) is that of the midsurface, where the two leaflets meet.
@@ -702,7 +674,9 @@ def vesicle(lipid_itps, outer: dict, inner: dict | None = None, radius: float = 
     ``upper``/``lower``.  A leaflet's lipids are spread evenly over the
     sphere, as many as ``area_per_lipid`` allows on the surface through the
     middle of that leaflet -- so the outer leaflet holds more lipids than the
-    inner one, by more the smaller the vesicle.  Water fills the cube,
+    inner one, by more the smaller the vesicle.  ``spacing`` Å is how far apart the
+    two middles are (the lipids' length by default): more of it gives the outer
+    leaflet more lipids and the inner fewer.  Water fills the cube,
     ``water`` Å beyond the vesicle on every side, and the vesicle's inside.
 
     ``protein``: as for :func:`bilayer`, with its z the membrane normal and
@@ -725,7 +699,8 @@ def vesicle(lipid_itps, outer: dict, inner: dict | None = None, radius: float = 
     edge = 2 * (radius + out + water)
     cell = np.diag([edge] * 3)
     center = np.full(3, edge / 2)
-    middle = reach / 2  # of a leaflet, from the midsurface: where its area is counted
+    # of a leaflet, from the midsurface: where its area is counted
+    middle = (reach if spacing is None else float(spacing)) / 2
     leaves = []
     for sign, fractions in ((1, outer), (-1, inner)):
         n = max(1, round(4 * np.pi * (radius + sign * middle) ** 2 / area_per_lipid))
@@ -750,15 +725,16 @@ def tube(lipid_itps, outer: dict, inner: dict | None = None, radius: float = 50.
          salt: float = 0.15, protein: Martinized | None = None,
          protein_origin: bool = False, protein_shift: float = 0.0, martini: int = 3,
          lipid_clash: float = 4.5, seed: int = 0, copies: int = 1,
-         protein_distance: float | None = None) -> Martinized:  # fmt: skip
+         protein_distance: float | None = None,
+         spacing: float | None = None) -> Martinized:  # fmt: skip
     """A Martini membrane tube: a bilayer rolled into a cylinder along z.
 
     ``radius`` (Å) is that of the midsurface and ``length`` the box's z, which
     the tube spans, so it is endless through the periodic boundary.
     ``outer``/``inner`` and the count of lipids in each leaflet are as for
     :func:`vesicle`: ``area_per_lipid`` on the surface through the middle of
-    the leaflet.  Water fills the inside of the tube and the box around it,
-    ``water`` Å beyond the lipids in x and y.
+    the leaflet, the middles ``spacing`` Å apart.  Water fills the inside of the
+    tube and the box around it, ``water`` Å beyond the lipids in x and y.
 
     ``protein``: as for :func:`bilayer`, with its z the membrane normal, +z
     the outside and its x along the tube.  ``copies`` wind around the tube,
@@ -777,12 +753,12 @@ def tube(lipid_itps, outer: dict, inner: dict | None = None, radius: float = 50.
     edge = 2 * (radius + out + water)
     cell = np.diag([edge, edge, length])
     axis = np.array([edge / 2, edge / 2, 0.0])
-    middle = reach / 2
-    spacing = np.sqrt(area_per_lipid)
+    middle = (reach if spacing is None else float(spacing)) / 2
+    step = np.sqrt(area_per_lipid)
     leaves = []
     for sign, fractions in ((1, outer), (-1, inner)):
         around = 2 * np.pi * (radius + sign * middle)
-        ring = max(3, round(around / spacing))
+        ring = max(3, round(around / step))
         rows = max(1, round(around * length / area_per_lipid / ring))
         a = np.array([2 * np.pi * (i + 0.5 * (j % 2)) / ring
                       for j in range(rows) for i in range(ring)])  # fmt: skip
@@ -806,7 +782,7 @@ def tube(lipid_itps, outer: dict, inner: dict | None = None, radius: float = 50.
                   for n, c in zip(normals, centers, strict=True)]  # fmt: skip
     return _fill(templates, lipid_itps, leaves, ("outer", "inner"),
                  lambda x: np.hypot(x[:, 0] - axis[0], x[:, 1] - axis[1]) - radius, cell,
-                 protein, placed, _areas(local, reach), salt, martini, lipid_clash, spacing,
+                 protein, placed, _areas(local, reach), salt, martini, lipid_clash, step,
                  seed, {"shape": "tube", "radius": float(radius),
                         "length": float(length)})  # fmt: skip
 
@@ -824,27 +800,7 @@ def membrane(lipid_itps, shape: str, upper: dict, lower: dict | None = None, *, 
     trilayer's, ``radius`` a vesicle's and a tube's and ``length`` a tube's.  The
     rest goes to :func:`bilayer`, :func:`vesicle` or :func:`tube` as it is.  Å.
     """
-    if shape not in SHAPES:
-        raise ValueError(f"a membrane is one of {', '.join(SHAPES)}, not {shape!r}")
-    flat = shape in ("bilayer", "trilayer")
-    if numbers and not flat:
-        raise ValueError(f"a {shape} is the size of its radius: its lipids are given as shares, "
-                         "not numbers")  # fmt: skip
-    if between and shape != "trilayer":
-        raise ValueError("lipids between the leaflets make a trilayer: shape = 'trilayer'")
-    if shape == "trilayer":
-        if not between:
-            raise ValueError("a trilayer has neutral lipids between its leaflets: "
-                             "give them, e.g. TO (triolein)")  # fmt: skip
-        common = {**common, "between": between, "separation": float(separation)}
-    if common.get("bound") and not flat:
-        raise ValueError(f"lipids bound to the protein are built into a flat membrane, not a "
-                         f"{shape}")  # fmt: skip
-    if flat:
-        if numbers:  # the lipids are counted out, and the size follows from them
-            common, size = {**common, "numbers": True}, None
-        return bilayer(lipid_itps, upper, lower or None, size=size, **common)
-    if shape == "vesicle":
-        return vesicle(lipid_itps, upper, lower or None, radius=float(radius), **common)
-    return tube(lipid_itps, upper, lower or None, radius=float(radius), length=float(length),
-                **common)  # fmt: skip
+    each = {"bilayer": bilayer, "vesicle": vesicle, "tube": tube}
+    builders = {k: functools.partial(f, lipid_itps) for k, f in each.items()}
+    return _membrane(builders, shape, upper, lower, size, numbers, between, separation, radius,
+                     length, common)  # fmt: skip

@@ -583,6 +583,21 @@ def test_lysops_is_one_arm_of_bmp_under_the_head_of_ps():
     assert float(np.asarray(s.atoms["charge"]).sum()) == pytest.approx(0, abs=1e-6)
 
 
+def test_spacing_shares_a_curved_membrane_between_its_leaflets():
+    """spacing, as gm.vesicle and gm.tube take it: the leaflets' middles that far apart,
+    the lipids' length by default.  plan does the builders' arithmetic, so it shows it."""
+    from boonza import martini as mt
+
+    files = mt.lipid_files(3)
+    for shape in ("vesicle", "tube"):
+        plain = [x["number"] for x in mt.plan(files, shape, {"POPC": 1}, radius=100.0)["leaflets"]]
+        wide = [x["number"] for x in mt.plan(files, shape, {"POPC": 1}, radius=100.0,
+                                             spacing=60.0)["leaflets"]]  # fmt: skip
+        assert wide[0] > plain[0] and wide[1] < plain[1], shape
+    with pytest.raises(ValueError, match="flat membrane"):
+        mt.membrane(files, "bilayer", {"POPC": 1}, spacing=30.0)
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize("version", [2, 3])
 def test_both_tails_of_a_lipid_end_at_the_midplane(version):
