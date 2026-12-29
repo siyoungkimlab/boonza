@@ -132,6 +132,7 @@ gm.bilayer({"PL": 94, "TG": 6}, lower={"PL": 1})  # triglyceride in one leaflet 
 gm.vesicle({"PLS": 98, "TG": 2}, radius=200.0)  # 40 nm across
 gm.tube({"PL": 1}, radius=150.0, length=200.0)  # a tube along z, 30 nm across
 gm.bilayer({"PL": 90, "DG": 10})  # 10% diacylglycerol
+gm.bilayer({"PL": 980, "TG": 20}, numbers=True)  # counted: a thousand a leaflet
 gm.bulk({"TG": 512})  # a periodic box of liquid
 gm.build([("PL", xyz4), ("TG", other4)], cell=cell)  # your own coordinates
 ```

@@ -691,29 +691,51 @@ def temperature_of(system: System) -> float:
     raise ValueError(why)
 
 
-def bilayer(upper: dict, lower: dict | None = None, size=100.0,
+def bilayer(upper: dict, lower: dict | None = None, size=None,
             area_per_lipid: float = AREA_PER_LIPID, height: float | None = None,
             model: str | Model | None = None, temperature: float = TEMPERATURE,
             angle: float | dict | None = None, seed: int = 0,
-            protein: Protein | None = None, clearance: float = 6.0) -> System:  # fmt: skip
+            protein: Protein | None = None, clearance: float = 6.0,
+            numbers: bool = False) -> System:  # fmt: skip
     """A flat bilayer in the xy plane of a box with nothing else in it.
 
     ``upper``/``lower``: molecule name -> share in each leaflet (``lower`` is
     ``upper`` by default); ``TG`` may be one of them, and starts among the lipids as
-    one of them.  The membrane is ``size`` Å square (or (x, y)), with the lipids of a
-    leaflet on the lattice nearest ``area_per_lipid`` Å² each, and the box is
+    one of them.  The membrane is ``size`` Å square (or (x, y); 100 by default), with
+    the lipids of a leaflet on the lattice nearest ``area_per_lipid`` Å² each, and the box is
     ``height`` Å tall (the membrane's thickness and 100 Å by default: the model has
     no water, so the height only has to keep the membrane from its own image).
 
     ``protein`` (:func:`seipin`, or a :class:`Protein` of one's own) is put at the
     middle of the membrane, its -z side below, in place of every lipid that has a bead
     within ``clearance`` Å of one of its beads.
+
+    ``numbers``: ``upper`` and ``lower`` are then how many of each molecule a leaflet
+    has, not shares, and ``size`` is left out, as for :func:`boonza.martini.bilayer`:
+    the box is the square that the larger leaflet covers at ``area_per_lipid``, on a
+    lattice of at least that many sites, and the smaller leaflet starts with room to
+    spare.  ``gm.bilayer({"PL": 980, "TG": 20}, numbers=True)`` is a thousand a leaflet.
     """
     lower = upper if lower is None else lower
     key = _resolve([*upper, *lower], model)
-    lx, ly = (float(size), float(size)) if np.ndim(size) == 0 else map(float, size)
     step = np.sqrt(area_per_lipid)
-    nx, ny = max(1, round(lx / step)), max(1, round(ly / step))
+    limits = None
+    if numbers:
+        if size is not None:
+            raise ValueError("with numbers of molecules the size follows from them: leave it out")
+        if protein is not None:
+            raise ValueError("numbers and a protein do not go together yet: the protein takes "
+                             "out the lipids it overlaps after they are laid")  # fmt: skip
+        if any(float(n) != int(n) or n < 0 for leaflet in (upper, lower) for n in leaflet.values()):
+            raise ValueError("numbers of molecules are whole and not negative")
+        limits = [int(sum(leaflet.values())) for leaflet in (upper, lower)]
+        lx = ly = float(np.sqrt(max(limits) * area_per_lipid))
+        nx = int(np.ceil(np.sqrt(max(limits))))
+        ny = int(np.ceil(max(limits) / nx))
+    else:
+        size = 100.0 if size is None else size
+        lx, ly = (float(size), float(size)) if np.ndim(size) == 0 else map(float, size)
+        nx, ny = max(1, round(lx / step)), max(1, round(ly / step))
     reach = 4 * LENGTH
     lz = 2 * reach + 100.0 if height is None else float(height)
     mid = lz / 2
@@ -726,7 +748,7 @@ def bilayer(upper: dict, lower: dict | None = None, size=100.0,
 
     cell = np.diag([lx, ly, lz])
     placed = lay(templates(key), [leaf(1, upper), leaf(-1, lower)], None, cell, step, 0.0,
-                 np.random.default_rng(seed), core=LENGTH / 2, rotations=1)  # fmt: skip
+                 np.random.default_rng(seed), limits, core=LENGTH / 2, rotations=1)  # fmt: skip
     molecules, held = _embed(placed, protein, [lx / 2, ly / 2, mid], clearance)
     return build(molecules, cell, key, temperature, angle, held)
 
