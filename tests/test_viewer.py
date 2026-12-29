@@ -932,6 +932,28 @@ def test_the_xyz_button_draws_the_axes_turning_with_the_view():
     assert '$("f-axes").onclick = toggleAxes;' in ui and '"Axes (xyz)"' in ui
 
 
+def test_clipping_keeps_or_cuts_a_residue_whole_by_default():
+    """The clipping planes cut a residue whole, by where its centre is, unless the
+    Clipping panel's "clip whole residues" is unticked: then each atom where a plane
+    crosses it, as before.  Every piece an atom draws carries its residue's centre; a
+    layer that gives none (surfaces, guides, maps) is clipped by its own positions."""
+    here = Path(boonza.__file__).parent / "data/viewer"
+    gl = (here / "gl.js").read_text(encoding="utf-8")
+    assert "uByResidue > 0.5 ? residueZ : p.z" in gl and "this.byResidue = true;" in gl
+    for program in ("SPHERE_VS", "CYLINDER_VS", "MESH_VS", "LINE_VS"):
+        body = gl[gl.index(f"const {program}") :]
+        assert "in vec3 aClip;" in body[: body.index("}`;")]
+    assert "own(spheres.clip, spheres.center)" in gl and "own(lines.clip, lines.position)" in gl
+    geometry = (here / "geometry.js").read_text(encoding="utf-8")
+    assert "const K = a =>" in geometry and "s.clip.push(...K(a))" in geometry
+    assert geometry.count("c.clip.push") >= 4
+    main = (here / "main.js").read_text(encoding="utf-8")
+    assert "clipAtoms: !renderer.byResidue" in main  # kept in a saved page
+    assert "renderer.byResidue = !page.clipAtoms;" in main
+    ui = (here / "ui.js").read_text(encoding="utf-8")
+    assert '" clip whole residues"' in ui
+
+
 def test_set_as_ligand_takes_the_selection_not_the_whole_molecule():
     """A protein chain is one fragment, so selecting the molecule of a residue is its
     whole chain: choosing one residue as the ligand turned the chain into the ligand,
@@ -3894,7 +3916,7 @@ def test_clipping_is_the_shaders_and_leaves_out_what_it_is_told():
     scene, and a layer marked noclip is drawn with the planes wide open."""
     here = Path(boonza.__file__).parent / "data/viewer"
     gl = (here / "gl.js").read_text(encoding="utf-8")
-    assert gl.count("slab(") >= 3 and "noclip ? open : planes" in gl
+    assert gl.count("slabAt(") >= 3 and "noclip ? open : planes" in gl  # defined, and in both FS
     cam = (here / "camera.js").read_text(encoding="utf-8")
     assert "const [n, f] = this.range();" in cam and "setClip(front, back)" in cam
     main = (here / "main.js").read_text(encoding="utf-8")

@@ -16,6 +16,10 @@ uniform float uFogStrength;
 // scene, so a layer left out of clipping (its uSlab wide open) is drawn whole
 uniform vec2 uSlab;
 void slab(vec3 p) { if (-p.z < uSlab.x || -p.z > uSlab.y) discard; }
+// clipping by residue (the default): a piece is kept or cut as its residue's centre is,
+// so a residue is drawn whole or not at all; by atom, each fragment by its own depth
+uniform float uByResidue;
+void slabAt(vec3 p, float residueZ) { slab(vec3(p.xy, uByResidue > 0.5 ? residueZ : p.z)); }
 vec3 shade(vec3 color, vec3 n, vec3 p) {
   vec3 v = normalize(-p);
   if (dot(n, v) < 0.0) n = -n;
@@ -35,11 +39,13 @@ layout(location=0) in vec2 aCorner;
 layout(location=1) in vec3 aCenter;
 layout(location=2) in float aRadius;
 layout(location=3) in vec3 aColor;
+layout(location=4) in vec3 aClip;
 uniform mat4 uView, uProj;
 out vec3 vPos, vCenter, vColor;
-out float vRadius;
+out float vRadius, vClipZ;
 void main() {
   vec3 c = (uView * vec4(aCenter, 1.0)).xyz;
+  vClipZ = (uView * vec4(aClip, 1.0)).z;
   // a quad facing the camera, in front of the sphere, large enough under perspective
   vec3 p = c + vec3(aCorner * aRadius * 1.6, aRadius);
   vPos = p; vCenter = c; vRadius = aRadius; vColor = aColor;
@@ -49,7 +55,7 @@ void main() {
 const SPHERE_FS = `#version 300 es
 precision highp float;
 in vec3 vPos, vCenter, vColor;
-in float vRadius;
+in float vRadius, vClipZ;
 uniform mat4 uProj;
 uniform float uOrtho;  // 1: parallel rays along -z; 0: rays from the eye
 out vec4 frag;
@@ -68,7 +74,7 @@ void main() {
     if (disc < 0.0) discard;
     p = d * (b - sqrt(disc));
   }
-  slab(p);
+  slabAt(p, vClipZ);
   vec4 clip = uProj * vec4(p, 1.0);
   gl_FragDepth = clip.z / clip.w * 0.5 + 0.5;
   frag = vec4(shade(vColor, normalize(p - vCenter), p), uAlpha);
@@ -80,9 +86,12 @@ layout(location=1) in vec3 aA;
 layout(location=2) in vec3 aB;
 layout(location=3) in float aRadius;
 layout(location=4) in vec3 aColor;
+layout(location=5) in vec3 aClip;
 uniform mat4 uView, uProj;
 out vec3 vPos, vNormal, vColor;
+out float vClipZ;
 void main() {
+  vClipZ = (uView * vec4(aClip, 1.0)).z;
   vec3 axis = aB - aA;
   vec3 t = normalize(axis);
   vec3 h = abs(t.x) < 0.9 ? vec3(1, 0, 0) : vec3(0, 1, 0);
@@ -97,10 +106,13 @@ const MESH_VS = `#version 300 es
 layout(location=0) in vec3 aPos;
 layout(location=1) in vec3 aNormal;
 layout(location=2) in vec3 aColor;
+layout(location=3) in vec3 aClip;
 uniform mat4 uView, uProj;
 out vec3 vPos, vNormal, vColor;
+out float vClipZ;
 void main() {
   vec4 p = uView * vec4(aPos, 1.0);
+  vClipZ = (uView * vec4(aClip, 1.0)).z;
   vPos = p.xyz; vNormal = mat3(uView) * aNormal; vColor = aColor;
   gl_Position = uProj * p;
 }`;
@@ -108,17 +120,21 @@ void main() {
 const SURFACE_FS = `#version 300 es
 precision highp float;
 in vec3 vPos, vNormal, vColor;
+in float vClipZ;
 out vec4 frag;
 ${SHADE}
-void main() { slab(vPos); frag = vec4(shade(vColor, normalize(vNormal), vPos), uAlpha); }`;
+void main() { slabAt(vPos, vClipZ); frag = vec4(shade(vColor, normalize(vNormal), vPos), uAlpha); }`;
 
 const LINE_VS = `#version 300 es
 layout(location=0) in vec3 aPos;
 layout(location=1) in vec3 aColor;
+layout(location=2) in vec3 aClip;
 uniform mat4 uView, uProj;
 out vec3 vPos, vColor;
+out float vClipZ;
 void main() {
   vec4 p = uView * vec4(aPos, 1.0);
+  vClipZ = (uView * vec4(aClip, 1.0)).z;
   vPos = p.xyz; vColor = aColor;
   gl_Position = uProj * p;
 }`;
@@ -126,14 +142,17 @@ void main() {
 const LINE_FS = `#version 300 es
 precision highp float;
 in vec3 vPos, vColor;
+in float vClipZ;
 uniform vec3 uBg;
 uniform vec2 uFog;
 uniform float uFogStrength;
 uniform float uAlpha;
 uniform vec2 uSlab;
+uniform float uByResidue;
 out vec4 frag;
 void main() {
-  if (-vPos.z < uSlab.x || -vPos.z > uSlab.y) discard;
+  float z = uByResidue > 0.5 ? vClipZ : vPos.z;
+  if (-z < uSlab.x || -z > uSlab.y) discard;
   float fog = clamp((-vPos.z - uFog.x) / (uFog.y - uFog.x), 0.0, 1.0);
   frag = vec4(mix(vColor, uBg, fog * uFogStrength), uAlpha);
 }`;
@@ -237,6 +256,7 @@ export class Renderer {
     this.gl = gl;
     this.canvas = canvas;
     this.background = [1, 1, 1];
+    this.byResidue = true;  // clipping keeps or cuts a residue whole (false: atom by atom)
     this.fog = { on: true, start: 0.35, strength: 0.75 };
     this.programs = {
       sphere: this.program(SPHERE_VS, SPHERE_FS),
@@ -287,7 +307,8 @@ export class Renderer {
     L.sphereVao = gl.createVertexArray();
     gl.bindVertexArray(L.sphereVao);
     this.bind(this.quad, 0, 2);
-    L.sphereBuf = [this.attribute(1, 3, null, 1), this.attribute(2, 1, null, 1), this.attribute(3, 3, null, 1)];
+    L.sphereBuf = [this.attribute(1, 3, null, 1), this.attribute(2, 1, null, 1), this.attribute(3, 3, null, 1),
+                   this.attribute(4, 3, null, 1)];
     L.cylinders = {};
     L.cylinderBuf = null;
     for (const [detail, tube] of Object.entries(this.tubes)) {
@@ -296,21 +317,21 @@ export class Renderer {
       this.bind(tube.local, 0, 3);
       if (!L.cylinderBuf) {
         L.cylinderBuf = [this.attribute(1, 3, null, 1), this.attribute(2, 3, null, 1),
-                         this.attribute(3, 1, null, 1), this.attribute(4, 3, null, 1)];
+                         this.attribute(3, 1, null, 1), this.attribute(4, 3, null, 1), this.attribute(5, 3, null, 1)];
       } else {
-        [[1, 3], [2, 3], [3, 1], [4, 3]].forEach(([loc, size], k) => this.bind(L.cylinderBuf[k], loc, size, 1));
+        [[1, 3], [2, 3], [3, 1], [4, 3], [5, 3]].forEach(([loc, size], k) => this.bind(L.cylinderBuf[k], loc, size, 1));
       }
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, tube.index);
       L.cylinders[detail] = { vao, count: tube.count };
     }
     L.meshVao = gl.createVertexArray();
     gl.bindVertexArray(L.meshVao);
-    L.meshBuf = [this.attribute(0, 3), this.attribute(1, 3), this.attribute(2, 3)];
+    L.meshBuf = [this.attribute(0, 3), this.attribute(1, 3), this.attribute(2, 3), this.attribute(3, 3)];
     L.meshIndex = gl.createBuffer();
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, L.meshIndex);
     L.lineVao = gl.createVertexArray();
     gl.bindVertexArray(L.lineVao);
-    L.lineBuf = [this.attribute(0, 3), this.attribute(1, 3)];
+    L.lineBuf = [this.attribute(0, 3), this.attribute(1, 3), this.attribute(2, 3)];
     gl.bindVertexArray(null);
     return L;
   }
@@ -327,7 +348,7 @@ export class Renderer {
     gl.linkProgram(p);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
     const uniforms = {};
-    for (const name of ["uView", "uProj", "uBg", "uFog", "uFogStrength", "uOrtho", "uAlpha", "uShine", "uSlab", ...more]) uniforms[name] = gl.getUniformLocation(p, name);
+    for (const name of ["uView", "uProj", "uBg", "uFog", "uFogStrength", "uOrtho", "uAlpha", "uShine", "uSlab", "uByResidue", ...more]) uniforms[name] = gl.getUniformLocation(p, name);
     return { p, uniforms };
   }
 
@@ -369,14 +390,19 @@ export class Renderer {
       // the very layer this place already holds (a scene made again around it: only
       // the density maps moved) is on the card as it is
       if (same) return { layer: L, alpha, shine, noclip, counts };
-      this.upload(L.sphereBuf, [spheres.center, spheres.radius, spheres.color]);
-      this.upload(L.cylinderBuf, [cylinders.a, cylinders.b, cylinders.radius, cylinders.color]);
-      this.upload(L.meshBuf, [mesh.position, mesh.normal, mesh.color]);
+      // where each piece is clipped by residue: its residue's centre, or (a layer that
+      // gives none: surfaces, guides, maps) itself, which is clipping by atom
+      const own = (given, self) => (given && given.length === self.length ? given : self);
+      const mids = new Float32Array(cylinders.a.length);
+      for (let k = 0; k < mids.length; k++) mids[k] = (cylinders.a[k] + cylinders.b[k]) / 2;
+      this.upload(L.sphereBuf, [spheres.center, spheres.radius, spheres.color, own(spheres.clip, spheres.center)]);
+      this.upload(L.cylinderBuf, [cylinders.a, cylinders.b, cylinders.radius, cylinders.color, own(cylinders.clip, mids)]);
+      this.upload(L.meshBuf, [mesh.position, mesh.normal, mesh.color, own(mesh.clip, mesh.position)]);
       gl.bindVertexArray(L.meshVao);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, L.meshIndex);
       gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.index, gl.DYNAMIC_DRAW);
       gl.bindVertexArray(null);
-      this.upload(L.lineBuf, [lines.position, lines.color]);
+      this.upload(L.lineBuf, [lines.position, lines.color, own(lines.clip, lines.position)]);
       return { layer: L, alpha, shine, noclip, counts };
     });
     for (let k = layers.length; k < this.layers.length; k++) this.layers[k].source = null;
@@ -600,6 +626,7 @@ export class Renderer {
       gl.uniform1f(uniforms.uAlpha, alpha);
       gl.uniform1f(uniforms.uShine, shine);
       gl.uniform2fv(uniforms.uSlab, noclip ? open : planes);
+      gl.uniform1f(uniforms.uByResidue, this.byResidue ? 1 : 0);
     };
     const layer = ({ layer: L, counts: n, shine, noclip }, alpha) => {
       if (n.spheres) {
