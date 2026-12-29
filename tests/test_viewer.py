@@ -906,6 +906,12 @@ def test_a_ticked_box_is_drawn_however_far_it_reaches():
     assert "if (!only && state.cell)" in body("function drawnXYZ(")
     assert "cellLines(m.box, m.topo?.box_origin)" in body("function drawnXYZ(")
     assert "camera.radius = Math.max(camera.radius," in body("function takeIn(")
+    # and drawn as sticks that stand out from the background, not one-pixel grey lines
+    assert "boxSticks(scene.layers[0], extra)" in body("function rebuild()")
+    sticks = body("function boxSticks(")
+    assert "layer.cylinders = " in sticks and "renderer.background" in sticks
+    ui = (Path(boonza.__file__).parent / "data/viewer/ui.js").read_text(encoding="utf-8")
+    assert "if (state.cell) app.rebuild(); else app.draw();" in ui
 
 
 def test_set_as_ligand_takes_the_selection_not_the_whole_molecule():
