@@ -87,6 +87,9 @@ function addSurface(surf, m) {
 function addModel({ topo, pos, ss, state, dashes }, s, c, l, m) {
   const size = topo.cg ? SIZES.beads : SIZES.atoms;
   const { show, style, rgb, sel } = state;
+  // an atom's own radius (Å) as a stick, ball or sphere, where one was set (size), else
+  // the style's: a stick's bond halves take its end's
+  const own = state.size, sized = (a, r) => (own && own[a] > 0 ? own[a] : r);
   const A = topo.atoms, B = topo.bonds, n = topo.natoms;
   for (const d of dashes || []) dash(d, l, c);
   const P = a => [pos[3 * a], pos[3 * a + 1], pos[3 * a + 2]];
@@ -126,7 +129,7 @@ function addModel({ topo, pos, ss, state, dashes }, s, c, l, m) {
       if (style[vis] === LINE || style[vis] === BALLLINE) {
         segment(l, c, pv, mid, C(vis), topo.cg ? LINE_RADIUS.beads : LINE_RADIUS.atoms, K(vis));
       } else {
-        const r0 = style[vis] === BALLSTICK ? size.bond : size.stick;
+        const r0 = style[vis] === BALLSTICK ? size.bond : sized(vis, size.stick);
         c.a.push(...pv); c.b.push(...mid);
         c.radius.push(r0); c.color.push(...C(vis)); c.clip.push(...K(vis));
       }
@@ -140,10 +143,11 @@ function addModel({ topo, pos, ss, state, dashes }, s, c, l, m) {
     const r0 = si === BALLSTICK || sj === BALLSTICK ? size.bond : size.stick;
     if (order === 1 && (!line || DETAIL > 1)) {  // most bonds: two sticks, written straight in
       const r = line ? (topo.cg ? LINE_RADIUS.beads : LINE_RADIUS.atoms) : r0;
+      const ri = !line && si === STICK ? sized(i, r) : r, rj = !line && sj === STICK ? sized(j, r) : r;
       const x0 = pos[3 * i], y0 = pos[3 * i + 1], z0 = pos[3 * i + 2], x1 = pos[3 * j], y1 = pos[3 * j + 1], z1 = pos[3 * j + 2];
       const x = (x0 + x1) / 2, y = (y0 + y1) / 2, z = (z0 + z1) / 2;
-      c.a.push3(x0, y0, z0); c.b.push3(x, y, z); c.radius.push(r); paint(c.color, i); c.clip.push(...K(i));
-      c.a.push3(x, y, z); c.b.push3(x1, y1, z1); c.radius.push(r); paint(c.color, j); c.clip.push(...K(j));
+      c.a.push3(x0, y0, z0); c.b.push3(x, y, z); c.radius.push(ri); paint(c.color, i); c.clip.push(...K(i));
+      c.a.push3(x, y, z); c.b.push3(x1, y1, z1); c.radius.push(rj); paint(c.color, j); c.clip.push(...K(j));
       continue;
     }
     const pi = P(i), pj = P(j);
@@ -162,7 +166,8 @@ function addModel({ topo, pos, ss, state, dashes }, s, c, l, m) {
       } else {
         const r = r0 * (order === 1 ? 1 : scale);
         c.a.push(...a0, ...mid); c.b.push(...mid, ...b0);
-        c.radius.push(r, r); c.color.push(...C(i), ...C(j)); c.clip.push(...K(i), ...K(j));
+        c.radius.push(si === STICK ? sized(i, r0) * r / r0 : r, sj === STICK ? sized(j, r0) * r / r0 : r);
+        c.color.push(...C(i), ...C(j)); c.clip.push(...K(i), ...K(j));
       }
     }
   }
@@ -182,9 +187,9 @@ function addModel({ topo, pos, ss, state, dashes }, s, c, l, m) {
     }
     const st = style[a];
     let r = 0;
-    if (st === STICK) r = size.stick;
-    else if (st === BALLLINE || st === BALLSTICK) r = size.ball * A.radius[a];
-    else if (st === SPACE) r = A.radius[a];
+    if (st === STICK) r = sized(a, size.stick);
+    else if (st === BALLLINE || st === BALLSTICK) r = sized(a, size.ball * A.radius[a]);
+    else if (st === SPACE) r = sized(a, A.radius[a]);
     else if (DETAIL > 1 && bonded[a]) r = topo.cg ? LINE_RADIUS.beads : LINE_RADIUS.atoms;  // a picture's line joints
     if (sel[a]) r = Math.max(r, size.picked);  // a selected atom shows as a pink ball
     if (r > 0) {
