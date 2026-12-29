@@ -434,6 +434,66 @@ def test_a_bilayer_of_counted_molecules():
         gm.bilayer({"PL": 100}, numbers=True, protein=gm.seipin())
 
 
+def test_a_trilayer_holds_its_molecules_between_the_leaflets():
+    """between/separation, as for martini.bilayer: the leaflets that far apart, and as
+    many molecules between them as the space holds at BEAD_VOLUME a bead -- a lipid
+    droplet's surface.  gm.membrane("trilayer") is the same build."""
+    s = gm.bilayer({"PL": 1}, size=60.0, between={"TG": 1}, separation=60.0, seed=1)
+    lx, ly, lz = np.diag(s.cell)
+    assert lz == pytest.approx(2 * 4 * gm.LENGTH + 60.0 + 100.0)
+    mid = lz / 2
+    tg = s.positions[s.select("resname TG").ids, 2] - mid
+    pl = s.positions[s.select("resname PL").ids, 2] - mid
+    assert np.abs(tg).max() <= 30.0 + 1e-6 < np.abs(pl).min()
+    count = len(s.select("resname TG and name G"))
+    assert count == pytest.approx(lx * ly * 60.0 / (4 * gm.BEAD_VOLUME), rel=0.15)
+    head = s.positions[s.select("resname PL and name H").ids, 2] - mid
+    assert (head > 0).sum() == (head < 0).sum() == len(head) // 2
+    built = gm.membrane("trilayer", {"PL": 1}, size=60.0, between={"TG": 1}, separation=60.0,
+                        seed=1)  # fmt: skip
+    assert np.allclose(built.positions, s.positions)
+    with pytest.raises(ValueError, match="give both"):
+        gm.bilayer({"PL": 1}, size=60.0, separation=60.0)
+    with pytest.raises(ValueError, match="less than a molecule"):
+        gm.bilayer({"PL": 1}, size=60.0, between={"TG": 1}, separation=10.0)
+
+
+def test_gm_and_martini_take_a_membrane_the_same_way():
+    """gm.membrane checks what each shape takes as martini.membrane does -- one check,
+    written once -- and passes the rest to the builder."""
+    import inspect
+
+    from boonza import martini as mt
+
+    flat = inspect.signature(gm.membrane).parameters
+    named = inspect.signature(mt.membrane).parameters
+    assert [k for k in flat] == [k for k in named if k != "lipid_itps"]
+    for shape, kwargs, match in [("vesicle", {"between": {"TG": 1}}, "make a trilayer"),
+                                 ("trilayer", {}, "neutral lipids between"),
+                                 ("bilayer", {"spacing": 30.0}, "flat membrane"),
+                                 ("vesicle", {"numbers": True}, "given as shares"),
+                                 ("disc", {}, "one of")]:  # fmt: skip
+        with pytest.raises(ValueError, match=match):
+            gm.membrane(shape, {"PL": 1}, **kwargs)
+    s = gm.membrane("bilayer", {"PL": 30}, numbers=True, seed=2)
+    assert np.allclose(s.positions, gm.bilayer({"PL": 30}, numbers=True, seed=2).positions)
+
+
+def test_spacing_shares_a_vesicle_between_its_leaflets():
+    """spacing: how far apart the leaflets' middles are, where each is given its lipids
+    -- more of it, more outside and fewer inside.  SPACING by default."""
+
+    def leaflets(**kw):
+        v = gm.vesicle({"PL": 1}, radius=80.0, padding=20.0, **kw)
+        head = v.positions[v.select("name H").ids] - np.diag(v.cell) / 2
+        r = np.linalg.norm(head, axis=1)
+        return int((r > 80.0).sum()), int((r < 80.0).sum())
+
+    plain, wide = leaflets(), leaflets(spacing=50.0)
+    assert plain == leaflets(spacing=gm.SPACING)
+    assert wide[0] > plain[0] and wide[1] < plain[1]
+
+
 def test_anisotropy_tells_a_ball_a_disc_and_a_line():
     rng = np.random.default_rng(0)
     ball = rng.normal(size=(20000, 3))
