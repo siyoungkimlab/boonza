@@ -1124,12 +1124,7 @@ function rebuild() {
   if (state.cell) {
     const extra = models.flatMap(m => cellLines(m.box, m.topo?.box_origin));
     if (extra.length) {
-      const base = scene.layers[0];  // opaque, plain
-      const p = new Float32Array(base.lines.position.length + extra.length);
-      p.set(base.lines.position); p.set(extra, base.lines.position.length);
-      const c = new Float32Array(p.length).fill(0.6);
-      c.set(base.lines.color);
-      base.lines = { position: p, color: c };
+      boxSticks(scene.layers[0], extra);  // the opaque, plain layer
       takeIn(extra);
     }
   }
@@ -1371,6 +1366,26 @@ function drawnXYZ(only = null) {
   // a map and nothing else: the view frames its grid
   if (!out.length && !only) for (const m of state.maps) if (m.shown && !m.closed) out.push(...corners(m.counts, m.origin, m.delta));
   return out;
+}
+
+// The box as a stick along each edge (cellLines' pairs of ends).  A line is one pixel
+// wide, and its grey came out dark under the outlines, so the box was hard to see:
+// sticks a 250th of its longest edge across (0.25 to 2 A), light on a dark background
+// and dark on a light one.
+function boxSticks(layer, ends) {
+  const n = ends.length / 6, a = [], b = [], radius = [], color = [];
+  let longest = 0;
+  for (let k = 0; k < 6 * n; k += 6)
+    longest = Math.max(longest, Math.hypot(ends[k + 3] - ends[k], ends[k + 4] - ends[k + 1], ends[k + 5] - ends[k + 2]));
+  const r = Math.min(Math.max(longest / 250, 0.25), 2), bg = renderer.background || [0, 0, 0];
+  const ink = bg[0] + bg[1] + bg[2] > 1.5 ? 0.3 : 0.85;
+  for (let k = 0; k < 6 * n; k += 6) {
+    a.push(ends[k], ends[k + 1], ends[k + 2]); b.push(ends[k + 3], ends[k + 4], ends[k + 5]);
+    radius.push(r); color.push(ink, ink, ink);
+  }
+  const more = (old, add) => { const out = new Float32Array(old.length + add.length); out.set(old); out.set(add, old.length); return out; };
+  const c = layer.cylinders;
+  layer.cylinders = { a: more(c.a, a), b: more(c.b, b), radius: more(c.radius, radius), color: more(c.color, color) };
 }
 
 // The clipping planes and the fog reach as far as the scene's radius around the view's

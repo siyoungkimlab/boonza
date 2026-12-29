@@ -614,7 +614,7 @@ export function setupUI(app) {
     document.body.className = name;
     app.renderer.background = name === "dark" ? [0, 0, 0] : [1, 1, 1];
     localStorage.setItem("boonza.theme", name);
-    app.draw();
+    if (state.cell) app.rebuild(); else app.draw();  // the box's ink is the background's opposite
   }
 
   // Render: how the view looks on screen (lighting, projection, background), and a
