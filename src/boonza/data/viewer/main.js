@@ -719,7 +719,26 @@ let drawQueued = false;
 function draw() {
   if (drawQueued) return;
   drawQueued = true;
-  requestAnimationFrame(() => { drawQueued = false; renderer.draw(camera); placeLabels(); });  // (placeLabels: app.onDraw too)
+  requestAnimationFrame(() => { drawQueued = false; renderer.draw(camera); placeLabels(); drawAxes(); });  // (placeLabels: app.onDraw too)
+}
+
+// The x, y and z directions in the lower left of the view, as VMD draws its axes: red,
+// green and blue, each a line from the middle that turns with the view.  The camera's
+// rows are the screen's right, up and toward-the-eye directions, so an axis's screen
+// direction is its column; the one toward the eye goes on top.
+const AXES = [["x", "#e6194b"], ["y", "#3cb44b"], ["z", "#4f8cff"]];
+function drawAxes() {
+  const svg = document.getElementById("axes");
+  document.getElementById("f-axes")?.classList.toggle("on", !!state.axes);
+  if (!svg) return;
+  svg.style.display = state.axes ? "" : "none";
+  if (!state.axes) return;
+  const r = camera.rot;
+  svg.innerHTML = AXES.map(([name, color], i) => ({ name, color, x: 30 * r[i], y: -30 * r[3 + i], z: r[6 + i] }))
+    .sort((a, b) => a.z - b.z)
+    .map(a => `<line x1="0" y1="0" x2="${a.x.toFixed(1)}" y2="${a.y.toFixed(1)}" stroke="${a.color}" stroke-width="3.5" stroke-linecap="round"/>`
+      + `<text x="${(1.4 * a.x).toFixed(1)}" y="${(1.4 * a.y).toFixed(1)}" fill="${a.color}">${a.name}</text>`)
+    .join("");
 }
 
 function cellLines(box, origin = null) {
@@ -1787,7 +1806,7 @@ function pageState() {
               ortho: camera.ortho, zclip: camera.zclip, pivot: camera.pivot },
     theme: document.body.className, current: state.current, frame: state.frame, smooth: smoothing(),
     hydrogens: state.hydrogens, contacts: state.contacts, labelMode: state.labelMode, masks: state.masks,
-    fog: renderer.fog, cell: !!state.cell, membrane: state.membrane, views: state.views,
+    fog: renderer.fog, cell: !!state.cell, axes: !!state.axes, membrane: state.membrane, views: state.views,
     meters: state.meters.map(x => ({ m: x.model.index, atoms: x.atoms })), models,
     // each open map's level and look, by its index (the grids are in the session file)
     maps: Object.fromEntries(state.maps.filter(m => !m.closed).map(m =>
@@ -1857,7 +1876,7 @@ async function restorePage(page) {
   if (Object.keys(page.maps || {}).length) app.onMaps();
   Object.assign(state, { hydrogens: page.hydrogens ?? state.hydrogens, contacts: !!page.contacts,
                          labelMode: page.labelMode || state.labelMode, masks: page.masks || state.masks,
-                         cell: !!page.cell, membrane: page.membrane || null,
+                         cell: !!page.cell, axes: !!page.axes, membrane: page.membrane || null,
                          views: page.views || [] });
   app.onViews?.();
   if (page.fog) Object.assign(renderer.fog, page.fog);

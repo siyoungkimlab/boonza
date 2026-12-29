@@ -914,6 +914,24 @@ def test_a_ticked_box_is_drawn_however_far_it_reaches():
     assert "if (state.cell) app.rebuild(); else app.draw();" in ui
 
 
+def test_the_xyz_button_draws_the_axes_turning_with_the_view():
+    """xyz, beside Box, draws the x, y and z directions in a corner as VMD does: red, green
+    and blue, from the camera's columns, again with every frame drawn; kept in a saved
+    page, and in the View menu."""
+    here = Path(boonza.__file__).parent / "data/viewer"
+    page = (here / "index.html").read_text(encoding="utf-8")
+    assert 'id="f-axes"' in page and '<svg id="axes"' in page
+    assert page.index('id="f-cell"') < page.index('id="f-axes"')  # beside Box
+    main = (here / "main.js").read_text(encoding="utf-8")
+    assert "placeLabels(); drawAxes(); }" in main
+    axes = main[main.index("function drawAxes()") :]
+    axes = axes[: axes.index("\n}\n")]
+    assert "x: 30 * r[i], y: -30 * r[3 + i], z: r[6 + i]" in axes  # screen right, up, eye
+    assert "axes: !!state.axes" in main and "axes: !!page.axes" in main
+    ui = (here / "ui.js").read_text(encoding="utf-8")
+    assert '$("f-axes").onclick = toggleAxes;' in ui and '"Axes (xyz)"' in ui
+
+
 def test_set_as_ligand_takes_the_selection_not_the_whole_molecule():
     """A protein chain is one fragment, so selecting the molecule of a residue is its
     whole chain: choosing one residue as the ligand turned the chain into the ligand,
