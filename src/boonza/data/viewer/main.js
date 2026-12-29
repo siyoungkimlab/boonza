@@ -252,6 +252,7 @@ function initialState(model) {
     // molecule can grow from, so the rest of a structure stays as it was
     showH: new Uint8Array(n),
     noclip: new Uint8Array(n),  // left whole by the clipping planes (Clipping | Never clip)
+    size: new Float32Array(n),  // a radius set for the atom (Å), the largest of its representations'; 0: its own
   };
 }
 
@@ -350,6 +351,8 @@ function colorRep(model, rep) {
 function aggregate(model) {
   const st = model.state, topo = model.topo;
   st.show.fill(0); st.style.fill(0); st.ribbon.fill(0);
+  if (!st.size || st.size.length !== st.show.length) st.size = new Float32Array(st.show.length);
+  st.size.fill(0);
   const RADIUS = [1, 2, 3, 3, 4];  // line, stick, ball and line, ball and stick, space: which is widest
   for (const rep of model.reps) {
     if (!rep.on || rep.style === "surface") continue;
@@ -359,6 +362,7 @@ function aggregate(model) {
       if (!rep.mask[a]) continue;
       if (!st.show[a] || RADIUS[k] > RADIUS[st.style[a]]) st.style[a] = k;
       st.show[a] = 1;
+      if (rep.size && rep.size[a] > st.size[a]) st.size[a] = rep.size[a];
     }
   }
   return st;
@@ -549,6 +553,10 @@ function carryOver(old, model) {
         if (o >= 0 && topo.atoms.element[a] === old.element[o]) for (let d = 0; d < 3; d++) out.rgb[3 * a + d] = rep.rgb[3 * o + d];
       }
       out.custom = true;
+    }
+    if (rep.size) {  // the sizes set by hand, atom by atom, where the atom was there
+      out.size = new Float32Array(n);
+      for (let a = 0; a < n; a++) if (found[a] >= 0) out.size[a] = rep.size[found[a]];
     }
     return out;
   });
@@ -1109,10 +1117,10 @@ function modelItems(m) {
     const show = new Uint8Array(n), sel = new Uint8Array(n);
     for (let a = 0; a < n; a++) if (rep.mask[a] && visibleAtom(m, a)) { show[a] = 1; drawn[a] = 1; sel[a] = selected[a]; }
     const style = new Uint8Array(n).fill(ATOM_STYLE[rep.style]);
-    if (!free) { items.push({ ...base, ...look(rep), state: { show, style, rgb: rep.rgb, sel, ribbon: noRibbon, reach } }); continue; }
+    if (!free) { items.push({ ...base, ...look(rep), state: { show, style, rgb: rep.rgb, sel, ribbon: noRibbon, reach, size: rep.size } }); continue; }
     for (const keep of [false, true]) {
       const mine = part(show, keep);
-      if (mine.some(x => x)) items.push({ ...base, ...look(rep), noclip: keep, state: { show: mine, style, rgb: rep.rgb, sel: part(sel, keep), ribbon: noRibbon, reach } });
+      if (mine.some(x => x)) items.push({ ...base, ...look(rep), noclip: keep, state: { show: mine, style, rgb: rep.rgb, sel: part(sel, keep), ribbon: noRibbon, reach, size: rep.size } });
     }
   }
   // the selected atoms nothing draws: a pink ball each; contacts, bonds and meters dashed
@@ -1492,6 +1500,7 @@ const pickable = (m, a) => state.masks[m.topo.atoms.class[a]];
 const SIZE = { atoms: [0, 0.2, 0.25, 0.25, 1], beads: [0, 0.6, 0.5, 0.5, 1] };  // per style; x radius for balls, space
 function drawnRadius(m, a) {
   const st = m.state.style[a], s = (m.topo.cg ? SIZE.beads : SIZE.atoms)[st];
+  if (st !== STYLE.line && m.state.size?.[a] > 0) return m.state.size[a];  // set by hand (size)
   if (st === STYLE.ballline || st === STYLE.ballstick || st === STYLE.space) return s * m.topo.atoms.radius[a];
   return m.state.sel[a] ? Math.max(s, 0.35) : s;
 }
@@ -1801,7 +1810,8 @@ function pageState() {
     for (const k of Object.keys(ARRAYS)) st[k] = toB64(m.state[k]);
     const reps = m.reps.map(r => ({ sel: r.sel, label: r.label, style: r.style, color: r.color, on: r.on,
                                     tinted: r.tinted, material: r.material, opacity: r.opacity,
-                                    mask: toB64(r.mask), ...(r.custom ? { rgb: toB64(r.rgb) } : {}) }));
+                                    mask: toB64(r.mask), ...(r.custom ? { rgb: toB64(r.rgb) } : {}),
+                                    ...(r.size ? { size: toB64(r.size) } : {}) }));
     models[m.index] = { shown: m.shown, color: m.color, tintAll: !!m.tintAll, natoms: m.topo.natoms, state: st, reps };
   }
   return {
@@ -1863,6 +1873,7 @@ async function restorePage(page) {
                                  color: r.color, on: r.on, tinted: r.tinted, material: r.material || "opaque",
                                  opacity: r.opacity ?? null });
         if (r.rgb) { rep.rgb = fromB64(r.rgb, Float32Array); rep.custom = true; }
+        if (r.size) rep.size = fromB64(r.size, Float32Array);
         return rep;
       });
     } else if (saved.state.show) {

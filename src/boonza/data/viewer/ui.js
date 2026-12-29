@@ -190,6 +190,22 @@ export function setupUI(app) {
     app.onReps(app.currentModel());
   }
 
+  // these atoms drawn at this radius (Å) wherever they are sticks, balls or spheres;
+  // 0: their own sizes again
+  function sizeIn(pairs, radius) {
+    for (const [m, ids] of pairs) {
+      if (!m?.state) continue;
+      for (const rep of m.reps) {
+        if (rep.style === "surface" || app.isRibbon(rep)) continue;
+        const mine = ids.filter(a => rep.mask[a]);
+        if (!mine.length) continue;
+        if (!rep.size || rep.size.length !== m.topo.natoms) rep.size = new Float32Array(m.topo.natoms);
+        for (const a of mine) rep.size[a] = radius;
+      }
+    }
+    app.rebuild();
+  }
+
   function forTargets(fn) {
     for (const [m, ids] of app.targets()) fn(m, ids);
     app.rebuild();
@@ -5519,9 +5535,18 @@ export function setupUI(app) {
       const r = color.getBoundingClientRect();
       menu(ATOM_COLORS.map(([v, label]) => ({ label, run: () => colorSelection(v) })), r.left, r.bottom);
     };
+    // their radius (Å) as sticks, balls or spheres, typed for fine control; empty or 0:
+    // their own size again
+    const size = el("input", { type: "number", className: "size", min: 0, step: 0.1, placeholder: "size Å",
+                               title: "these atoms' radius (Å) as sticks, balls or spheres (Enter); empty or 0: their own size" });
+    size.onchange = () => {
+      const r = Math.max(0, +size.value || 0);
+      sizeIn(sel, r);
+      app.message(r ? `${n} atom${n === 1 ? "" : "s"} at ${r} Å radius` : "their own sizes again");
+    };
     const x = el("button", { className: "x", title: "clear the selection" }, "✕");
     x.onclick = () => { app.clearSelection(); app.rebuild(); app.onSelection(); };
-    const row = el("div", { className: "mrow on" }, el("div", { className: "top" }, on, sw, name, color, x));
+    const row = el("div", { className: "mrow on" }, el("div", { className: "top" }, on, sw, name, color, size, x));
     row.oncontextmenu = e => { e.preventDefault(); menu(selMenu(), e.clientX, e.clientY); };
     box.append(row);
   }

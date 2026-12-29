@@ -878,7 +878,7 @@ def test_a_bond_between_two_representations_is_drawn():
     main = (here / "main.js").read_text(encoding="utf-8")
     body = main[main.index("function modelItems(m)") :]
     body = body[: body.index("\n}\n")]
-    assert "ribbon: noRibbon, reach }" in body  # each representation knows what the rest draw
+    assert "ribbon: noRibbon, reach, size: rep.size }" in body  # each knows what the rest draw
     assert "visibleAtom(m, a)) reach[a] = 1" in body  # a hidden hydrogen is no end of a bond
     # under a ribbon, only the atom it is traced through: "backbone or name H" over the
     # cartoon grew a short open cylinder from each CA toward the CB it left out (and a
@@ -952,6 +952,24 @@ def test_clipping_keeps_or_cuts_a_residue_whole_by_default():
     assert "renderer.byResidue = !page.clipAtoms;" in main
     ui = (here / "ui.js").read_text(encoding="utf-8")
     assert '" clip whole residues"' in ui
+
+
+def test_the_selection_can_be_given_a_radius():
+    """(sel) takes a radius (Å) beside its color: the selected atoms are drawn at it as
+    sticks (their bond halves too), balls or spheres, in every representation holding
+    them; 0 is their own size again.  Clicking finds them at it, a saved page keeps it,
+    and an edit that renumbers the atoms carries it to where they went."""
+    here = Path(boonza.__file__).parent / "data/viewer"
+    geometry = (here / "geometry.js").read_text(encoding="utf-8")
+    assert "const own = state.size, sized = (a, r) =>" in geometry
+    assert "r = sized(a, size.stick)" in geometry and "r = sized(a, A.radius[a])" in geometry
+    main = (here / "main.js").read_text(encoding="utf-8")
+    assert "reach, size: rep.size }" in main  # each representation draws its own sizes
+    assert "m.state.size?.[a] > 0) return m.state.size[a]" in main  # and is picked at them
+    assert "size: toB64(r.size)" in main and "rep.size = fromB64(r.size, Float32Array)" in main
+    assert "out.size[a] = rep.size[found[a]]" in main
+    ui = (here / "ui.js").read_text(encoding="utf-8")
+    assert "function sizeIn(pairs, radius)" in ui and 'placeholder: "size Å"' in ui
 
 
 def test_set_as_ligand_takes_the_selection_not_the_whole_molecule():
