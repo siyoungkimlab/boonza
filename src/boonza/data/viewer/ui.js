@@ -385,6 +385,10 @@ export function setupUI(app) {
     state.contacts = !state.contacts;
     app.refreshContacts().then(app.rebuild);
   }
+  function toggleAxes() {
+    state.axes = !state.axes;
+    app.draw();  // drawn over the view, with it: the button follows in drawAxes
+  }
   function toggleCell() {
     state.cell = !state.cell;
     $("f-cell").classList.toggle("on", state.cell);
@@ -506,6 +510,7 @@ export function setupUI(app) {
     { label: "Binding Site Numbers", run: () => { toggleSiteNumbers(); if (panels.sites) sitesPanel(); }, checked: () => state.siteNumbers,
       off: () => !app.live().some(m => m.sites) },
     { label: "Unit Cell", run: toggleCell, checked: () => !!state.cell },
+    { label: "Axes (xyz)", run: toggleAxes, checked: () => !!state.axes },
     { label: "Secondary Structure of Each Frame", run: () => { state.ssEachFrame = !state.ssEachFrame; app.setFrame(state.frame); },
       checked: () => !!state.ssEachFrame },
     { label: "2D Ligand", run: toggle2D, checked: () => !$("lig2d").hidden },
@@ -2752,6 +2757,7 @@ export function setupUI(app) {
   $("vt-clip").onclick = zclipPanel;
   $("f-hydrogens").onclick = cycleHydrogens;
   $("f-cell").onclick = toggleCell;
+  $("f-axes").onclick = toggleAxes;
   function toggle2D() {
     const on = $("lig2d").hidden;
     $("lig2d").hidden = !on;
