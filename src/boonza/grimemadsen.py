@@ -9,7 +9,7 @@ beads, and what bends it is the lipid's two angles.  Everything is set in kT, so
 model is the same at any temperature and the numbers below are turned into
 kcal/mol at the one a system is built for.
 
-Two sets of parameters are here, and a system is built from one of them:
+Three sets of parameters are here, and a system is built from one of them:
 
 ``wen2025``
     The set optimized for large membranes (Wen, Luo & Madsen, Biophys. Rep. 2025,
@@ -36,10 +36,27 @@ Two sets of parameters are here, and a system is built from one of them:
     phospholipid (an angle of 0.5 kT) and ``PLT`` its stiff one (2.0 kT), which mix
     freely; ``TG`` is its triglyceride, which has no angles.
 
-In both, b is 7/3/7.5 kT/Å (1.1 times that between the triglyceride glycerols of
-``kim2022``), the
-pairs that pull are interface-interface, tail-tail, glycerol-glycerol and
-glycerol-tail, and every other pair only pushes.  The paper's table gives the pull
+``kim2027``
+    ``wen2025``'s phospholipid, with a triglyceride and a diacylglycerol fitted to
+    it, each bead type named for its molecule: ``PL`` is PLH-PLI-PLT-PLT, ``DG``
+    DGI-DGT-DGT and ``TG`` TGI-TGT-TGT-TGT, every bead 200 g/mol.  The
+    triglyceride's glycerols push each other from 7 Å and do not pull, and its
+    glycerol and tails pull from 8 Å to 16.5: 1.58 nm³ a molecule (triolein's
+    1.61), 28 mN/m and nearly half its glycerols outermost at the surface.  The
+    diacylglycerol is the same glycerol on two phospholipid tails (DGT is PLT in
+    every pair): 1.13 nm³ and 16.5 mN/m, where diolein has 1.12 and 17.2.  The
+    phospholipid's interface bead pulls either glycerol at 0.75 of its pull on
+    another interface bead, so that triglyceride gathers between a membrane's
+    leaflets from 4% but not at 3%, and the leaflets hold as much diacylglycerol
+    as Campomanes, Zoni & Vanni (2019) found, 9.3 to 24 mol% at 10 to 40%.  Where
+    two molecules meet, a glycerol or interface bead takes any tail for its own
+    molecule's, and two tails meet as the phospholipid's do.
+
+In all of them, b is 7/3/7.5 kT/Å (1.1 times that between the triglyceride glycerols of
+``kim2022``, 0.75 times where ``kim2027``'s interface meets a glycerol), the pairs
+that pull are interface-interface, tail-tail and glycerol-tail, with
+glycerol-glycerol in ``wen2025`` and ``kim2022`` and interface-glycerol in
+``kim2027``, and every other pair only pushes.  The paper's table gives the pull
 as 1.0 and 1.1 kT/Å; the potentials its simulations ran with have 7/3/7.5 times
 that, which is what is here.
 """
@@ -123,7 +140,7 @@ class Molecule:
 class Model:
     """A set of parameters: the pairs of its bead types, in kT and Å, and its molecules.
 
-    The two that come with boonza are in ``MODELS``; :func:`forcefield` gives a copy of
+    The ones that come with boonza are in ``MODELS``; :func:`forcefield` gives a copy of
     one to change (``pair``, ``add_lipid``) and hand to the builders as ``model``."""
 
     A: float  # a of every pair that is not named, kT/Å
@@ -291,27 +308,83 @@ MODELS = {
         mass=200.0,
         name="kim2022",
     ),
+    "kim2027": Model(
+        A=50.0,
+        pairs={
+            # the phospholipid is wen2025's, its beads named for it
+            ("PLH", "PLH"): (30.0, 0.0, LENGTH, 2 * LENGTH),
+            ("PLI", "PLI"): (50.0, B, 0.84 * LENGTH, 1.1 * 2 * LENGTH),
+            ("PLT", "PLT"): (50.0, B, LENGTH, 2 * LENGTH),
+            # the triglyceride: its glycerols do not pull each other, closer than a
+            # tail's 7.5 Å, and its glycerol and tails pull from 8 Å to 16.5
+            ("TGI", "TGI"): (50.0, 0.0, 7.0, 16.5),
+            ("TGI", "TGT"): (50.0, B, 8.0, 16.5),
+            ("TGT", "TGT"): (50.0, B, 8.0, 16.5),
+            # the diacylglycerol: the triglyceride's glycerol and two phospholipid
+            # tails (DGT, the same as PLT in every pair)
+            ("DGI", "DGI"): (50.0, 0.0, 7.0, 16.5),
+            ("DGI", "DGT"): (50.0, B, LENGTH, 2 * LENGTH),
+            ("DGT", "DGT"): (50.0, B, LENGTH, 2 * LENGTH),
+            # where they meet, a glycerol takes any tail for its own molecule's, and so
+            # does the phospholipid's interface bead; a tail takes another for PLT
+            ("PLT", "TGI"): (50.0, B, 8.0, 16.5),
+            ("PLT", "TGT"): (50.0, B, LENGTH, 2 * LENGTH),
+            ("PLT", "DGI"): (50.0, B, LENGTH, 2 * LENGTH),
+            ("PLT", "DGT"): (50.0, B, LENGTH, 2 * LENGTH),
+            ("DGT", "TGI"): (50.0, B, 8.0, 16.5),
+            ("DGT", "TGT"): (50.0, B, LENGTH, 2 * LENGTH),
+            ("DGI", "TGT"): (50.0, B, LENGTH, 2 * LENGTH),
+            # the interface bead pulls a glycerol at 0.75 of its pull on another
+            # interface bead: triglyceride gathers between the leaflets from 4% (not
+            # at 3%), and the leaflets hold 9.5, 18, 23 and 27 mol% diacylglycerol at
+            # 10 to 40% (Campomanes, Zoni & Vanni 2019: 9.3, 18.5, 22.5 and 24)
+            ("PLI", "TGI"): (50.0, 0.75 * B, 0.84 * LENGTH, 1.1 * 2 * LENGTH),
+            ("PLI", "DGI"): (50.0, 0.75 * B, 0.84 * LENGTH, 1.1 * 2 * LENGTH),
+            # and two glycerols meet as each meets its own kind
+            ("DGI", "TGI"): (50.0, 0.0, 7.0, 16.5),
+        },
+        molecules={
+            "PL": Molecule(
+                ("PLH", "PLI", "PLT", "PLT"), ("PLH", "PLI", "PLT1", "PLT2"), 1.0, separation=3
+            ),
+            "DG": Molecule(("DGI", "DGT", "DGT"), ("DGI", "DGT1", "DGT2"), None),
+            "TG": Molecule(("TGI", "TGT", "TGT", "TGT"), ("TGI", "TGT1", "TGT2", "TGT3"), None),
+        },  # fmt: skip
+        mass=200.0,  # every bead, of all three
+        name="kim2027",
+    ),
 }
-#: The set a phospholipid belongs to; ``TG`` is in both and goes with the others.
-MODEL_OF = {name: key for key, m in MODELS.items() for name in m.molecules if name != "TG"}
+#: The set a molecule is built from when none is named: the first in ``MODELS`` to have
+#: it (``PL`` and ``DG`` are wen2025's unless kim2027 is asked for).  ``TG``, in every
+#: set, goes with the others.
+MODEL_OF = {name: key for key, m in reversed(MODELS.items()) for name in m.molecules
+            if name != "TG"}  # fmt: skip
 DEFAULT_MODEL = "wen2025"
 
 
 def model_for(names, model: str | None = None) -> str:
-    """The set the molecules ``names`` are built from: the one given, or the one their
-    phospholipids belong to (``wen2025`` for triglyceride alone)."""
-    sets = {MODEL_OF[n] for n in names if n in MODEL_OF}
+    """The set the molecules ``names`` are built from: ``model``, which has to have them
+    all, or else the first set to have their phospholipids (``wen2025`` for triglyceride
+    alone)."""
+    names = list(names)
+    if model is not None:
+        if model not in MODELS:
+            raise ValueError(f"no parameter set {model!r}; there are {', '.join(MODELS)}")
+        missing = sorted(set(names) - set(MODELS[model].molecules))
+        if missing:
+            raise ValueError(f"the {model} set has no {', '.join(missing)}: a system holds one "
+                             f"set's lipids, and {model}'s are "
+                             f"{', '.join(MODELS[model].molecules)}")  # fmt: skip
+        return model
     unknown = sorted(set(names) - set(MODEL_OF) - {"TG"})
     if unknown:
         raise ValueError(f"the GrimeMadsen lipid model has no {', '.join(unknown)}; it has "
                          f"{', '.join([*MODEL_OF, 'TG'])}")  # fmt: skip
-    if model is not None:
-        if model not in MODELS:
-            raise ValueError(f"no parameter set {model!r}; there are {', '.join(MODELS)}")
-        sets.add(model)
+    sets = {MODEL_OF[n] for n in names if n in MODEL_OF}
     if len(sets) > 1:
-        raise ValueError("PL, DG are of the wen2025 set and PLS, PLT of kim2022: their beads "
-                         "were not made to meet, so a system holds one set's lipids")  # fmt: skip
+        raise ValueError("PL, DG are of the wen2025 set (or kim2027's, when it is named) and "
+                         "PLS, PLT of kim2022: their beads were not made to meet, so a system "
+                         "holds one set's lipids")  # fmt: skip
     return sets.pop() if sets else DEFAULT_MODEL
 
 

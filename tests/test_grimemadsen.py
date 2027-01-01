@@ -1,4 +1,4 @@
-"""The GrimeMadsen lipid model: its pair, its two parameter sets, and what is built."""
+"""The GrimeMadsen lipid model: its pair, its parameter sets, and what is built."""
 
 import math
 
@@ -38,7 +38,8 @@ def _energy(a, b, r0, rc, r):
 @pytest.mark.parametrize(("model", "lipid", "bead", "kind"), [
     ("wen2025", "PL", 0, "H"), ("wen2025", "PL", 1, "I"), ("wen2025", "PL", 3, "T"),
     ("wen2025", "TG", 0, "TGI"), ("kim2022", "PLS", 0, "H"), ("kim2022", "PLT", 1, "I"),
-    ("kim2022", "TG", 0, "TGI"),
+    ("kim2022", "TG", 0, "TGI"), ("kim2027", "PL", 1, "PLI"), ("kim2027", "TG", 0, "TGI"),
+    ("kim2027", "TG", 3, "TGT"),
 ])  # fmt: skip
 def test_pair_is_the_closed_form(model, lipid, bead, kind):
     a, b, r0, rc = gm.MODELS[model].pair(kind, kind)
@@ -104,6 +105,56 @@ def test_diacylglycerol():
     assert n_pl and n_dg and s.natoms == 4 * n_pl + 3 * n_dg
     assert len(s.table("angle_harm").values("fc")) == 2 * n_pl  # none of them DG's
     assert boonza.clusters(s, "resname DG and name G", cutoff=20.0).total == n_dg
+
+
+def test_kim2027():
+    """wen2025's phospholipid with a triglyceride and a diacylglycerol fitted to it, each
+    bead type named for its molecule."""
+    kim, wen = gm.MODELS["kim2027"], gm.MODELS["wen2025"]
+    pl, dg, tg = (kim.molecules[n] for n in ("PL", "DG", "TG"))
+    assert pl.beads == ("PLH", "PLI", "PLT", "PLT") and pl.names == ("PLH", "PLI", "PLT1", "PLT2")
+    assert dg.beads == ("DGI", "DGT", "DGT") and dg.names == ("DGI", "DGT1", "DGT2")
+    assert tg.beads == ("TGI", "TGT", "TGT", "TGT") and tg.names == ("TGI", "TGT1", "TGT2", "TGT3")
+    # the phospholipid is wen2025's
+    for a, b in (("H", "H"), ("I", "I"), ("T", "T"), ("H", "I"), ("H", "T"), ("I", "T")):
+        assert kim.pair(f"PL{a}", f"PL{b}") == wen.pair(a, b)
+    assert (pl.angle, pl.separation) == (1.0, 3)
+    assert (tg.angle, tg.separation) == (dg.angle, dg.separation) == (None, 1)
+    assert kim.mass == 200.0 and pl.mass is tg.mass is dg.mass is None  # every bead 200
+    push = (50.0, 0.0, 7.5, 15.0)
+    assert kim.pair("TGI", "TGI") == (50.0, 0.0, 7.0, 16.5)
+    pull = pytest.approx((50.0, gm.B, 8.0, 16.5))
+    assert kim.pair("TGI", "TGT") == kim.pair("TGT", "TGT") == pull
+    assert kim.pair("PLI", "TGI") == pytest.approx((50.0, 0.75 * gm.B, 6.3, 16.5))
+    assert kim.pair("PLT", "TGT") == kim.pair("PLT", "PLT")
+    assert kim.pair("PLI", "TGT") == kim.pair("PLI", "PLT") == push
+    assert kim.pair("PLT", "TGI") == kim.pair("TGI", "TGT")
+    assert kim.pair("PLH", "TGI") == kim.pair("PLH", "TGT") == push
+    # the diacylglycerol is the triglyceride's glycerol on two phospholipid tails
+    assert kim.pair("DGI", "DGI") == kim.pair("TGI", "TGI") == kim.pair("DGI", "TGI")
+    assert kim.pair("PLI", "DGI") == kim.pair("PLI", "TGI")
+    assert kim.pair("PLH", "DGI") == push
+    for t in kim.types:
+        assert kim.pair("DGT", t) == kim.pair("PLT", "PLT" if t == "DGT" else t)
+    assert kim.pair("DGI", "TGT") == kim.pair("DGI", "DGT") == kim.pair("PLT", "PLT")
+    assert max(kim.pair(a, b)[3] for a in kim.types for b in kim.types) <= 16.5
+    a, b, r0, rc = kim.pair("PLI", "TGI")
+    for r in (3.0, r0, 0.5 * (r0 + rc), rc + 0.5):
+        got = _two("kim2027", "PL", 1, "TG", 0, r)
+        assert got == pytest.approx(_energy(a, b, r0, rc, r) * KT, abs=1e-6)
+    # it is built only when it is named: PL and DG are wen2025's otherwise
+    assert gm.model_for(["PL", "DG", "TG"]) == "wen2025"
+    assert gm.model_for(["PL", "DG", "TG"], "kim2027") == "kim2027"
+    with pytest.raises(ValueError, match="the kim2027 set has no PLS"):
+        gm.model_for(["PL", "PLS"], "kim2027")
+    s = gm.bilayer({"PL": 8, "DG": 1, "TG": 1}, size=60.0, model="kim2027")
+    assert s.cts[0][gm.MODEL_KEY] == "kim2027" and np.allclose(s.atoms["mass"], 200.0)
+    assert set(s.table("nonbonded").params["type"]) == set(kim.types)
+    for name, mol in kim.molecules.items():
+        ids = s.select(f"resname {name}").ids
+        assert len(ids) and set(np.asarray(s.atoms["name"])[ids]) == set(mol.names)
+    assert boonza.clusters(s, "resname TG and name TGI", cutoff=20.0).total == (
+        np.asarray(s.residues["name"]) == "TG").sum()  # fmt: skip
 
 
 def test_a_cross_pair_only_pushes():
