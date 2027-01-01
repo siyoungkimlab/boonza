@@ -70,8 +70,7 @@ from pathlib import Path
 import numpy as np
 
 from .analysis import MN_PER_M, area_derivative  # noqa: F401 - gm.area_derivative, as before
-from .membrane import Lipid, between_layers, check_between, lay, sphere_points
-from .membrane import membrane as _membrane
+from .placement import Lipid, between_layers, check_between, lay, sphere_points
 from .system import System
 
 KB = 1.987204259e-3  # kcal/mol/K
@@ -394,7 +393,7 @@ def forcefield(name: str = DEFAULT_MODEL) -> Model:
         ff = gm.forcefield("wen2025")
         ff.pair("TGI", "TGT", r0=7.5, rc=16.5)  # only what is named changes
         ff.add_lipid("LPL", ["H", "I", "T"], angle=1.0)
-        s = gm.bilayer({"PL": 9, "LPL": 1}, model=ff)
+        s = boonza.bilayer({"PL": 9, "LPL": 1}, model=ff)
 
     The sets in ``MODELS`` stay as they are."""
     if name not in MODELS:
@@ -596,7 +595,7 @@ def _embed(placed, protein: Protein | None, origin, clearance: float):
 
 def templates(model: str | Model = DEFAULT_MODEL) -> dict[str, Lipid]:
     """Each molecule of a set as a straight chain along z, its head up and its last
-    bead at z = 0: what :func:`boonza.membrane.lay` places."""
+    bead at z = 0: what :func:`boonza.placement.lay` places."""
     out = {}
     molecules = (model if isinstance(model, Model) else MODELS[model]).molecules
     for name, mol in molecules.items():
@@ -768,13 +767,13 @@ def temperature_of(system: System) -> float:
     raise ValueError(why)
 
 
-def bilayer(upper: dict, lower: dict | None = None, size=None,
-            area_per_lipid: float = AREA_PER_LIPID, height: float | None = None,
-            model: str | Model | None = None, temperature: float = TEMPERATURE,
-            angle: float | dict | None = None, seed: int = 0,
-            protein: Protein | None = None, clearance: float = 6.0,
-            between: dict | None = None, separation: float = 0.0,
-            numbers: bool = False) -> System:  # fmt: skip
+def _bilayer(upper: dict, lower: dict | None = None, size=None,
+             area_per_lipid: float = AREA_PER_LIPID, height: float | None = None,
+             model: str | Model | None = None, temperature: float = TEMPERATURE,
+             angle: float | dict | None = None, seed: int = 0,
+             protein: Protein | None = None, clearance: float = 6.0,
+             between: dict | None = None, separation: float = 0.0,
+             numbers: bool = False) -> System:  # fmt: skip
     """A flat bilayer in the xy plane of a box with nothing else in it.
 
     ``upper``/``lower``: molecule name -> share in each leaflet (``lower`` is
@@ -789,13 +788,14 @@ def bilayer(upper: dict, lower: dict | None = None, size=None,
     within ``clearance`` Å of one of its beads.
 
     ``numbers``: ``upper`` and ``lower`` are then how many of each molecule a leaflet
-    has, not shares, and ``size`` is left out, as for :func:`boonza.martini.bilayer`:
+    has, not shares, and ``size`` is left out, as in Martini (:func:`boonza.bilayer`):
     the box is the square that the larger leaflet covers at ``area_per_lipid``, on a
     lattice of at least that many sites, and the smaller leaflet starts with room to
-    spare.  ``gm.bilayer({"PL": 980, "TG": 20}, numbers=True)`` is a thousand a leaflet.
+    spare.  ``boonza.bilayer({"PL": 980, "TG": 20}, model="kim2027", numbers=True)`` is a
+    thousand a leaflet.
 
     ``between`` makes it a trilayer, the model of a lipid droplet's surface, as for
-    :func:`boonza.martini.bilayer`: the two leaflets ``separation`` Å apart and the
+    Martini's: the two leaflets ``separation`` Å apart and the
     space between them filled with the molecules named, by share, as many as that
     volume holds at :data:`BEAD_VOLUME` a bead -- ``between={"TG": 1}, separation=80.0``
     for 8 nm of triolein.  The box grows by ``separation``.
@@ -844,12 +844,12 @@ def bilayer(upper: dict, lower: dict | None = None, size=None,
     return build(molecules, cell, key, temperature, angle, held)
 
 
-def vesicle(outer: dict, inner: dict | None = None, radius: float = 200.0,
-            area_per_lipid: float = AREA_PER_LIPID, spacing: float | None = None,
-            padding: float = 100.0,
-            model: str | Model | None = None, temperature: float = TEMPERATURE,
-            angle: float | dict | None = None, seed: int = 0,
-            protein: Protein | None = None, clearance: float = 6.0) -> System:  # fmt: skip
+def _vesicle(outer: dict, inner: dict | None = None, radius: float = 200.0,
+             area_per_lipid: float = AREA_PER_LIPID, spacing: float | None = None,
+             padding: float = 100.0,
+             model: str | Model | None = None, temperature: float = TEMPERATURE,
+             angle: float | dict | None = None, seed: int = 0,
+             protein: Protein | None = None, clearance: float = 6.0) -> System:  # fmt: skip
     """A vesicle, a bilayer closed on itself, at the centre of a cubic box.
 
     ``radius`` (Å) is the midsurface's, where the leaflets meet.  Each leaflet has as
@@ -883,15 +883,15 @@ def vesicle(outer: dict, inner: dict | None = None, radius: float = 200.0,
     return build(molecules, cell, key, temperature, angle, held)
 
 
-def tube(outer: dict, inner: dict | None = None, radius: float = 150.0, length: float = 200.0,
-         area_per_lipid: float = AREA_PER_LIPID, spacing: float | None = None,
-         padding: float = 100.0,
-         model: str | Model | None = None, temperature: float = TEMPERATURE,
-         angle: float | dict | None = None, seed: int = 0) -> System:  # fmt: skip
+def _tube(outer: dict, inner: dict | None = None, radius: float = 150.0, length: float = 200.0,
+          area_per_lipid: float = AREA_PER_LIPID, spacing: float | None = None,
+          padding: float = 100.0,
+          model: str | Model | None = None, temperature: float = TEMPERATURE,
+          angle: float | dict | None = None, seed: int = 0) -> System:  # fmt: skip
     """A membrane tube, a bilayer rolled about z and joined to itself across the box.
 
     ``radius`` (Å) is that of the bilayer's midsurface and ``length`` that of the box
-    along z.  As in :func:`vesicle`, each leaflet is given the lipids that cover it at
+    along z.  As in :func:`_vesicle`, each leaflet is given the lipids that cover it at
     ``area_per_lipid`` where its own middle is, half of ``spacing`` Å from the
     midsurface, so the outer one holds more.  ``padding`` Å of nothing are left
     around the tube.  Run
@@ -922,21 +922,6 @@ def tube(outer: dict, inner: dict | None = None, radius: float = 150.0, length: 
     placed = lay(templates(key), leaves, None, cell, step, 0.0,
                  np.random.default_rng(seed), core=LENGTH / 2, rotations=1)  # fmt: skip
     return build([m for leaflet in placed for m in leaflet], cell, key, temperature, angle)
-
-
-def membrane(shape: str, upper: dict, lower: dict | None = None, *, size=None,
-             numbers: bool = False, between: dict | None = None, separation: float = 60.0,
-             radius: float = 200.0, length: float = 200.0, **common) -> System:  # fmt: skip
-    """A membrane of ``shape`` (``bilayer``, ``trilayer``, ``vesicle`` or ``tube``), as
-    :func:`boonza.martini.membrane` builds one, with the same arguments: ``upper``/``lower``
-    are the outer and inner leaflets of a curved one; ``size`` and ``numbers`` are a flat
-    membrane's, ``between``/``separation`` a trilayer's, ``radius`` a vesicle's and a
-    tube's and ``length`` a tube's.  The rest goes to :func:`bilayer`, :func:`vesicle` or
-    :func:`tube` as it is.  Å.
-    """
-    builders = {"bilayer": bilayer, "vesicle": vesicle, "tube": tube}
-    return _membrane(builders, shape, upper, lower, size, numbers, between, separation, radius,
-                     length, common)  # fmt: skip
 
 
 def bulk(numbers: dict, model: str | Model | None = None, temperature: float = TEMPERATURE,

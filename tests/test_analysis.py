@@ -221,10 +221,12 @@ def test_area_derivative_scales_molecules_under_constraints():
 
 @pytest.mark.slow
 def test_leaflet_depth_follows_the_two_surfaces():
-    from boonza.martini import bilayer, parameters
+    from boonza.martini import parameters
 
     lipids = parameters("martini_v3.0.0_ffbonded_v2.itp", "martini_v3.0.0_phospholipids_PC_v2.itp")
-    s = bilayer(lipids, {"POPC": 16}, numbers=True, salt=0).system()
+    s = boonza.bilayer(
+        {"POPC": 16}, numbers=True, salt=0, model="martini3", lipid_itps=lipids
+    ).system()
     up, lo = "chain UPPER and name PO4", "chain LOWER and name PO4"
     phosphate = boonza.leaflet_depth(s, "name PO4", upper=up, lower=lo)
     upper = np.isin(np.unique(s.atoms["residue"][s.select("name PO4").ids]),

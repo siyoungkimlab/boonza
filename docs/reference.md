@@ -877,6 +877,128 @@ run was built from, where the model can use one.  ``model``: ``sirah``,
 Which model ``cg``'s beads are: ``sirah`` (its backbone beads GN, GC, GO, or a
 nucleotide's PX), ``martini`` (a BB bead), or None when it is neither.
 
+## Membranes
+
+### `boonza.membrane(shape: 'str', upper: 'dict', lower: 'dict | None' = None, *, model, size=None, numbers: 'bool' = False, between: 'dict | None' = None, separation: 'float' = 60.0, radius: 'float | None' = None, length: 'float | None' = None, **settings)`
+
+A membrane of ``shape`` (:data:`boonza.placement.SHAPES`: ``bilayer``,
+``trilayer``, ``vesicle`` or ``tube``), by name: what ``boonza md`` and the viewer's
+Membrane Builder build with, so that one cannot be asked for what the other cannot.
+
+``upper``/``lower`` are the outer and inner leaflets of a curved one.  What each
+shape takes is checked here: ``size`` and ``numbers`` are a flat membrane's
+(:func:`bilayer`), ``between``/``separation`` a trilayer's, ``radius`` a vesicle's
+(:func:`vesicle`) and a tube's and ``length`` a tube's (:func:`tube`), and so is
+``spacing``; the rest goes to the builder as it is.
+
+The size is in Å and a lipid is named as its model names it (``POPC``, ``TO``;
+``PL``, ``TG``).  ``area_per_lipid`` (Å²; Martini's 60, GrimeMadsen's 64 by default)
+and ``seed`` are every model's.
+
+Martini's own: ``water`` (Å beyond the lipids and the protein), ``salt`` (mol/L),
+``protein`` (a martinized system, from :func:`boonza.martinize`, its z the membrane
+normal), ``protein_origin``, ``protein_shift``, ``copies``, ``protein_distance``,
+``lipid_clash``, ``overlap`` (a flat membrane's: ``"shift"`` moves a lipid the
+protein touches aside, ``"remove"`` leaves it out), ``bound`` (lipids already in
+the protein's sites) and ``lipid_itps`` (lipid files in place of the set's, a set's
+name standing for its files).
+
+GrimeMadsen's own: ``temperature`` (K, the one the parameters, in kT, are turned into
+kcal/mol at and so the one to run at), ``angle`` (a phospholipid's angle strength,
+kT/rad², for all or by name), ``protein`` (a :class:`boonza.grimemadsen.Protein`),
+``clearance`` (Å around it that no lipid keeps a bead in), ``height`` (a flat box's z)
+and ``padding`` (Å of nothing around a vesicle or a tube).
+
+### `boonza.bilayer(upper: 'dict', lower: 'dict | None' = None, *, model, size=None, numbers: 'bool' = False, between: 'dict | None' = None, separation: 'float' = 0.0, **settings)`
+
+A flat bilayer in the xy plane, its midplane at the middle of the box.
+
+``upper``/``lower``: lipid name -> share in each leaflet (``lower`` is ``upper`` by
+default), on the lattice nearest ``area_per_lipid`` Å² a lipid.  The membrane is
+``size`` Å square, or (x, y); 100 Å square by default.  With ``numbers`` they are how
+many of each lipid a leaflet has instead, ``size`` is left out, and the box is the
+square the larger leaflet covers (and the protein beside it): x and y are the same.
+
+``between`` makes it a trilayer, the model of a lipid droplet's surface: the two
+leaflets ``separation`` Å apart, and the space between them filled with the molecules
+named, by share, as many as that volume holds -- ``between={"TO": 1},
+separation=60.0`` for 6 nm of triolein under two monolayers.
+
+The size is in Å and a lipid is named as its model names it (``POPC``, ``TO``;
+``PL``, ``TG``).  ``area_per_lipid`` (Å²; Martini's 60, GrimeMadsen's 64 by default)
+and ``seed`` are every model's.
+
+Martini's own: ``water`` (Å beyond the lipids and the protein), ``salt`` (mol/L),
+``protein`` (a martinized system, from :func:`boonza.martinize`, its z the membrane
+normal), ``protein_origin``, ``protein_shift``, ``copies``, ``protein_distance``,
+``lipid_clash``, ``overlap`` (a flat membrane's: ``"shift"`` moves a lipid the
+protein touches aside, ``"remove"`` leaves it out), ``bound`` (lipids already in
+the protein's sites) and ``lipid_itps`` (lipid files in place of the set's, a set's
+name standing for its files).
+
+GrimeMadsen's own: ``temperature`` (K, the one the parameters, in kT, are turned into
+kcal/mol at and so the one to run at), ``angle`` (a phospholipid's angle strength,
+kT/rad², for all or by name), ``protein`` (a :class:`boonza.grimemadsen.Protein`),
+``clearance`` (Å around it that no lipid keeps a bead in), ``height`` (a flat box's z)
+and ``padding`` (Å of nothing around a vesicle or a tube).
+
+### `boonza.vesicle(outer: 'dict', inner: 'dict | None' = None, *, model, radius: 'float', **settings)`
+
+A vesicle, a bilayer closed on itself, at the centre of a cubic box.
+
+``radius`` (Å) is its midsurface's, where the two leaflets meet, and ``outer``/
+``inner`` the leaflets' lipids by share (``inner`` is ``outer`` by default).  Each
+leaflet has as many lipids as ``area_per_lipid`` allows on the sphere through its
+own middle, so the outer one holds more; ``spacing`` (Å) is how far apart those two
+middles are (the model's lipids' length by default), more of it giving the outer
+leaflet more lipids and the inner fewer.  Neither lipids nor water cross the
+membrane in a run of ordinary length, so what each leaflet and the inside have is
+what was built.
+
+The size is in Å and a lipid is named as its model names it (``POPC``, ``TO``;
+``PL``, ``TG``).  ``area_per_lipid`` (Å²; Martini's 60, GrimeMadsen's 64 by default)
+and ``seed`` are every model's.
+
+Martini's own: ``water`` (Å beyond the lipids and the protein), ``salt`` (mol/L),
+``protein`` (a martinized system, from :func:`boonza.martinize`, its z the membrane
+normal), ``protein_origin``, ``protein_shift``, ``copies``, ``protein_distance``,
+``lipid_clash``, ``overlap`` (a flat membrane's: ``"shift"`` moves a lipid the
+protein touches aside, ``"remove"`` leaves it out), ``bound`` (lipids already in
+the protein's sites) and ``lipid_itps`` (lipid files in place of the set's, a set's
+name standing for its files).
+
+GrimeMadsen's own: ``temperature`` (K, the one the parameters, in kT, are turned into
+kcal/mol at and so the one to run at), ``angle`` (a phospholipid's angle strength,
+kT/rad², for all or by name), ``protein`` (a :class:`boonza.grimemadsen.Protein`),
+``clearance`` (Å around it that no lipid keeps a bead in), ``height`` (a flat box's z)
+and ``padding`` (Å of nothing around a vesicle or a tube).
+
+### `boonza.tube(outer: 'dict', inner: 'dict | None' = None, *, model, radius: 'float', length: 'float', **settings)`
+
+A membrane tube, a bilayer rolled into a cylinder along z and joined to itself
+across the box, so that it is endless.
+
+``radius`` (Å) is its midsurface's and ``length`` the box's z.  ``outer``/``inner``,
+``area_per_lipid`` and ``spacing`` are as a :func:`vesicle` takes them.
+
+The size is in Å and a lipid is named as its model names it (``POPC``, ``TO``;
+``PL``, ``TG``).  ``area_per_lipid`` (Å²; Martini's 60, GrimeMadsen's 64 by default)
+and ``seed`` are every model's.
+
+Martini's own: ``water`` (Å beyond the lipids and the protein), ``salt`` (mol/L),
+``protein`` (a martinized system, from :func:`boonza.martinize`, its z the membrane
+normal), ``protein_origin``, ``protein_shift``, ``copies``, ``protein_distance``,
+``lipid_clash``, ``overlap`` (a flat membrane's: ``"shift"`` moves a lipid the
+protein touches aside, ``"remove"`` leaves it out), ``bound`` (lipids already in
+the protein's sites) and ``lipid_itps`` (lipid files in place of the set's, a set's
+name standing for its files).
+
+GrimeMadsen's own: ``temperature`` (K, the one the parameters, in kT, are turned into
+kcal/mol at and so the one to run at), ``angle`` (a phospholipid's angle strength,
+kT/rad², for all or by name), ``protein`` (a :class:`boonza.grimemadsen.Protein`),
+``clearance`` (Å around it that no lipid keeps a bead in), ``height`` (a flat box's z)
+and ``padding`` (Å of nothing around a vesicle or a tube).
+
 ## Martini
 
 ### `boonza.martinize(system, atoms: 'str' = 'protein', *, ss: 'str | None' = None, trust_connectivity: 'bool' = False, elastic: 'bool' = False, elastic_selection: 'str | None' = None, elastic_fc: 'float' = 700.0, elastic_lower: 'float' = 0.0, elastic_upper: 'float' = 9.0, elastic_decay: 'float' = 0.0, elastic_power: 'float' = 0.0, elastic_min_fc: 'float' = 0.0, res_min_dist: 'int | None' = None, cys: 'str | float' = 'auto', neutral_termini: 'bool' = False, scfix: 'bool' = True, extdih: 'bool' = False, forcefield: 'str' = 'martini3001', cofactors: 'bool' = False, cofactor_fc: 'float' = 700.0, cofactor_neighbours=None, cofactor_tethers=None, cofactor_reach: 'float' = 12.0, cofactor_anchors: 'bool' = True, cofactor_side_chains: 'bool' = False, go=None, go_eps: 'float' = 9.414, go_low: 'float' = 0.3, go_up: 'float' = 1.1, go_res_dist: 'int' = 3) -> 'Martinized'`
@@ -996,138 +1118,6 @@ to ``salt`` mol/L, counted against the waters as boonza's all-atom
 ``ion_distance`` Å from the proteins, picked in an order fixed by
 ``seed``.
 
-### `boonza.martini.bilayer(lipid_itps, upper: 'dict', lower: 'dict | None' = None, size=None, area_per_lipid: 'float' = 60.0, water: 'float' = 25.0, salt: 'float' = 0.15, protein: 'Martinized | None' = None, protein_origin: 'bool' = False, protein_shift: 'float' = 0.0, martini: 'int' = 3, lipid_clash: 'float | None' = None, seed: 'int' = 0, copies: 'int' = 1, protein_distance: 'float | None' = None, between: 'dict | None' = None, separation: 'float' = 0.0, overlap: 'str' = 'shift', numbers: 'bool' = False, bound: 'dict | None' = None) -> 'Martinized'`
-
-A Martini lipid bilayer in water, optionally around proteins, as insane builds one.
-
-``upper``/``lower``: lipid name -> share in each leaflet (``lower`` is
-``upper`` by default), for molecule types in ``lipid_itps`` (Martini's
-lipid and sterol topologies).  The membrane is ``size`` Å square (or
-(x, y)) with lipids on the lattice nearest ``area_per_lipid`` Å² per
-lipid, lies in the xy plane with its midplane at the box's center, and
-has ``water`` Å of water beyond its lipids on each side (and beyond the
-protein).  Each lipid is a straight template from its topology, turned
-about its axis the way, of 12 tried at random, that keeps it farthest
-from the lipids already around it.
-
-``protein``: a martinized system (from :func:`boonza.martinize`),
-oriented with the membrane normal along z.  Its center goes to the
-middle of the box; along z, its center goes to the midplane, or with
-``protein_origin`` its z = 0 does (as OPM orients structures), then it
-moves by ``protein_shift`` Å.  No lipid is put with a bead within
-``lipid_clash`` Å of a protein bead (3 by default, beads being soft and
-the first minimization parting them; 4.5 with ``overlap="remove"``), and
-the lipids of a leaflet keep the shares asked for, so a protein that
-takes more of one leaflet than of the other leaves that leaflet fewer
-lipids of the same composition.  The result's ``membrane`` says what was
-built: each leaflet's lipids, the area the protein covers in it
-(``protein_area``), the leaflet's own (``total_area``, the box's), what
-is left to the lipids (``lipid_area``) and that for each of them
-(``area_per_lipid``), in Å².
-Water and ions are then added as :func:`boonza.martini.solvate` adds them.
-
-``copies`` of the protein go on a grid, as square as their number allows,
-with ``protein_distance`` Å (30 by default) at least between one copy and
-the next -- and between a copy and its own periodic image, which is what
-the distance means for a single protein.  A copy's width is that of the
-circle around it, so the distance holds however the copies turn.  Without
-``size`` the membrane is as large as the copies need (100 Å at least); a
-``size`` too small for them is an error.  For one protein the distance is
-asked for only when ``protein_distance`` is given.
-
-``overlap``: what becomes of a lipid that would touch the protein.
-``"shift"`` (the default) moves it aside, as mstool's builder does.  Each
-leaflet holds what the area the protein leaves it holds -- the box's, less
-the protein's footprint in that leaflet, over the lattice's area a lipid --
-so a protein wider on one side leaves that leaflet fewer lipids, by its
-area and no more.  The lipids on sites clear of the protein stay on them;
-the ones the protein left no site go, one at a time, where there is most
-room, which is the ring around the protein that sites a lipid apart could
-not use, as near it as ``lipid_clash``.  ``"remove"`` leaves those out and
-moves nothing, as insane does and as a vesicle or a tube always does:
-fewer lipids, by that ring, and a gap around the protein for the run to
-close.
-
-``numbers``: ``upper`` and ``lower`` are then how many of each lipid a
-leaflet has, not shares, and ``size`` is left out: the box is the square
-that the larger leaflet covers, its lipids at ``area_per_lipid`` and the
-protein's footprint beside them, so the other leaflet, given fewer than
-that holds, starts with room to spare.  Every lipid asked for is placed,
-on the lattice and, past its sites, where there is most room.
-
-``between`` makes it a trilayer, the model of a lipid droplet's surface: the
-two leaflets ``separation`` Å apart, and the space between them filled with
-the molecules named, by share -- ``between={"TO": 1}, separation=60.0`` for
-six nanometers of triolein under two monolayers.  As many molecules go in as
-that volume holds (counted from their beads, so roughly: let the pressure
-settle it), in layers on lattices, straight as the lipids are; a run melts
-them.  z = 0 is still the middle of it all, so a protein meant for one
-monolayer is put there with ``protein_shift`` or by its own coordinates.
-
-``bound``: lipids that are already where they belong -- one in the protein's
-binding site, say -- as {lipid name: [beads, ...]}, each an array of that
-lipid's beads (Å, in its topology's order) in the coordinates ``protein`` has.
-They go where the protein goes, keep their places, and are a lipid like any
-other in the topology and in the run: nothing holds them.  The membrane's own
-lipids and the water are put around them as around the protein, whose area in
-a leaflet they add to.
-
-``martini``: which Martini the lipid topologies are, 3 or 2.  It picks
-the water and ions written beside them and the parameter file the
-topology includes; it does not change how the bilayer is built, which
-reads every bead and bond from ``lipid_itps``.
-
-### `boonza.martini.vesicle(lipid_itps, outer: 'dict', inner: 'dict | None' = None, radius: 'float' = 80.0, area_per_lipid: 'float' = 60.0, water: 'float' = 25.0, salt: 'float' = 0.15, protein: 'Martinized | None' = None, protein_origin: 'bool' = False, protein_shift: 'float' = 0.0, martini: 'int' = 3, lipid_clash: 'float' = 4.5, seed: 'int' = 0, copies: 'int' = 1, protein_distance: 'float | None' = None, spacing: 'float | None' = None) -> 'Martinized'`
-
-A Martini vesicle in a cube of water: a bilayer closed on itself.
-
-``radius`` (Å) is that of the midsurface, where the two leaflets meet.
-``outer``/``inner`` are the leaflets' lipids, as :func:`bilayer`'s
-``upper``/``lower``.  A leaflet's lipids are spread evenly over the
-sphere, as many as ``area_per_lipid`` allows on the surface through the
-middle of that leaflet -- so the outer leaflet holds more lipids than the
-inner one, by more the smaller the vesicle.  ``spacing`` Å is how far apart the
-two middles are (the lipids' length by default): more of it gives the outer
-leaflet more lipids and the inner fewer.  Water fills the cube,
-``water`` Å beyond the vesicle on every side, and the vesicle's inside.
-
-``protein``: as for :func:`bilayer`, with its z the membrane normal and
-+z the outside.  One copy sits at the vesicle's +z pole; ``copies`` are
-spread evenly over the sphere, each turned so that its own z points
-outward, and ``protein_distance`` Å (30 by default) at least are kept
-between the circles around them.
-
-The numbers inside a vesicle are fixed once it is closed: neither water
-nor lipids cross the membrane in a simulation of ordinary length, so the
-lipids of the two leaflets and the water enclosed stay what was built.
-
-### `boonza.martini.tube(lipid_itps, outer: 'dict', inner: 'dict | None' = None, radius: 'float' = 50.0, length: 'float' = 100.0, area_per_lipid: 'float' = 60.0, water: 'float' = 25.0, salt: 'float' = 0.15, protein: 'Martinized | None' = None, protein_origin: 'bool' = False, protein_shift: 'float' = 0.0, martini: 'int' = 3, lipid_clash: 'float' = 4.5, seed: 'int' = 0, copies: 'int' = 1, protein_distance: 'float | None' = None, spacing: 'float | None' = None) -> 'Martinized'`
-
-A Martini membrane tube: a bilayer rolled into a cylinder along z.
-
-``radius`` (Å) is that of the midsurface and ``length`` the box's z, which
-the tube spans, so it is endless through the periodic boundary.
-``outer``/``inner`` and the count of lipids in each leaflet are as for
-:func:`vesicle`: ``area_per_lipid`` on the surface through the middle of
-the leaflet, the middles ``spacing`` Å apart.  Water fills the inside of the
-tube and the box around it, ``water`` Å beyond the lipids in x and y.
-
-``protein``: as for :func:`bilayer`, with its z the membrane normal, +z
-the outside and its x along the tube.  ``copies`` wind around the tube,
-evenly along it and a golden angle apart around it, at least
-``protein_distance`` Å (30 by default) between the circles around them;
-for one protein that is asked of its periodic images along the tube, and
-only when ``protein_distance`` is given.
-
-### `boonza.martini.membrane(lipid_itps, shape: 'str', upper: 'dict', lower: 'dict | None' = None, *, size=None, numbers: 'bool' = False, between: 'dict | None' = None, separation: 'float' = 60.0, radius: 'float' = 80.0, length: 'float' = 100.0, **common) -> 'Martinized'`
-
-A membrane of ``shape`` (:data:`SHAPES`): what ``boonza md`` and the viewer's
-Membrane Builder both build with, so that one cannot be asked for what the other
-cannot.  ``upper``/``lower`` are the outer and inner leaflets of a curved one;
-``size`` and ``numbers`` are a flat membrane's, ``between``/``separation`` a
-trilayer's, ``radius`` a vesicle's and a tube's and ``length`` a tube's.  The
-rest goes to :func:`bilayer`, :func:`vesicle` or :func:`tube` as it is.  Å.
-
 ### `boonza.martini.lipid_templates(itps, names=None) -> 'dict[str, Lipid]'`
 
 Templates for the molecule types in ``itps`` (Martini lipid topologies).
@@ -1156,68 +1146,6 @@ only the frames of the runs that carried that probe.
 Contacts as a fraction of frames, residues down and probes across.
 
 ## GrimeMadsen lipids
-
-### `boonza.grimemadsen.bilayer(upper: 'dict', lower: 'dict | None' = None, size=None, area_per_lipid: 'float' = 64.0, height: 'float | None' = None, model: 'str | Model | None' = None, temperature: 'float' = 310.0, angle: 'float | dict | None' = None, seed: 'int' = 0, protein: 'Protein | None' = None, clearance: 'float' = 6.0, between: 'dict | None' = None, separation: 'float' = 0.0, numbers: 'bool' = False) -> 'System'`
-
-A flat bilayer in the xy plane of a box with nothing else in it.
-
-``upper``/``lower``: molecule name -> share in each leaflet (``lower`` is
-``upper`` by default); ``TG`` may be one of them, and starts among the lipids as
-one of them.  The membrane is ``size`` Å square (or (x, y); 100 by default), with
-the lipids of a leaflet on the lattice nearest ``area_per_lipid`` Å² each, and the box is
-``height`` Å tall (the membrane's thickness and 100 Å by default: the model has
-no water, so the height only has to keep the membrane from its own image).
-
-``protein`` (:func:`seipin`, or a :class:`Protein` of one's own) is put at the
-middle of the membrane, its -z side below, in place of every lipid that has a bead
-within ``clearance`` Å of one of its beads.
-
-``numbers``: ``upper`` and ``lower`` are then how many of each molecule a leaflet
-has, not shares, and ``size`` is left out, as for :func:`boonza.martini.bilayer`:
-the box is the square that the larger leaflet covers at ``area_per_lipid``, on a
-lattice of at least that many sites, and the smaller leaflet starts with room to
-spare.  ``gm.bilayer({"PL": 980, "TG": 20}, numbers=True)`` is a thousand a leaflet.
-
-``between`` makes it a trilayer, the model of a lipid droplet's surface, as for
-:func:`boonza.martini.bilayer`: the two leaflets ``separation`` Å apart and the
-space between them filled with the molecules named, by share, as many as that
-volume holds at :data:`BEAD_VOLUME` a bead -- ``between={"TG": 1}, separation=80.0``
-for 8 nm of triolein.  The box grows by ``separation``.
-
-### `boonza.grimemadsen.vesicle(outer: 'dict', inner: 'dict | None' = None, radius: 'float' = 200.0, area_per_lipid: 'float' = 64.0, spacing: 'float | None' = None, padding: 'float' = 100.0, model: 'str | Model | None' = None, temperature: 'float' = 310.0, angle: 'float | dict | None' = None, seed: 'int' = 0, protein: 'Protein | None' = None, clearance: 'float' = 6.0) -> 'System'`
-
-A vesicle, a bilayer closed on itself, at the centre of a cubic box.
-
-``radius`` (Å) is the midsurface's, where the leaflets meet.  Each leaflet has as
-many lipids as ``area_per_lipid`` allows on the sphere through its middle, so the
-outer one holds more; the two middles are ``spacing`` Å apart (:data:`SPACING` by
-default), so more of it gives the outer leaflet more lipids and the inner fewer.
-``padding`` Å of nothing are left around the vesicle.
-
-``protein`` is put at the top of the vesicle, its axis through the centre and its
--z side inside, where the ring it crosses the membrane at (``protein.radius``)
-is on the midsurface, in place of every lipid with a bead within ``clearance`` Å.
-
-### `boonza.grimemadsen.tube(outer: 'dict', inner: 'dict | None' = None, radius: 'float' = 150.0, length: 'float' = 200.0, area_per_lipid: 'float' = 64.0, spacing: 'float | None' = None, padding: 'float' = 100.0, model: 'str | Model | None' = None, temperature: 'float' = 310.0, angle: 'float | dict | None' = None, seed: 'int' = 0) -> 'System'`
-
-A membrane tube, a bilayer rolled about z and joined to itself across the box.
-
-``radius`` (Å) is that of the bilayer's midsurface and ``length`` that of the box
-along z.  As in :func:`vesicle`, each leaflet is given the lipids that cover it at
-``area_per_lipid`` where its own middle is, half of ``spacing`` Å from the
-midsurface, so the outer one holds more.  ``padding`` Å of nothing are left
-around the tube.  Run
-it with ``coupling="axial"``, which lets the length find where the tube is free of
-stress along its axis.
-
-### `boonza.grimemadsen.membrane(shape: 'str', upper: 'dict', lower: 'dict | None' = None, *, size=None, numbers: 'bool' = False, between: 'dict | None' = None, separation: 'float' = 60.0, radius: 'float' = 200.0, length: 'float' = 200.0, **common) -> 'System'`
-
-A membrane of ``shape`` (``bilayer``, ``trilayer``, ``vesicle`` or ``tube``), as
-:func:`boonza.martini.membrane` builds one, with the same arguments: ``upper``/``lower``
-are the outer and inner leaflets of a curved one; ``size`` and ``numbers`` are a flat
-membrane's, ``between``/``separation`` a trilayer's, ``radius`` a vesicle's and a
-tube's and ``length`` a tube's.  The rest goes to :func:`bilayer`, :func:`vesicle` or
-:func:`tube` as it is.  Å.
 
 ### `boonza.grimemadsen.bulk(numbers: 'dict', model: 'str | Model | None' = None, temperature: 'float' = 310.0, angle: 'float | dict | None' = None, seed: 'int' = 0) -> 'System'`
 
@@ -1266,13 +1194,14 @@ tail -- is an error, rather than a guess.
 
 ### `boonza.grimemadsen.model_for(names, model: 'str | None' = None) -> 'str'`
 
-The set the molecules ``names`` are built from: the one given, or the one their
-phospholipids belong to (``wen2025`` for triglyceride alone).
+The set the molecules ``names`` are built from: ``model``, which has to have them
+all, or else the first set to have their phospholipids (``wen2025`` for triglyceride
+alone).
 
 ### `boonza.grimemadsen.templates(model: 'str | Model' = 'wen2025') -> 'dict[str, Lipid]'`
 
 Each molecule of a set as a straight chain along z, its head up and its last
-bead at z = 0: what :func:`boonza.membrane.lay` places.
+bead at z = 0: what :func:`boonza.placement.lay` places.
 
 ### `boonza.grimemadsen.forcefield(name: 'str' = 'wen2025') -> 'Model'`
 
@@ -1281,7 +1210,7 @@ A copy of one of boonza's sets, to change and hand to the builders:
     ff = gm.forcefield("wen2025")
     ff.pair("TGI", "TGT", r0=7.5, rc=16.5)  # only what is named changes
     ff.add_lipid("LPL", ["H", "I", "T"], angle=1.0)
-    s = gm.bilayer({"PL": 9, "LPL": 1}, model=ff)
+    s = boonza.bilayer({"PL": 9, "LPL": 1}, model=ff)
 
 The sets in ``MODELS`` stay as they are.
 

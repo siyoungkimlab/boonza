@@ -99,7 +99,7 @@ def test_diacylglycerol():
     assert gm.model_for(["DG"]) == "wen2025" and gm.model_for(["DG", "PL", "TG"]) == "wen2025"
     with pytest.raises(ValueError, match="one set"):
         gm.model_for(["DG", "PLS"])
-    s = gm.bilayer({"PL": 4, "DG": 1}, size=40.0)
+    s = boonza.bilayer({"PL": 4, "DG": 1}, size=40.0, model="wen2025")
     names = np.asarray(s.residues["name"])
     n_pl, n_dg = (names == "PL").sum(), (names == "DG").sum()
     assert n_pl and n_dg and s.natoms == 4 * n_pl + 3 * n_dg
@@ -147,7 +147,7 @@ def test_kim2027():
     assert gm.model_for(["PL", "DG", "TG"], "kim2027") == "kim2027"
     with pytest.raises(ValueError, match="the kim2027 set has no PLS"):
         gm.model_for(["PL", "PLS"], "kim2027")
-    s = gm.bilayer({"PL": 8, "DG": 1, "TG": 1}, size=60.0, model="kim2027")
+    s = boonza.bilayer({"PL": 8, "DG": 1, "TG": 1}, size=60.0, model="kim2027")
     assert s.cts[0][gm.MODEL_KEY] == "kim2027" and np.allclose(s.atoms["mass"], 200.0)
     assert set(s.table("nonbonded").params["type"]) == set(kim.types)
     for name, mol in kim.molecules.items():
@@ -164,13 +164,17 @@ def test_a_cross_pair_only_pushes():
 
 
 def test_three_phospholipids_and_their_angles():
-    for name, fc in (("PL", 1.0), ("PLS", 0.5), ("PLT", 2.0)):
-        s = gm.bilayer({name: 1}, size=24.0)
+    for name, fc, model in (
+        ("PL", 1.0, "wen2025"),
+        ("PLS", 0.5, "kim2022"),
+        ("PLT", 2.0, "kim2022"),
+    ):
+        s = boonza.bilayer({name: 1}, size=24.0, model=model)
         t = s.table("angle_harm")
         assert len(t) == 2 * s.nresidues
         assert np.allclose(t.values("fc"), fc * KT) and np.allclose(t.values("theta0"), 180.0)
         assert np.allclose(s.table("stretch_harm").values("fc"), 25 * KT)
-    s = gm.bilayer({"PL": 1}, size=24.0, angle=1.5)
+    s = boonza.bilayer({"PL": 1}, size=24.0, angle=1.5, model="wen2025")
     assert np.allclose(s.table("angle_harm").values("fc"), 1.5 * KT)
     s = gm.bulk({"TG": 8})
     assert "angle_harm" not in s.tables  # a triglyceride has none
@@ -178,8 +182,8 @@ def test_three_phospholipids_and_their_angles():
 
 def test_beads_of_a_molecule_that_do_not_meet():
     """Wen's lipid meets none of its own beads; Kim's only skips the bonded ones."""
-    wen = gm.bilayer({"PL": 1}, size=24.0)
-    kim = gm.bilayer({"PLS": 1}, size=24.0)
+    wen = boonza.bilayer({"PL": 1}, size=24.0, model="wen2025")
+    kim = boonza.bilayer({"PLS": 1}, size=24.0, model="kim2022")
     assert len(wen.table("exclusion")) == 6 * wen.nresidues
     assert len(kim.table("exclusion")) == 3 * kim.nresidues
     assert np.allclose(wen.atoms["mass"], 190.0) and np.allclose(kim.atoms["mass"], 200.0)
@@ -191,15 +195,15 @@ def test_beads_of_a_molecule_that_do_not_meet():
 
 def test_the_sets_do_not_mix():
     with pytest.raises(ValueError, match="one set's lipids"):
-        gm.bilayer({"PL": 1, "PLS": 1}, size=24.0)
+        boonza.bilayer({"PL": 1, "PLS": 1}, size=24.0, model="kim2022")
     with pytest.raises(ValueError, match="has no POPC"):
-        gm.bilayer({"POPC": 1}, size=24.0)
+        boonza.bilayer({"POPC": 1}, size=24.0, model="wen2025")
     assert gm.model_for(["TG"]) == "wen2025"
     assert gm.model_for(["TG", "PLT", "PLS"]) == "kim2022"
 
 
 def test_a_pair_the_model_does_not_set_is_refused():
-    s = gm.bilayer({"PL": 1}, size=24.0)
+    s = boonza.bilayer({"PL": 1}, size=24.0, model="wen2025")
     nb = s.table("nonbonded")
     kinds = list(nb.params["type"])
     nb.overrides.remove(kinds.index("H"), kinds.index("I"))
@@ -208,7 +212,9 @@ def test_a_pair_the_model_does_not_set_is_refused():
 
 
 def test_parameters_follow_the_temperature():
-    cold, warm = (gm.bilayer({"PL": 1}, size=24.0, temperature=t) for t in (300.0, 330.0))
+    cold, warm = (
+        boonza.bilayer({"PL": 1}, size=24.0, temperature=t, model="wen2025") for t in (300.0, 330.0)
+    )
     for table, prop in (("stretch_harm", "fc"), ("angle_harm", "fc")):
         assert warm.table(table).values(prop)[0] == pytest.approx(
             1.1 * cold.table(table).values(prop)[0])  # fmt: skip
@@ -220,7 +226,7 @@ def test_a_system_knows_the_temperature_it_was_built_for(tmp_path):
     """The kT are turned into kcal/mol at one temperature, which the system records and a
     DMS file keeps; one written before it did is read from its bonds and tails."""
     for t in (298.0, 310.0):
-        s = gm.bilayer({"PL": 9, "DG": 1}, size=40.0, temperature=t)
+        s = boonza.bilayer({"PL": 9, "DG": 1}, size=40.0, temperature=t, model="wen2025")
         assert gm.temperature_of(s) == t
         boonza.save(s, tmp_path / f"{t:g}.dms")
         back = boonza.load(tmp_path / f"{t:g}.dms")
@@ -236,7 +242,7 @@ def test_a_system_knows_the_temperature_it_was_built_for(tmp_path):
     # a tail that is neither set's is not guessed at
     ff = gm.forcefield("wen2025")
     ff.pair("T", "T", a=40.0)
-    odd = gm.bilayer({"PL": 1}, size=24.0, model=ff)
+    odd = boonza.bilayer({"PL": 1}, size=24.0, model=ff)
     assert gm.temperature_of(odd) == gm.TEMPERATURE  # recorded, so known
     for ct in odd.cts:
         del ct[gm.TEMPERATURE_KEY]
@@ -247,7 +253,7 @@ def test_a_system_knows_the_temperature_it_was_built_for(tmp_path):
 
 
 def test_dms_keeps_the_force_field(tmp_path):
-    s = gm.bilayer({"PL": 9, "TG": 1}, size=40.0)
+    s = boonza.bilayer({"PL": 9, "TG": 1}, size=40.0, model="wen2025")
     before = boonza.openmm_energies(s, nonbonded_method="CutoffPeriodic")
     boonza.save(s, tmp_path / "m.dms")
     back = boonza.load(tmp_path / "m.dms")
@@ -258,13 +264,13 @@ def test_dms_keeps_the_force_field(tmp_path):
 
 
 def test_what_is_built():
-    s = gm.bilayer({"PL": 1}, size=64.0, area_per_lipid=64.0)
+    s = boonza.bilayer({"PL": 1}, size=64.0, area_per_lipid=64.0, model="wen2025")
     assert s.nresidues == 128 and s.natoms == 512
     z = s.positions[:, 2].reshape(-1, 4)
     mid = s.cell[2, 2] / 2
     assert (np.abs(z[:, 3] - mid) < np.abs(z[:, 0] - mid)).all()  # tails in, heads out
     assert (z[:, 0] > mid).sum() == 64
-    v = gm.vesicle({"PLS": 49, "TG": 1}, radius=60.0)
+    v = boonza.vesicle({"PLS": 49, "TG": 1}, radius=60.0, model="kim2022")
     names = np.asarray(v.residues["name"])
     assert set(names) == {"PLS", "TG"} and 0.01 < (names == "TG").mean() < 0.03
     r = np.linalg.norm(v.positions - np.diag(v.cell) / 2, axis=1).reshape(-1, 4)
@@ -275,7 +281,7 @@ def test_what_is_built():
 
 
 def test_a_bilayer_holds_and_has_a_tension_to_measure():
-    s = gm.bilayer({"PL": 1}, size=48.0)
+    s = boonza.bilayer({"PL": 1}, size=48.0, model="wen2025")
     sim = gm.simulation(s, platform="CPU", seed=3)
     warm_up(sim, gm.TEMPERATURE, gm.WARM_UP, steps=100)
     sim.step(400)
@@ -296,7 +302,7 @@ def test_a_bead_has_a_size_to_draw():
     from boonza.sites import particle_radii
     from boonza.viewer.session import Session
 
-    s = gm.bilayer({"PL": 9, "TG": 1}, size=40.0)
+    s = boonza.bilayer({"PL": 9, "TG": 1}, size=40.0, model="wen2025")
     r = particle_radii(s, np.arange(4))
     assert r.tolist() == pytest.approx([3.75, 3.15, 3.75, 3.75])  # H, I, T, T
     topo = Session(s).topology()
@@ -321,7 +327,7 @@ def test_a_force_field_of_your_own():
     assert "XL" not in gm.MODELS["wen2025"].molecules
     with pytest.raises(ValueError, match="one value or 4"):
         ff.add_lipid("BAD", ["H", "I", "T", "T"], mass=[1.0, 2.0])
-    s = gm.bilayer({"PL": 3, "XL": 1}, size=40.0, model=ff)
+    s = boonza.bilayer({"PL": 3, "XL": 1}, size=40.0, model=ff)
     names = np.asarray(s.residues["name"])[np.asarray(s.atoms["residue"])]
     xl = np.flatnonzero(names == "XL")[:4]
     assert np.asarray(s.atoms["mass"])[xl].tolist() == [100.0, 150.0, 190.0, 190.0]
@@ -343,16 +349,16 @@ def test_a_force_field_of_your_own():
     )
     assert math.isfinite(boonza.openmm_energies(s)["nonbonded"])
     with pytest.raises(ValueError, match="has no PLS"):
-        gm.bilayer({"PLS": 1}, model=ff)
+        boonza.bilayer({"PLS": 1}, model=ff)
     # kim2022 the same way: its own lipids and pairs, changed in a copy
     kim = gm.forcefield("kim2022")
     assert kim.pair("H", "H", a=30.0) == (30.0, 0.0, 4.5, 15.0)
     kim.add_lipid("PLM", ["H", "I", "T", "T"], angle=1.0, exclude=1)
-    mixed = gm.bilayer({"PLS": 2, "PLM": 1, "TG": 1}, size=40.0, model=kim)
+    mixed = boonza.bilayer({"PLS": 2, "PLM": 1, "TG": 1}, size=40.0, model=kim)
     assert set(np.asarray(mixed.residues["name"])) == {"PLS", "PLM", "TG"}
     assert gm.MODELS["kim2022"].pair("H", "H")[0] == 25.0
-    plain = gm.bilayer({"PLS": 1}, size=40.0)
-    same = gm.bilayer({"PLS": 1}, size=40.0, model=gm.forcefield("kim2022"))
+    plain = boonza.bilayer({"PLS": 1}, size=40.0, model="kim2022")
+    same = boonza.bilayer({"PLS": 1}, size=40.0, model=gm.forcefield("kim2022"))
     assert boonza.openmm_energies(same) == pytest.approx(boonza.openmm_energies(plain))
     # the builder's angle still replaces every strength, keeping each angle's rest value
     s = gm.bulk({"XL": 4}, model=ff, angle=3.0)
@@ -361,9 +367,9 @@ def test_a_force_field_of_your_own():
 
 @pytest.mark.slow
 def test_a_tube_and_its_axial_barostat():
-    """gm.tube: a bilayer rolled about z, the outer leaflet holding more; coupling="axial"
+    """A tube: a bilayer rolled about z, the outer leaflet holding more; coupling="axial"
     changes the box along z alone."""
-    s = gm.tube({"PL": 1}, radius=60.0, length=80.0)
+    s = boonza.tube({"PL": 1}, radius=60.0, length=80.0, model="wen2025")
     lx, ly, lz = np.diag(s.cell)
     assert lz == 80.0 and lx == ly > 2 * 60.0
     names = np.asarray(s.atoms["name"])
@@ -373,7 +379,7 @@ def test_a_tube_and_its_axial_barostat():
     assert 0.55 < outer.mean() < 0.75  # 75:45, the two radii half a lipid off the middle
     assert abs(np.median(head[outer]) - 90.0) < 5 and abs(np.median(head[~outer]) - 30.0) < 5
     with pytest.raises(ValueError, match="radius"):
-        gm.tube({"PL": 1}, radius=20.0)
+        boonza.tube({"PL": 1}, radius=20.0, length=80.0, model="wen2025")
     sim = gm.simulation(s, coupling="axial", platform="CPU")
     warm_up(sim, gm.TEMPERATURE, gm.WARM_UP, steps=20, iterations=200)
     sim.step(600)
@@ -468,9 +474,11 @@ def test_a_cluster_that_reaches_round_to_its_own_image_wraps_the_box():
 
 
 def test_a_bilayer_of_counted_molecules():
-    """numbers=True: upper and lower are counts, as for martini.bilayer -- each leaflet
+    """numbers=True: upper and lower are counts, as in Martini -- each leaflet
     gets exactly what it asks for, and the box is the square the larger one covers."""
-    s = gm.bilayer({"PL": 45, "TG": 5}, {"PL": 40}, numbers=True, temperature=298.0)
+    s = boonza.bilayer(
+        {"PL": 45, "TG": 5}, {"PL": 40}, numbers=True, temperature=298.0, model="wen2025"
+    )
     head = s.positions[s.select("resname PL and name H").ids, 2]
     glycerol = s.positions[s.select("resname TG and name G").ids, 2]
     mid = s.positions[s.select("resname PL").ids, 2].mean()
@@ -478,18 +486,20 @@ def test_a_bilayer_of_counted_molecules():
     assert ((glycerol > mid).sum(), (glycerol < mid).sum()) == (5, 0)
     assert s.cell[0, 0] == s.cell[1, 1] == pytest.approx(np.sqrt(50 * gm.AREA_PER_LIPID))
     with pytest.raises(ValueError, match="leave it out"):
-        gm.bilayer({"PL": 10}, numbers=True, size=60.0)
+        boonza.bilayer({"PL": 10}, numbers=True, size=60.0, model="wen2025")
     with pytest.raises(ValueError, match="whole"):
-        gm.bilayer({"PL": 9.5}, numbers=True)
+        boonza.bilayer({"PL": 9.5}, numbers=True, model="wen2025")
     with pytest.raises(ValueError, match="protein"):
-        gm.bilayer({"PL": 100}, numbers=True, protein=gm.seipin())
+        boonza.bilayer({"PL": 100}, numbers=True, protein=gm.seipin(), model="wen2025")
 
 
 def test_a_trilayer_holds_its_molecules_between_the_leaflets():
-    """between/separation, as for martini.bilayer: the leaflets that far apart, and as
+    """between/separation, as in Martini: the leaflets that far apart, and as
     many molecules between them as the space holds at BEAD_VOLUME a bead -- a lipid
-    droplet's surface.  gm.membrane("trilayer") is the same build."""
-    s = gm.bilayer({"PL": 1}, size=60.0, between={"TG": 1}, separation=60.0, seed=1)
+    droplet's surface.  boonza.membrane("trilayer") is the same build."""
+    s = boonza.bilayer(
+        {"PL": 1}, size=60.0, between={"TG": 1}, separation=60.0, seed=1, model="wen2025"
+    )
     lx, ly, lz = np.diag(s.cell)
     assert lz == pytest.approx(2 * 4 * gm.LENGTH + 60.0 + 100.0)
     mid = lz / 2
@@ -500,34 +510,13 @@ def test_a_trilayer_holds_its_molecules_between_the_leaflets():
     assert count == pytest.approx(lx * ly * 60.0 / (4 * gm.BEAD_VOLUME), rel=0.15)
     head = s.positions[s.select("resname PL and name H").ids, 2] - mid
     assert (head > 0).sum() == (head < 0).sum() == len(head) // 2
-    built = gm.membrane("trilayer", {"PL": 1}, size=60.0, between={"TG": 1}, separation=60.0,
-                        seed=1)  # fmt: skip
+    built = boonza.membrane("trilayer", {"PL": 1}, size=60.0, between={"TG": 1}, separation=60.0,
+                        seed=1, model="wen2025")  # fmt: skip
     assert np.allclose(built.positions, s.positions)
     with pytest.raises(ValueError, match="give both"):
-        gm.bilayer({"PL": 1}, size=60.0, separation=60.0)
+        boonza.bilayer({"PL": 1}, size=60.0, separation=60.0, model="wen2025")
     with pytest.raises(ValueError, match="less than a molecule"):
-        gm.bilayer({"PL": 1}, size=60.0, between={"TG": 1}, separation=10.0)
-
-
-def test_gm_and_martini_take_a_membrane_the_same_way():
-    """gm.membrane checks what each shape takes as martini.membrane does -- one check,
-    written once -- and passes the rest to the builder."""
-    import inspect
-
-    from boonza import martini as mt
-
-    flat = inspect.signature(gm.membrane).parameters
-    named = inspect.signature(mt.membrane).parameters
-    assert [k for k in flat] == [k for k in named if k != "lipid_itps"]
-    for shape, kwargs, match in [("vesicle", {"between": {"TG": 1}}, "make a trilayer"),
-                                 ("trilayer", {}, "neutral lipids between"),
-                                 ("bilayer", {"spacing": 30.0}, "flat membrane"),
-                                 ("vesicle", {"numbers": True}, "given as shares"),
-                                 ("disc", {}, "one of")]:  # fmt: skip
-        with pytest.raises(ValueError, match=match):
-            gm.membrane(shape, {"PL": 1}, **kwargs)
-    s = gm.membrane("bilayer", {"PL": 30}, numbers=True, seed=2)
-    assert np.allclose(s.positions, gm.bilayer({"PL": 30}, numbers=True, seed=2).positions)
+        boonza.bilayer({"PL": 1}, size=60.0, between={"TG": 1}, separation=10.0, model="wen2025")
 
 
 def test_spacing_shares_a_vesicle_between_its_leaflets():
@@ -535,7 +524,7 @@ def test_spacing_shares_a_vesicle_between_its_leaflets():
     -- more of it, more outside and fewer inside.  SPACING by default."""
 
     def leaflets(**kw):
-        v = gm.vesicle({"PL": 1}, radius=80.0, padding=20.0, **kw)
+        v = boonza.vesicle({"PL": 1}, radius=80.0, padding=20.0, **kw, model="wen2025")
         head = v.positions[v.select("name H").ids] - np.diag(v.cell) / 2
         r = np.linalg.norm(head, axis=1)
         return int((r > 80.0).sum()), int((r < 80.0).sum())
@@ -630,8 +619,8 @@ def test_seipin_is_what_was_simulated():
 @pytest.mark.slow
 def test_seipin_sits_in_a_membrane_and_in_a_vesicle():
     p = gm.seipin()
-    bare = gm.bilayer({"PLS": 49, "TG": 1}, size=240.0)
-    s = gm.bilayer({"PLS": 49, "TG": 1}, size=240.0, protein=p)
+    bare = boonza.bilayer({"PLS": 49, "TG": 1}, size=240.0, model="kim2022")
+    s = boonza.bilayer({"PLS": 49, "TG": 1}, size=240.0, protein=p, model="kim2022")
     names = np.asarray(s.residues["name"])
     removed = len(bare.residues) - (names != "SEI").sum()
     assert 0 < removed < 500 and (names == "SEI").sum() == 660 + 24
@@ -653,7 +642,7 @@ def test_seipin_sits_in_a_membrane_and_in_a_vesicle():
     start, now = s.positions[protein][ring], xyz[protein][ring]
     moved = now - now.mean(0) - (start - start.mean(0))
     assert np.isfinite(xyz).all() and np.sqrt((moved**2).sum(1).mean()) < 8.0  # still a ring
-    v = gm.vesicle({"PLS": 1}, radius=150.0, protein=p)
+    v = boonza.vesicle({"PLS": 1}, radius=150.0, protein=p, model="kim2022")
     vn = np.asarray(v.residues["name"])[np.asarray(v.atoms["residue"])]
     r = np.linalg.norm(v.positions - np.diag(v.cell) / 2, axis=1)
     tmv = np.zeros(v.natoms, bool)

@@ -184,7 +184,7 @@ GM_REFUSED = ("padding_nm", "box_nm", "saltM", "cutoff_nm", "dispersion_correcti
 #: read without it.
 RETIRED = ("opm",)
 #: What a membrane is beyond a flat bilayer of shares: the same things the viewer's
-#: Membrane Builder asks for, built by the same function (boonza.martini.membrane).
+#: Membrane Builder asks for, built by the same function (boonza.membrane).
 MEMBRANE_SHAPES = ("bilayer", "trilayer", "vesicle", "tube")
 MEMBRANE_SETTINGS = ("membrane_shape", "lipid_numbers", "between", "between_nm", "radius_nm",
                      "length_nm", "protein_copies", "protein_distance_nm")  # fmt: skip

@@ -588,11 +588,11 @@ the workflow: checkpoints and restart by rerunning the command, `status.json`,
 
 ```python
 import boonza
-from boonza import grimemadsen as gm
 
-boonza.save(gm.bilayer({"PL": 90, "DG": 10}, size=200.0, temperature=298.0), "bilayer.dms")
-boonza.save(gm.tube({"PL": 1}, radius=150.0, temperature=298.0), "tube.dms")
-boonza.save(gm.vesicle({"PL": 1}, radius=150.0, temperature=298.0), "vesicle.dms")
+common = {"model": "kim2027", "temperature": 298.0}
+boonza.save(boonza.bilayer({"PL": 90, "DG": 10}, size=200.0, **common), "bilayer.dms")
+boonza.save(boonza.tube({"PL": 1}, radius=150.0, length=200.0, **common), "tube.dms")
+boonza.save(boonza.vesicle({"PL": 1}, radius=150.0, **common), "vesicle.dms")
 ```
 
 ```bash

@@ -12,7 +12,7 @@ import boonza
 from boonza import grimemadsen as gm
 from boonza.md import warm_up
 
-s = gm.bilayer({"PL": 98, "TG": 2}, size=400.0)  # 40 nm square, 2% triglyceride
+s = boonza.bilayer({"PL": 98, "TG": 2}, model="kim2027", size=400.0)  # 40 nm square, 2% TG
 sim = gm.simulation(s, coupling="membrane")  # x and y free of tension, z fixed
 warm_up(sim, gm.TEMPERATURE, gm.WARM_UP)  # minimize, velocities, and up to 50 fs
 sim.step(1_000_000)
@@ -37,22 +37,23 @@ Only four pairs pull, all with b = 7/3/7.5 kT/Å (1.1 times that between
 glycerols in `kim2022`): interface with interface, tail with tail, glycerol with glycerol, and
 glycerol with tail. Every other pair only pushes.
 
-## Two sets, three phospholipids
+## Three sets
 
-A system is built from one set. The two do not mix: their beads were not made
-to meet, and boonza refuses a system holding both.
+A system is built from one set, named as the builders' `model`. The sets do not
+mix: their beads were not made to meet, and boonza refuses a system holding two.
 
-| | `wen2025` | `kim2022` |
-|---|---|---|
-| Phospholipids | `PL` (angle 1.0 kT) | `PLS` soft (0.5 kT), `PLT` stiff (2.0 kT) |
-| Triglyceride | `TG`, one pull for all its pairs | `TG`, as published |
-| Diacylglycerol | `DG`: a glycerol and two `PL` tails | none |
-| a | 50 kT/Å, 30 between heads; 25 between `TG` beads, 35 between `TG` and `PL` | 25 kT/Å |
-| Head r0 | 7.5 Å | 4.5 Å |
-| Interface r0, rc | 6.3 Å, 16.5 Å | 7.5 Å, 15 Å |
-| Tail r0, rc | 7.5 Å, 15 Å | 7.5 Å, 15 Å |
-| A phospholipid's own beads | do not meet | meet, but for bonded ones |
-| Bead mass | 190 (`TG`: 200) | 200 |
+| | `wen2025` | `kim2022` | `kim2027` |
+|---|---|---|---|
+| Phospholipids | `PL` (angle 1.0 kT) | `PLS` soft (0.5 kT), `PLT` stiff (2.0 kT) | `PL`, `wen2025`'s |
+| Triglyceride | `TG`, one pull for all its pairs | `TG`, as published | `TG`, fitted to it |
+| Diacylglycerol | `DG`: a glycerol and two `PL` tails | none | `DG`: `TG`'s glycerol and two `PL` tails |
+| Bead types | `H I T`, `TGI TGT`, `DGI T` | `H I T`, `TGI TGT` | `PLH PLI PLT`, `TGI TGT`, `DGI DGT` |
+| a | 50 kT/Å, 30 between heads; 25 between `TG` beads, 35 between `TG` and `PL` | 25 kT/Å | 50 kT/Å, 30 between heads |
+| Head r0 | 7.5 Å | 4.5 Å | 7.5 Å |
+| Interface r0, rc | 6.3 Å, 16.5 Å | 7.5 Å, 15 Å | 6.3 Å, 16.5 Å |
+| Tail r0, rc | 7.5 Å, 15 Å | 7.5 Å, 15 Å | 7.5 Å, 15 Å (`TG`'s 8 Å, 16.5 Å) |
+| A phospholipid's own beads | do not meet | meet, but for bonded ones | do not meet |
+| Bead mass | 190 (`TG`: 200) | 200 | 200 |
 
 `wen2025` is the set optimized for large membranes (Wen, Luo & Madsen, Biophys.
 Rep. 2025, [doi:10.1016/j.bpr.2025.100238](https://doi.org/10.1016/j.bpr.2025.100238)).
@@ -88,12 +89,27 @@ bead but over a shorter reach (6.3 Å, 15 Å and not 16.5 Å), which keeps it un
 the interface of a membrane up to about 20%. That reach is the one number it adds
 to the set. Its checks are below too.
 
+`kim2027` is `wen2025`'s phospholipid with a triglyceride and a diacylglycerol
+fitted to it, every bead type named for its molecule (`PLI`, `TGI`, `DGI`, ...) and
+every bead's name its type, numbered where one repeats (`PLT1`, `PLT2`). The
+triglyceride's glycerols push each other from 7 Å and do not pull, and its glycerol
+and tails pull from 8 Å to 16.5 Å: 1.58 nm³ a molecule (triolein's 1.61), 28 mN/m,
+and nearly half its glycerols outermost at the liquid's surface. The diacylglycerol
+is the same glycerol on two phospholipid tails (`DGT` is `PLT` in every pair): 1.13
+nm³ and 16.5 mN/m, where diolein has 1.12 and 17.2. The phospholipid's interface
+bead pulls either glycerol at 0.75 of its pull on another interface bead, so that
+triglyceride gathers between a membrane's leaflets from 4% but not at 3%, and the
+leaflets hold 9.5, 18, 23 and 27 mol% diacylglycerol at 10 to 40% (Campomanes, Zoni
+& Vanni 2019: 9.3, 18.5, 22.5 and 24). Where two molecules meet, a glycerol or an
+interface bead takes any tail for its own molecule's, and two tails meet as the
+phospholipid's do; diacylglycerol and triglyceride have not been run together yet.
+
 The angle is the model's one knob: `angle=1.5` (kT/rad²) stiffens every lipid of
 a system that has angles (`TG` has none), `angle={"PL": 1.5}` one kind.
 
 ## Your own parameters and lipids
 
-`gm.forcefield("wen2025")` (or `"kim2022"`) is a copy of a set that can be changed
+`gm.forcefield("wen2025")` (or `"kim2022"`, `"kim2027"`) is a copy of a set that can be changed
 and handed to any builder as `model`; the sets boonza comes with stay as they are.
 
 ```python
@@ -113,7 +129,7 @@ ff.add_lipid(
     exclude=1,  # beads this many bonds apart or fewer do not meet (3: none of four do)
 )
 ff.pair("X", "X", b=gm.B)  # a new type only pushes, until a pair says otherwise
-s = gm.bilayer({"PL": 90, "XL": 10}, size=400.0, model=ff)
+s = boonza.bilayer({"PL": 90, "XL": 10}, model=ff, size=400.0)
 ```
 
 `gm.B` is the model's attraction, 7/3/7.5 kT/Å (`1.1 * gm.B` for 1.1 times it). In
@@ -126,18 +142,23 @@ torsions. A lipid made this way is as untested as its numbers.
 ## Building
 
 ```python
-gm.bilayer({"PL": 1}, size=(300.0, 200.0), area_per_lipid=64.0)
-gm.bilayer({"PLS": 1, "PLT": 1})  # a 1:1 mixture of soft and stiff lipids
-gm.bilayer({"PL": 94, "TG": 6}, lower={"PL": 1})  # triglyceride in one leaflet only
-gm.vesicle({"PLS": 98, "TG": 2}, radius=200.0)  # 40 nm across
-gm.tube({"PL": 1}, radius=150.0, length=200.0)  # a tube along z, 30 nm across
-gm.bilayer({"PL": 90, "DG": 10})  # 10% diacylglycerol
-gm.bilayer({"PL": 980, "TG": 20}, numbers=True)  # counted: a thousand a leaflet
-gm.bilayer({"PL": 200}, numbers=True, between={"TG": 1}, separation=80.0)  # a trilayer
-gm.membrane("vesicle", {"PL": 1}, radius=200.0, spacing=40.0)  # by shape, as Martini's
+boonza.bilayer({"PL": 1}, model="kim2027", size=(300.0, 200.0), area_per_lipid=64.0)
+boonza.bilayer({"PLS": 1, "PLT": 1}, model="kim2022")  # soft and stiff lipids, 1:1
+boonza.bilayer({"PL": 94, "TG": 6}, {"PL": 1}, model="kim2027")  # TG in one leaflet only
+boonza.vesicle({"PLS": 98, "TG": 2}, model="kim2022", radius=200.0)  # 40 nm across
+boonza.tube({"PL": 1}, model="kim2027", radius=150.0, length=200.0)  # along z, 30 nm across
+boonza.bilayer({"PL": 90, "DG": 10}, model="kim2027")  # 10% diacylglycerol
+boonza.bilayer({"PL": 980, "TG": 20}, model="kim2027", numbers=True)  # a thousand a leaflet
+boonza.bilayer({"PL": 200}, model="kim2027", numbers=True, between={"TG": 1}, separation=80.0)
+boonza.membrane("vesicle", {"PL": 1}, model="kim2027", radius=200.0, spacing=40.0)  # by shape
 gm.bulk({"TG": 512})  # a periodic box of liquid
 gm.build([("PL", xyz4), ("TG", other4)], cell=cell)  # your own coordinates
 ```
+
+The membranes are boonza's, the same functions for Martini and GrimeMadsen:
+`boonza.bilayer`, `boonza.vesicle`, `boonza.tube`, and `boonza.membrane` by shape,
+with `model` a set's name or a `gm.forcefield` of one's own. A membrane of counted
+lipids, or of one `size`, is square; only `size=(x, y)` makes it otherwise.
 
 Lipids go on a lattice, heads out, as many as `area_per_lipid` allows; a
 vesicle's or a tube's leaflets are counted on the surface through the middle of
@@ -149,9 +170,9 @@ has nothing else in it.
 surface: the two leaflets `separation` Å apart and the space between them filled
 with the molecules named, as many as it holds at `gm.BEAD_VOLUME` (400 Å³) a bead,
 so 8 nm of triolein under 200 lipids a leaflet is about 630 TG. The box grows by
-`separation`. `gm.membrane(shape, upper, lower, ...)` builds any of the four shapes
-(`bilayer`, `trilayer`, `vesicle`, `tube`) with the arguments of
-`boonza.martini.membrane`, checked the same way: the two share that code.
+`separation`. `boonza.membrane(shape, upper, lower, model=...)` builds any of the
+four shapes (`bilayer`, `trilayer`, `vesicle`, `tube`), checked the same way in
+every model.
 
 ## Running
 
@@ -176,7 +197,10 @@ with the same forces, step, thermostat and couplings as `gm.simulation`, and wit
 `boonza md`'s checkpoints, restarts, `status.json` and reporters besides:
 
 ```python
-boonza.save(gm.bilayer({"PL": 90, "DG": 10}, size=200.0, temperature=298.0), "bilayer.dms")
+boonza.save(
+    boonza.bilayer({"PL": 90, "DG": 10}, model="kim2027", size=200.0, temperature=298.0),
+    "bilayer.dms",
+)
 ```
 
 ```bash
@@ -235,8 +259,8 @@ place of the lipids it overlaps:
 
 ```python
 p = gm.seipin()
-s = gm.bilayer({"PLS": 94, "TG": 6}, size=600.0, protein=p)  # at the middle
-v = gm.vesicle({"PLS": 94, "TG": 6}, radius=300.0, protein=p)  # at the top
+s = boonza.bilayer({"PLS": 94, "TG": 6}, model="kim2022", size=600.0, protein=p)  # middle
+v = boonza.vesicle({"PLS": 94, "TG": 6}, model="kim2022", radius=300.0, protein=p)  # top
 sim = gm.simulation(s)
 ```
 
@@ -300,7 +324,7 @@ p = gm.Protein(
     },  # LAMMPS's soft
     radius=60.0,
 )
-s = gm.bilayer({"PLS": 1}, size=400.0, protein=p)
+s = boonza.bilayer({"PLS": 1}, model="kim2022", size=400.0, protein=p)
 ```
 
 A kind and a lipid type that `meets` does not name push each other as two lipid

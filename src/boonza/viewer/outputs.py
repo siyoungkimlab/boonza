@@ -38,6 +38,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..membranes import MARTINI, membrane
 from .session import CG_IONS, CG_POLYMER, CG_SOLVENT, IONS, LIGAND, POCKET, POLAR, Session
 
 #: what poses are fitted on: alpha carbons, or a coarse-grained protein's
@@ -107,19 +108,18 @@ class Model:
         return out
 
 
-#: the membranes Build | Membrane Builder makes, and the force fields it makes them in
+#: the membranes Build | Membrane Builder makes; it makes them in Martini (membranes.MARTINI)
 MEMBRANE_SHAPES = ("bilayer", "trilayer", "vesicle", "tube")
-MEMBRANE_MODELS = {"martini3": 3, "martini3.lipidome": 3, "martini2": 2}
 
 
 def _membrane_model(model: str) -> int:
     if model == "aa":
         raise ValueError("an all-atom membrane is not built yet: build it in Martini 3, which "
                          "is what it will be equilibrated in and mapped back from")  # fmt: skip
-    if model not in MEMBRANE_MODELS:
-        raise ValueError(f"a membrane is built in one of {', '.join(MEMBRANE_MODELS)}, "
+    if model not in MARTINI:
+        raise ValueError(f"a membrane is built in one of {', '.join(MARTINI)}, "
                          f"not {model!r}")  # fmt: skip
-    return MEMBRANE_MODELS[model]
+    return MARTINI[model]
 
 
 def _membrane_lipids(model: str) -> list[str]:
@@ -398,8 +398,8 @@ class Viewer:
                        elastic_lower_nm: float = 0.0) -> tuple[list[int], dict]:  # fmt: skip
         """A new model of a coarse-grained membrane in water: a flat bilayer, a vesicle
         or a tube (:data:`MEMBRANE_SHAPES`) of ``upper``/``lower`` (lipid -> share; the
-        outer and inner leaflets of a curved one), as :func:`boonza.martini.bilayer`,
-        ``vesicle`` and ``tube`` build them.  Lengths are in nm.
+        outer and inner leaflets of a curved one), as :func:`boonza.membrane` builds
+        them in ``model``.  Lengths are in nm.
 
         ``protein`` is the model to put in it: an all-atom structure, coarse-grained
         here (with an elastic network unless ``elastic`` is off) where it is in
@@ -418,7 +418,6 @@ class Viewer:
             raise ValueError(f"a membrane is one of {', '.join(MEMBRANE_SHAPES)}, not {shape!r}")
         if not upper:
             raise ValueError("give the lipids of the membrane, e.g. POPC")
-        itps = _membrane_lipids(model)
         cg = None
         if protein is not None:
             a = self.session(int(protein))
@@ -438,18 +437,17 @@ class Viewer:
             "salt": float(salt),
             "protein": cg,
             "protein_origin": True,
-            "martini": version,
             "seed": int(seed),
             "copies": int(copies),
             # between copies: one protein keeps no distance from its own images
             "protein_distance": 10 * float(distance) if apart else None,
         }
         xy = [10 * float(v) for v in (size or [])]
-        built = mt.membrane(itps, shape, upper, lower or None,
-                            size=None if not xy else xy[0] if len(xy) == 1 else tuple(xy[:2]),
-                            numbers=bool(numbers), between=between if shape == "trilayer" else None,
-                            separation=10 * float(separation), radius=10 * float(radius),
-                            length=10 * float(length), **common)  # fmt: skip
+        built = membrane(shape, upper, lower or None, model=model,
+                         size=None if not xy else xy[0] if len(xy) == 1 else tuple(xy[:2]),
+                         numbers=bool(numbers), between=between if shape == "trilayer" else None,
+                         separation=10 * float(separation), radius=10 * float(radius),
+                         length=10 * float(length), **common)  # fmt: skip
         system = built.system()
         viewing = built.for_viewing(system)
         if protein is not None:

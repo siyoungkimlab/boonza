@@ -12,6 +12,7 @@ import numpy as np
 from .. import gaff, viparr
 from ..build import neutralize, repartition_hydrogen_masses, solvate
 from ..io import load, save
+from ..membranes import membrane
 from ..system import System
 from .config import (
     HYDROGEN_MASS_AMU,
@@ -820,24 +821,23 @@ def build_martini_system(args, workdir: Path, log=print, check=None) -> tuple[Sy
     if mode == "membrane":
         upper = _composition(args.upper)
         lower = _composition(args.lower) if args.lower else None
-        # the membrane is the library's to build (boonza.martini.membrane), as it is for
-        # the viewer's Membrane Builder: what one can be asked for, the other can
+        # the membrane is the library's to build (boonza.membrane), as it is for the
+        # viewer's Membrane Builder: what one can be asked for, the other can
         shape, counted = args.membrane_shape, bool(args.lipid_numbers)
         size = [10.0 * v for v in args.size_nm] if args.size_nm else [100.0]
         apart = protein is not None and (
             args.protein_copies > 1 or "protein_distance_nm" in getattr(args, "specified", ())
         )
-        m = mt.membrane(lipid_itps, shape, upper, lower,
-                        size=None if counted else size[0] if len(size) == 1 else tuple(size),
-                        numbers=counted,
-                        between=_composition(args.between) if args.between else None,
-                        separation=10.0 * args.between_nm, radius=10.0 * args.radius_nm,
-                        length=10.0 * args.length_nm,
-                        martini=version, area_per_lipid=args.area_per_lipid,
-                        water=10.0 * args.water_nm, salt=args.saltM, protein=protein,
-                        protein_shift=10.0 * args.shift_nm, copies=int(args.protein_copies),
-                        protein_distance=10.0 * args.protein_distance_nm if apart else None,
-                        seed=args.seed)  # fmt: skip
+        m = membrane(shape, upper, lower, model=f"martini{version}", lipid_itps=lipid_itps,
+                     size=None if counted else size[0] if len(size) == 1 else tuple(size),
+                     numbers=counted,
+                     between=_composition(args.between) if args.between else None,
+                     separation=10.0 * args.between_nm, radius=10.0 * args.radius_nm,
+                     length=10.0 * args.length_nm, area_per_lipid=args.area_per_lipid,
+                     water=10.0 * args.water_nm, salt=args.saltM, protein=protein,
+                     protein_shift=10.0 * args.shift_nm, copies=int(args.protein_copies),
+                     protein_distance=10.0 * args.protein_distance_nm if apart else None,
+                     seed=args.seed)  # fmt: skip
         total: dict[str, int] = {}  # m.lipids is per leaflet; the log wants the system
         for name, count, _ in m.lipids:
             total[name] = total.get(name, 0) + count
