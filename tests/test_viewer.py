@@ -914,6 +914,20 @@ def test_a_ticked_box_is_drawn_however_far_it_reaches():
     assert "if (state.cell) app.rebuild(); else app.draw();" in ui
 
 
+def test_a_new_style_keeps_colors_given_atom_by_atom():
+    """Switching a representation from lines to spheres (or between any two atom styles)
+    keeps the colors a script's view.color or the color tool gave its atoms one by one; it
+    recolored them from the representation's one scheme, so a Martini or GrimeMadsen
+    model colored bead by bead turned a single color.  To or from a surface or a ribbon,
+    whose colors are kept differently, the scheme still colors it afresh."""
+    ui = (Path(boonza.__file__).parent / "data/viewer/ui.js").read_text(encoding="utf-8")
+    body = ui[ui.index("function setRepStyle(") :]
+    body = body[: body.index("\n  }\n")]
+    assert 'const atoms = s => s !== "surface" && !app.isRibbon({ style: s });' in body
+    keep = "if (!(rep.custom && rep.rgb && atoms(was) && atoms(style))) app.colorRep(m, rep);"
+    assert keep in body
+
+
 def test_the_xyz_button_draws_the_axes_turning_with_the_view():
     """xyz, beside Box, draws the x, y and z directions in a corner as VMD does: red, green
     and blue, from the camera's columns, again with every frame drawn; kept in a saved
