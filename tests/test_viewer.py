@@ -6009,10 +6009,12 @@ def test_a_run_draws_each_molecule_in_the_box():
     """A run leaves molecules wherever they wandered, out through the box's faces: drawn
     so, a membrane seems to leak.  boonza.Glue moves each, whole, by box lengths to
     where its center is in the box, whose corner need not be the origin."""
-    from boonza.martini import bilayer, parameters
+    from boonza.martini import parameters
 
     lipids = parameters("martini_v3.0.0_ffbonded_v2.itp", "martini_v3.0.0_phospholipids_PC_v2.itp")
-    s = bilayer(lipids, {"POPC": 8}, numbers=True, salt=0).system()
+    s = boonza.bilayer(
+        {"POPC": 8}, numbers=True, salt=0, model="martini3", lipid_itps=lipids
+    ).system()
     side = np.diag(s.cell)
     frag = np.asarray(s.fragids)
     wandered = (
@@ -6054,17 +6056,17 @@ def test_a_built_membranes_run_tries_the_box_every_five_steps():
 
 def test_the_viewer_builds_and_runs_a_membrane_with_the_librarys_engine():
     """boonza view shows and asks; what builds a membrane and what runs it are the
-    library's (boonza.martini.membrane and settle), which boonza md builds with too --
+    library's (boonza.membrane and martini.settle), which boonza md builds with too --
     so there is one builder, and nothing of an engine in the viewer."""
     src = (Path(boonza.__file__).parent / "viewer/outputs.py").read_text(encoding="utf-8")
-    assert "built = mt.membrane(itps, shape, upper, lower or None," in src
+    assert "built = membrane(shape, upper, lower or None, model=model," in src
     assert "ran = mt.settle(system, nanoseconds, temperature," in src
     body = src[src.index("    def build_membrane") :]
     body = body[: body.index("\n    def ", body.index("    def run_membrane") + 10)]
-    for engine in ("import openmm", "mt.bilayer(", "mt.vesicle(", "mt.tube(", "MonteCarlo"):
+    for engine in ("import openmm", "_bilayer(", "_vesicle(", "_tube(", "MonteCarlo"):
         assert engine not in body, engine
     prepare = (Path(boonza.__file__).parent / "md/prepare.py").read_text(encoding="utf-8")
-    assert "m = mt.membrane(lipid_itps, shape, upper, lower," in prepare
+    assert 'm = membrane(shape, upper, lower, model=f"martini{version}",' in prepare
     # the network of a protein in a built membrane: boonza md's --elastic-kJ and -nm
     ui = (Path(boonza.__file__).parent / "data/viewer/ui.js").read_text(encoding="utf-8")
     assert "elastic_kJ: +mb.ekJ || 700, elastic_nm: +mb.enm || 0.9" in ui

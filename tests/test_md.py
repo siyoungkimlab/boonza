@@ -1652,7 +1652,7 @@ def test_the_opm_option_is_gone_and_old_configurations_still_read():
 )  # fmt: skip
 def test_boonza_md_builds_what_the_membrane_builder_builds(tmp_path, extra, shape, lipids):
     """Every membrane the viewer's builder can be asked for, boonza md can: a trilayer,
-    a vesicle, a tube, the lipids counted out.  Both build with boonza.martini.membrane."""
+    a vesicle, a tube, the lipids counted out.  Both build with boonza.membrane."""
     from boonza.md.prepare import build_system
 
     args = parse_arguments(["--model", "martini3", "--solvate", "membrane", *extra,
@@ -1723,10 +1723,11 @@ GM_SHORT = ["--platform", "CPU", "--equilibration-ns", "0.01",
 
 @pytest.fixture(scope="module")
 def gm_bilayer(tmp_path_factory):
-    from boonza import grimemadsen as gm
 
     path = tmp_path_factory.mktemp("gm") / "bilayer.dms"
-    boonza.save(gm.bilayer({"PL": 9, "DG": 1}, size=60.0, temperature=298.0), path)
+    boonza.save(
+        boonza.bilayer({"PL": 9, "DG": 1}, size=60.0, temperature=298.0, model="wen2025"), path
+    )
     return path
 
 
@@ -1880,7 +1881,10 @@ def test_boonza_md_runs_a_gm_vesicle_without_a_box(tmp_path):
     from boonza import grimemadsen as gm
 
     built = tmp_path / "vesicle.dms"
-    boonza.save(gm.vesicle({"PL": 1}, radius=40.0, padding=40.0, temperature=298.0), built)
+    boonza.save(
+        boonza.vesicle({"PL": 1}, radius=40.0, padding=40.0, temperature=298.0, model="wen2025"),
+        built,
+    )
     work = tmp_path / "run"
     argv = [str(built), "--model", "gm", "--no-periodic", "--barostat", "none",
             "--workdir", str(work)]  # fmt: skip

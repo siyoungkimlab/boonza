@@ -546,17 +546,18 @@ close.
 
 ## Membranes
 
-`boonza.martini.bilayer` builds a lipid bilayer in water, optionally around
-proteins, as insane does:
+`boonza.bilayer` builds a lipid bilayer in water, optionally around proteins, as
+insane does, with `model` the Martini lipid set (`martini3`, `martini3.lipidome` or
+`martini2`); `boonza.vesicle`, `boonza.tube` and `boonza.membrane` by shape are the
+same functions that build GrimeMadsen membranes ([GrimeMadsen](grimemadsen.md)):
 
 ```python
-from boonza.martini import LIPIDS, bilayer, parameters
-
-lipids = parameters(*LIPIDS)  # or your own .itp files
-m = bilayer(lipids, {"POPC": 7, "CHOL": 3}, size=100.0)  # a 100 Å square membrane
-m = bilayer(lipids, {"POPC": 7, "CHOL": 3}, {"POPC": 5, "POPS": 2, "CHOL": 3})  # asymmetric
+m = boonza.bilayer({"POPC": 7, "CHOL": 3}, model="martini3", size=100.0)  # 100 Å square
+m = boonza.bilayer({"POPC": 7, "CHOL": 3}, {"POPC": 5, "POPS": 2, "CHOL": 3}, model="martini3")
+m = boonza.bilayer({"POPC": 180, "CHOL": 20}, model="martini3", numbers=True)  # square, counted
+m = boonza.bilayer({"POPC": 1}, model="martini3", lipid_itps=["my_lipids.itp"])  # your own
 protein = boonza.martinize(boonza.load("receptor_opm.pdb"), elastic=True)
-m = bilayer(lipids, {"POPC": 7, "CHOL": 3}, protein=protein, protein_origin=True)
+m = boonza.bilayer({"POPC": 7, "CHOL": 3}, model="martini3", protein=protein, protein_origin=True)
 m.save("membrane")  # topol.top, cg.gro, cg.dms, and topol/ with the lipid files it includes
 ```
 
@@ -569,7 +570,7 @@ boonza md receptor.pdb --model martini3 --solvate membrane \
 ```
 
 The command and the viewer's Membrane Builder build with one function,
-`boonza.martini.membrane`, so each takes what the other does:
+`boonza.membrane`, so each takes what the other does:
 
 | | `boonza md` | Membrane Builder |
 |---|---|---|

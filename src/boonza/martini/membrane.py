@@ -1,19 +1,20 @@
 """Martini membranes, after insane: lipids on a lattice in two leaflets, water
 around them, ions, and optionally proteins across the membrane.  The membrane
-is flat (:func:`bilayer`), a sphere (:func:`vesicle`) or a cylinder
-(:func:`tube`); the three share everything but where the lattice lies."""
+is flat (:func:`_bilayer`), a sphere (:func:`_vesicle`) or a cylinder
+(:func:`_tube`); the three share everything but where the lattice lies.  They are
+built through :func:`boonza.bilayer`, :func:`boonza.vesicle`, :func:`boonza.tube` and
+:func:`boonza.membrane` with a Martini model, which gives them the lipid files."""
 
 from __future__ import annotations
 
 import copy
-import functools
 import os
 from pathlib import Path
 
 import numpy as np
 
-# where lipids go and how much room a protein takes is no force field's: boonza.membrane
-from ..membrane import (  # noqa: F401
+# where lipids go and how much room a protein takes is no force field's: boonza.placement
+from ..placement import (  # noqa: F401
     APART,
     ASIDE,
     CORE,
@@ -25,14 +26,13 @@ from ..membrane import (  # noqa: F401
     SHAPES,
     Lipid,
 )
-from ..membrane import apart as _apart
-from ..membrane import areas as _areas
-from ..membrane import between_layers as _between_layers
-from ..membrane import check_between as _check_between
-from ..membrane import lay as _lay
-from ..membrane import membrane as _membrane
-from ..membrane import sphere_points as _sphere_points
-from ..membrane import turn as _turn
+from ..placement import apart as _apart
+from ..placement import areas as _areas
+from ..placement import between_layers as _between_layers
+from ..placement import check_between as _check_between
+from ..placement import lay as _lay
+from ..placement import sphere_points as _sphere_points
+from ..placement import turn as _turn
 from .build import Martinized
 from .solvate import CLASH, SEAM, _tile
 
@@ -364,7 +364,7 @@ def _flat(local, upper, lower, size, numbers, area_per_lipid, copies, protein_di
           reach, lift, overlap) -> dict:  # fmt: skip
     """What a flat membrane comes to before a lipid is placed: its x and y, the lattice,
     the area the protein takes of each leaflet and how many lipids each then holds
-    (``limits``; None where a leaflet takes every site).  :func:`bilayer` builds from
+    (``limits``; None where a leaflet takes every site).  :func:`_bilayer` builds from
     it and :func:`plan` reports it, so what is promised is what is built."""
     nx = int(np.ceil(np.sqrt(copies)))
     ny = int(np.ceil(copies / nx))
@@ -423,9 +423,9 @@ def plan(lipid_itps, shape: str, upper: dict, lower: dict | None = None, *, size
          radius: float = 80.0, length: float = 100.0, area_per_lipid: float = 60.0,
          points=None, copies: int = 1, protein_distance: float | None = None,
          spacing: float | None = None) -> dict:  # fmt: skip
-    """What :func:`membrane` would build, without building it: the size, and for each
-    leaflet the area the protein covers in it, the area left to the lipids, how many
-    lipids that holds and of which kinds.  It is the builder's own arithmetic
+    """What :func:`boonza.membrane` would build in Martini, without building it: the
+    size, and for each leaflet the area the protein covers in it, the area left to the
+    lipids, how many lipids that holds and of which kinds.  It is the builder's own arithmetic
     (:func:`_flat`), so a flat membrane's numbers are the ones a build then reports; a
     vesicle's or a tube's are near (``exact`` False with a protein), lipids there being
     left out where they would touch it, which only placing them tells.
@@ -496,14 +496,14 @@ def plan(lipid_itps, shape: str, upper: dict, lower: dict | None = None, *, size
     return out
 
 
-def bilayer(lipid_itps, upper: dict, lower: dict | None = None, size=None,
-            area_per_lipid: float = 60.0, water: float = 25.0, salt: float = 0.15,
-            protein: Martinized | None = None, protein_origin: bool = False,
-            protein_shift: float = 0.0, martini: int = 3,
-            lipid_clash: float | None = None, seed: int = 0, copies: int = 1,
-            protein_distance: float | None = None, between: dict | None = None,
-            separation: float = 0.0, overlap: str = "shift",
-            numbers: bool = False, bound: dict | None = None) -> Martinized:  # fmt: skip
+def _bilayer(lipid_itps, upper: dict, lower: dict | None = None, size=None,
+             area_per_lipid: float = 60.0, water: float = 25.0, salt: float = 0.15,
+             protein: Martinized | None = None, protein_origin: bool = False,
+             protein_shift: float = 0.0, martini: int = 3,
+             lipid_clash: float | None = None, seed: int = 0, copies: int = 1,
+             protein_distance: float | None = None, between: dict | None = None,
+             separation: float = 0.0, overlap: str = "shift",
+             numbers: bool = False, bound: dict | None = None) -> Martinized:  # fmt: skip
     """A Martini lipid bilayer in water, optionally around proteins, as insane builds one.
 
     ``upper``/``lower``: lipid name -> share in each leaflet (``lower`` is
@@ -578,10 +578,10 @@ def bilayer(lipid_itps, upper: dict, lower: dict | None = None, size=None,
     lipids and the water are put around them as around the protein, whose area in
     a leaflet they add to.
 
-    ``martini``: which Martini the lipid topologies are, 3 or 2.  It picks
-    the water and ions written beside them and the parameter file the
-    topology includes; it does not change how the bilayer is built, which
-    reads every bead and bond from ``lipid_itps``.
+    ``martini``: which Martini the lipid topologies are, 3 or 2, as the model given
+    :func:`boonza.bilayer` says.  It picks the water and ions written beside them and
+    the parameter file the topology includes; it does not change how the bilayer is
+    built, which reads every bead and bond from ``lipid_itps``.
     """
     between = _check_between(between, separation)
     bound = {k: [np.asarray(x, float) for x in v] for k, v in (bound or {}).items() if len(v)}
@@ -660,17 +660,17 @@ def bilayer(lipid_itps, upper: dict, lower: dict | None = None, size=None,
     return out
 
 
-def vesicle(lipid_itps, outer: dict, inner: dict | None = None, radius: float = 80.0,
-            area_per_lipid: float = 60.0, water: float = 25.0, salt: float = 0.15,
-            protein: Martinized | None = None, protein_origin: bool = False,
-            protein_shift: float = 0.0, martini: int = 3,
-            lipid_clash: float = 4.5, seed: int = 0, copies: int = 1,
-            protein_distance: float | None = None,
-            spacing: float | None = None) -> Martinized:  # fmt: skip
+def _vesicle(lipid_itps, outer: dict, inner: dict | None = None, radius: float = 80.0,
+             area_per_lipid: float = 60.0, water: float = 25.0, salt: float = 0.15,
+             protein: Martinized | None = None, protein_origin: bool = False,
+             protein_shift: float = 0.0, martini: int = 3,
+             lipid_clash: float = 4.5, seed: int = 0, copies: int = 1,
+             protein_distance: float | None = None,
+             spacing: float | None = None) -> Martinized:  # fmt: skip
     """A Martini vesicle in a cube of water: a bilayer closed on itself.
 
     ``radius`` (Å) is that of the midsurface, where the two leaflets meet.
-    ``outer``/``inner`` are the leaflets' lipids, as :func:`bilayer`'s
+    ``outer``/``inner`` are the leaflets' lipids, as :func:`_bilayer`'s
     ``upper``/``lower``.  A leaflet's lipids are spread evenly over the
     sphere, as many as ``area_per_lipid`` allows on the surface through the
     middle of that leaflet -- so the outer leaflet holds more lipids than the
@@ -679,7 +679,7 @@ def vesicle(lipid_itps, outer: dict, inner: dict | None = None, radius: float = 
     leaflet more lipids and the inner fewer.  Water fills the cube,
     ``water`` Å beyond the vesicle on every side, and the vesicle's inside.
 
-    ``protein``: as for :func:`bilayer`, with its z the membrane normal and
+    ``protein``: as for :func:`_bilayer`, with its z the membrane normal and
     +z the outside.  One copy sits at the vesicle's +z pole; ``copies`` are
     spread evenly over the sphere, each turned so that its own z points
     outward, and ``protein_distance`` Å (30 by default) at least are kept
@@ -720,23 +720,23 @@ def vesicle(lipid_itps, outer: dict, inner: dict | None = None, radius: float = 
                  {"shape": "vesicle", "radius": float(radius)})  # fmt: skip
 
 
-def tube(lipid_itps, outer: dict, inner: dict | None = None, radius: float = 50.0,
-         length: float = 100.0, area_per_lipid: float = 60.0, water: float = 25.0,
-         salt: float = 0.15, protein: Martinized | None = None,
-         protein_origin: bool = False, protein_shift: float = 0.0, martini: int = 3,
-         lipid_clash: float = 4.5, seed: int = 0, copies: int = 1,
-         protein_distance: float | None = None,
-         spacing: float | None = None) -> Martinized:  # fmt: skip
+def _tube(lipid_itps, outer: dict, inner: dict | None = None, radius: float = 50.0,
+          length: float = 100.0, area_per_lipid: float = 60.0, water: float = 25.0,
+          salt: float = 0.15, protein: Martinized | None = None,
+          protein_origin: bool = False, protein_shift: float = 0.0, martini: int = 3,
+          lipid_clash: float = 4.5, seed: int = 0, copies: int = 1,
+          protein_distance: float | None = None,
+          spacing: float | None = None) -> Martinized:  # fmt: skip
     """A Martini membrane tube: a bilayer rolled into a cylinder along z.
 
     ``radius`` (Å) is that of the midsurface and ``length`` the box's z, which
     the tube spans, so it is endless through the periodic boundary.
     ``outer``/``inner`` and the count of lipids in each leaflet are as for
-    :func:`vesicle`: ``area_per_lipid`` on the surface through the middle of
+    :func:`_vesicle`: ``area_per_lipid`` on the surface through the middle of
     the leaflet, the middles ``spacing`` Å apart.  Water fills the inside of the
     tube and the box around it, ``water`` Å beyond the lipids in x and y.
 
-    ``protein``: as for :func:`bilayer`, with its z the membrane normal, +z
+    ``protein``: as for :func:`_bilayer`, with its z the membrane normal, +z
     the outside and its x along the tube.  ``copies`` wind around the tube,
     evenly along it and a golden angle apart around it, at least
     ``protein_distance`` Å (30 by default) between the circles around them;
@@ -785,22 +785,3 @@ def tube(lipid_itps, outer: dict, inner: dict | None = None, radius: float = 50.
                  protein, placed, _areas(local, reach), salt, martini, lipid_clash, step,
                  seed, {"shape": "tube", "radius": float(radius),
                         "length": float(length)})  # fmt: skip
-
-
-#: The shapes a membrane is built in.
-
-
-def membrane(lipid_itps, shape: str, upper: dict, lower: dict | None = None, *, size=None,
-             numbers: bool = False, between: dict | None = None, separation: float = 60.0,
-             radius: float = 80.0, length: float = 100.0, **common) -> Martinized:  # fmt: skip
-    """A membrane of ``shape`` (:data:`SHAPES`): what ``boonza md`` and the viewer's
-    Membrane Builder both build with, so that one cannot be asked for what the other
-    cannot.  ``upper``/``lower`` are the outer and inner leaflets of a curved one;
-    ``size`` and ``numbers`` are a flat membrane's, ``between``/``separation`` a
-    trilayer's, ``radius`` a vesicle's and a tube's and ``length`` a tube's.  The
-    rest goes to :func:`bilayer`, :func:`vesicle` or :func:`tube` as it is.  Å.
-    """
-    each = {"bilayer": bilayer, "vesicle": vesicle, "tube": tube}
-    builders = {k: functools.partial(f, lipid_itps) for k, f in each.items()}
-    return _membrane(builders, shape, upper, lower, size, numbers, between, separation, radius,
-                     length, common)  # fmt: skip

@@ -329,11 +329,13 @@ def test_a_swim_carries_the_go_model(tmp_path):
 def test_a_bilayer_carries_the_go_model():
     """So does a membrane build, which puts lipids and water around the
     protein and must leave its wells where they were."""
-    from boonza.martini import LIPIDS_FOR, bilayer, parameters
+    from boonza.martini import LIPIDS_FOR, parameters
 
     protein = martinize(boonza.load(STRUCTURE), "protein", go=True)
     itps = [str(p) for p in parameters(*LIPIDS_FOR[3])]
-    whole = bilayer(itps, {"POPC": 1}, size=80.0, protein=protein, water=15.0)
+    whole = boonza.bilayer(
+        {"POPC": 1}, size=80.0, protein=protein, water=15.0, model="martini3", lipid_itps=itps
+    )
     assert whole.go == protein.go
     assert len(whole.go.pairs) == 185
     assert "#define GO_VIRT" in whole.top(martini_itp="martini.itp")

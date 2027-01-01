@@ -206,9 +206,8 @@ def test_a_quartic_angle(tmp_path):
 
 @pytest.mark.slow
 def test_the_lipidomes_bmp_with_its_quartic_angle_is_built(tmp_path):
-    from boonza.martini import LIPIDOME_LIPIDS, bilayer, parameters
 
-    m = bilayer(parameters(*LIPIDOME_LIPIDS), {"POPC": 3, "DO3B": 1}, size=40.0)
+    m = boonza.bilayer({"POPC": 3, "DO3B": 1}, size=40.0, model="martini3.lipidome")
     s = m.system()
     n = m.membrane["leaflets"][0]["lipids"]["DO3B"] + m.membrane["leaflets"][1]["lipids"]["DO3B"]
     assert len(s.tables["angle_quartic"]) == 2 * n  # one at each of its two hydroxyls
@@ -566,7 +565,7 @@ def test_every_lipid_of_the_lipidome_has_a_force_field_boonza_reads(tmp_path):
 def test_lysops_is_one_arm_of_bmp_under_the_head_of_ps():
     """boonza's own 18:1 lysoPS (OPS): no term of its own but the names of the
     lipidome's, the glycerol and tail of 3,3'-BMP and the head of DOPS."""
-    from boonza.martini import LIPIDOME_LIPIDS, LYSOLIPIDS, bilayer, lipid_templates, parameters
+    from boonza.martini import LIPIDOME_LIPIDS, LYSOLIPIDS, lipid_templates, parameters
 
     assert LIPIDOME_LIPIDS[-1] == LYSOLIPIDS
     text = parameters(LYSOLIPIDS)[0].read_text(encoding="utf-8")
@@ -576,7 +575,7 @@ def test_lysops_is_one_arm_of_bmp_under_the_head_of_ps():
     assert ops.names == ["CNO", "PO4", "OH1", "GL1", "C1A", "D2A", "C3A", "C4A"]
     assert ops.charge == dops.charge == -1 and ops.types[:2] == dops.types[:2]
     assert ops.types[2:] == bmp.types[1:7] and len(ops.bonds) == 7  # one chain
-    m = bilayer(parameters(*LIPIDOME_LIPIDS), {"POPC": 9, "OPS": 1}, size=50.0)
+    m = boonza.bilayer({"POPC": 9, "OPS": 1}, size=50.0, model="martini3.lipidome")
     s = m.system()
     n = sum(leaf["lipids"]["OPS"] for leaf in m.membrane["leaflets"])
     assert n > 0 and len(s.tables["angle_quartic"]) == n
@@ -595,7 +594,7 @@ def test_spacing_shares_a_curved_membrane_between_its_leaflets():
                                              spacing=60.0)["leaflets"]]  # fmt: skip
         assert wide[0] > plain[0] and wide[1] < plain[1], shape
     with pytest.raises(ValueError, match="flat membrane"):
-        mt.membrane(files, "bilayer", {"POPC": 1}, spacing=30.0)
+        boonza.membrane("bilayer", {"POPC": 1}, spacing=30.0, model="martini3", lipid_itps=files)
 
 
 @pytest.mark.slow
@@ -606,11 +605,9 @@ def test_both_tails_of_a_lipid_end_at_the_midplane(version):
     of each leaflet stood off the midplane, a gap to see between the leaflets."""
     import sys
 
-    from boonza import martini as mt
-
     core = sys.modules["boonza.martini.membrane"].CORE
     assert core == 2.0
-    m = mt.bilayer(mt.lipid_files(version), {"POPC": 1}, size=50.0, martini=version)
+    m = boonza.bilayer({"POPC": 1}, size=50.0, model=f"martini{version}")
     s = m.system()
     z = np.asarray(s.positions)[:, 2] - m.cell[2, 2] / 2
     names = np.asarray(s.atoms["name"])
@@ -621,12 +618,12 @@ def test_both_tails_of_a_lipid_end_at_the_midplane(version):
 
 def test_where_lipids_go_is_no_force_fields():
     """The lattice, the lipids moved aside, a protein's area in a leaflet and the
-    copies' distance are in boonza.membrane, which imports nothing of a model: Martini's
+    copies' distance are in boonza.placement, which imports nothing of a model: Martini's
     builder brings its templates, water and lengths to it, as another model's will."""
     import sys
     from pathlib import Path
 
-    import boonza.membrane as neutral
+    import boonza.placement as neutral
     from boonza import martini  # noqa: F401
 
     src = Path(neutral.__file__).read_text(encoding="utf-8")
@@ -649,7 +646,7 @@ def test_where_lipids_go_is_no_force_fields():
 def test_the_saturated_lysops_has_the_palmitoyl_tail_of_dpps():
     """PPS, 16:0 lysoPS: OPS with the tail the lipidome gives a 16-carbon chain -- a
     small bead and three regular ones, saturated, with DPPS's own bonds and angles."""
-    from boonza.martini import LIPIDOME_LIPIDS, bilayer, lipid_files, lipid_templates, parameters
+    from boonza.martini import LIPIDOME_LIPIDS, lipid_files, lipid_templates, parameters
 
     files = parameters(*LIPIDOME_LIPIDS)
     t = lipid_templates(files, {"PPS", "OPS", "DPPS"})
@@ -664,7 +661,7 @@ def test_the_saturated_lysops_has_the_palmitoyl_tail_of_dpps():
                  "a_GL_C1_C1_glyc", "a_C1_C1_C1_def"):  # fmt: skip
         assert term in mine
     assert "C4h" not in mine and "D2A" not in mine  # no double bond in it
-    m = bilayer(files, {"POPC": 9, "PPS": 1}, size=50.0)
+    m = boonza.bilayer({"POPC": 9, "PPS": 1}, size=50.0, model="martini3", lipid_itps=files)
     s = m.system()
     n = sum(leaf["lipids"]["PPS"] for leaf in m.membrane["leaflets"])
     assert n > 0 and float(np.asarray(s.atoms["charge"]).sum()) == pytest.approx(0, abs=1e-6)

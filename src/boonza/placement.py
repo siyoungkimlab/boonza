@@ -5,8 +5,9 @@ coordinates, the end of its tails at z = 0 and its head up); a leaflet is lattic
 sites, the normal at each and the shares of its lipids; a protein is its particles'
 coordinates.  What a model brings is its own -- the templates, its water and ions,
 its topology and the lengths that are a particle's size -- and it is brought by
-boonza.martini.membrane and boonza.grimemadsen, so the placement, the areas, the
-shapes and what each shape is asked for are written once.
+boonza.martini.membrane and boonza.grimemadsen, so the placement, the areas and the
+shapes are written once.  What each shape is asked for is boonza.membranes', which
+builds a membrane in any model.
 """
 
 from __future__ import annotations
@@ -26,44 +27,6 @@ GOLDEN = np.pi * (3 - np.sqrt(5))  # the golden angle: points spread evenly by i
 ASIDE = 1.5
 APART = 4.0
 SHAPES = ("bilayer", "trilayer", "vesicle", "tube")
-
-
-def membrane(builders, shape: str, upper: dict, lower: dict | None, size, numbers: bool,
-             between: dict | None, separation: float, radius: float, length: float,
-             common: dict):  # fmt: skip
-    """A model's membrane of ``shape`` (:data:`SHAPES`), from its ``builders``: its
-    ``bilayer``, ``vesicle`` and ``tube`` by name.  What each shape takes is checked
-    here, once for every model: ``size`` and ``numbers`` are a flat membrane's,
-    ``between``/``separation`` a trilayer's, ``radius`` a vesicle's and a tube's and
-    ``length`` a tube's, and so is ``spacing`` in ``common``, the rest of which goes to
-    the builder as it is."""
-    if shape not in SHAPES:
-        raise ValueError(f"a membrane is one of {', '.join(SHAPES)}, not {shape!r}")
-    flat = shape in ("bilayer", "trilayer")
-    if numbers and not flat:
-        raise ValueError(f"a {shape} is the size of its radius: its lipids are given as shares, "
-                         "not numbers")  # fmt: skip
-    if between and shape != "trilayer":
-        raise ValueError("lipids between the leaflets make a trilayer: shape = 'trilayer'")
-    if shape == "trilayer":
-        if not between:
-            raise ValueError("a trilayer has neutral lipids between its leaflets: "
-                             "give them, e.g. TO (triolein)")  # fmt: skip
-        common = {**common, "between": between, "separation": float(separation)}
-    if common.get("spacing") is not None and flat:
-        raise ValueError("'spacing' shares a vesicle's or a tube's lipids between its "
-                         "leaflets: a flat membrane's are as many as its area holds")  # fmt: skip
-    if common.get("bound") and not flat:
-        raise ValueError(f"lipids bound to the protein are built into a flat membrane, not a "
-                         f"{shape}")  # fmt: skip
-    if flat:
-        if numbers:  # the lipids are counted out, and the size follows from them
-            common, size = {**common, "numbers": True}, None
-        return builders["bilayer"](upper, lower or None, size=size, **common)
-    if shape == "vesicle":
-        return builders["vesicle"](upper, lower or None, radius=float(radius), **common)
-    return builders["tube"](upper, lower or None, radius=float(radius), length=float(length),
-                            **common)  # fmt: skip
 
 
 def check_between(between: dict | None, separation: float) -> dict:
