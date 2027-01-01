@@ -3486,9 +3486,14 @@ export function setupUI(app) {
       app.onSelection();
     }
     const [word, ...rest] = text.split(/\s+/);
-    const arg = rest.join(" ");
+    // a whole argument in quotes, as a shell takes it: the quotes go ("resname PL", a
+    // path with spaces); a quoted value inside a selection (resname "PL") stays the
+    // selection language's regex or literal
+    const unquote = s => { const q = s.match(/^(["'])([\s\S]*)\1$/); return q && !q[2].includes(q[1]) ? q[2] : s; };
+    const arg = unquote(rest.join(" "));
     // the atoms of a selection in each model (or the models named), else the targets
     const pairsOf = async sel => {
+      sel = sel && unquote(sel);
       if (!sel && !models) return app.targets();
       const out = [];
       for (const m of models || app.shownModels()) out.push([m, sel ? await serverSelect(m, sel) : app.range(m.topo.natoms)]);
@@ -3522,7 +3527,7 @@ export function setupUI(app) {
         let color = "element", style = "lines";
         if (words.length && isColor(words[words.length - 1]) && words.length > 1 && !app.repStyle(words[words.length - 1])) color = words.pop();
         if (words.length && app.repStyle(words[words.length - 1])) style = app.repStyle(words.pop());
-        const sel = words.join(" ") || (app.selection().length ? null : "all");
+        const sel = unquote(words.join(" ")) || (app.selection().length ? null : "all");
         addRep(await pairsOf(sel), { style, color, sel });
         return;
       }
@@ -3546,7 +3551,7 @@ export function setupUI(app) {
         const [s, ...sel] = rest;
         const style = app.repStyle(s);
         if (!style) { app.message(`styles: ${STYLE_WORDS.replaceAll("|", ", ")}`, true); return; }
-        const what = sel.join(" ");
+        const what = unquote(sel.join(" "));
         if (app.isRibbon({ style }) || style === "surface") addRep(await pairsOf(what), { style, color: style === "surface" ? "white" : "ss", sel: what || null });
         else showAs(await pairsOf(what), style, what || null);
         return;

@@ -1,4 +1,5 @@
 import json
+import re
 import threading
 import urllib.error
 import urllib.request
@@ -926,6 +927,31 @@ def test_a_new_style_keeps_colors_given_atom_by_atom():
     assert 'const atoms = s => s !== "surface" && !app.isRibbon({ style: s });' in body
     keep = "if (!(rep.custom && rep.rgb && atoms(was) && atoms(style))) app.colorRep(m, rep);"
     assert keep in body
+
+
+def test_the_command_line_takes_a_whole_selection_in_quotes():
+    """hide "resname PL" hid nothing: the command line handed the quotes to the selection
+    language, where quotes mark a value (resname "PL", a regex), and "resname PL" alone
+    does not parse.  Quotes around a whole argument now go, as a shell takes them (the
+    selection of hide, show/rep, style, color, label, select and center, or a path); a
+    quoted value inside a selection stays."""
+    ui = (Path(boonza.__file__).parent / "data/viewer/ui.js").read_text(encoding="utf-8")
+    body = ui[ui.index("async function command(text)") :]
+    body = body[: body.index("\n  }\n")]
+    pattern = re.search(r"s\.match\(/(.+?)/\)", body).group(1)
+    assert "const arg = unquote(rest.join(" in body
+    assert "sel = sel && unquote(sel);" in body  # every selection through pairsOf
+    assert "const sel = unquote(words.join(" in body and "const what = unquote(sel.join(" in body
+
+    def unquote(s):  # the same rule, with the page's own pattern
+        q = re.match(pattern, s)
+        return q.group(2) if q and q.group(1) not in q.group(2) else s
+
+    assert unquote('"resname PL"') == "resname PL"
+    assert unquote("'resname PL'") == "resname PL"
+    assert unquote('resname "PL"') == 'resname "PL"'
+    assert unquote("'resname \"PL\"'") == 'resname "PL"'
+    assert unquote('"PL" or "TG"') == '"PL" or "TG"'
 
 
 def test_the_xyz_button_draws_the_axes_turning_with_the_view():
