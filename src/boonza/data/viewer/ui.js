@@ -5369,7 +5369,10 @@ export function setupUI(app) {
     if (style === "surface" && !["electrostatic", "hydrophobic"].includes(rep.color) && !named(rep.color)) rep.color = "hydrophobic";
     else if (was === "surface" && ["electrostatic", "hydrophobic"].includes(rep.color)) rep.color = app.isRibbon(rep) ? "ss" : "element";
     rep.version++;
-    app.colorRep(m, rep);
+    // colors given atom by atom (a script's view.color, the color tool) stay when the
+    // atoms are only drawn another way; a surface or a ribbon keeps its colors otherwise
+    const atoms = s => s !== "surface" && !app.isRibbon({ style: s });
+    if (!(rep.custom && rep.rgb && atoms(was) && atoms(style))) app.colorRep(m, rep);
     if (style === "surface" && rep.color === "electrostatic") forceFieldCharges(m);
     app.repsChanged(m);
   }
